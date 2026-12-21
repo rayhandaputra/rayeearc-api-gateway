@@ -8,5 +8,5 @@
     "noEmit": true,
     "types": ["bun"]
   },
-  "include": ["app.ts", "api/**/*.ts", "apps/**/*.ts"]
+  "include": ["app.ts", "apps/**/*.ts"]
 }
