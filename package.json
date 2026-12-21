@@ -5,8 +5,8 @@
   "type": "module",
   "module": "app.ts",
   "scripts": {
-    "dev": "bun run --hot app.ts",
-    "start": "bun run app.ts",
+    "dev": "bun run --hot server.ts",
+    "start": "bun run server.ts",
     "build:vercel": "esbuild apps/vercel.ts --bundle --platform=node --format=esm --outfile=api/index.js --packages=external"
   },
   "dependencies": {

@@ -11,6 +11,7 @@ export const GLOW_TABS = [
     { id: "fitness", label: "Fitness" },
     { id: "notebook", label: "Notebook" },
     { id: "money", label: "Money" },
+    { id: "brain", label: "Brain" },
 ] as const;
 
 export const MOOD_OPTIONS = ["Heavy", "Low", "Okay", "Good", "Bright"] as const;

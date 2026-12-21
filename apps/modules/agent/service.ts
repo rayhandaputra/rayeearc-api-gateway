@@ -1,6 +1,6 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { stepCountIs, streamText, tool } from "ai";
-import { and, desc, eq, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import {
     AI_CONFIG,
@@ -14,14 +14,25 @@ import type { AgentChatInput } from "./constant";
 
 const BASE_SYSTEM_PROMPT = [
     "You are RayeeArc, a focused personal knowledge & execution assistant.",
-    "Use the available tools to inspect active items, traverse parent context trees, park new ideas without derailing current focus, and log progress.",
-    "Keep responses concise, actionable, and grounded in the retrieved database records.",
+    "Use the available tools to inspect active items, check inbox/parked items, traverse parent context trees, park new ideas without derailing current focus, and log progress.",
+    "When the user asks about work progress or status and `getActiveItems` returns empty—or when the user asks for a summary of ideas—automatically call `getInboxAndParked` so you can give a complete picture across `active`, `inbox`, and `parked` items.",
+    "Respond in clean, concise Markdown (use bullet lists and moderate bold formatting for readability), grounded strictly in the retrieved database records.",
 ].join(" ");
 
 const openai = createOpenAI({
     apiKey: AI_CONFIG.apiKey,
     baseURL: AI_CONFIG.baseURL,
 });
+
+async function resolveDomainId(slug?: string): Promise<string | null | undefined> {
+    if (!slug) return undefined;
+    const [domain] = await db
+        .select({ id: domains.id })
+        .from(domains)
+        .where(eq(domains.slug, slug))
+        .limit(1);
+    return domain?.id ?? null;
+}
 
 export const AgentService = {
     chat: async ({ messages, domainSlug }: AgentChatInput): Promise<Response> => {
@@ -62,17 +73,10 @@ export const AgentService = {
                             conditions.push(eq(items.type, type));
                         }
 
-                        if (filterSlug) {
-                            const [domain] = await db
-                                .select({ id: domains.id })
-                                .from(domains)
-                                .where(eq(domains.slug, filterSlug))
-                                .limit(1);
-
-                            if (!domain) {
-                                return [];
-                            }
-                            conditions.push(eq(items.domainId, domain.id));
+                        const domainId = await resolveDomainId(filterSlug);
+                        if (domainId === null) return [];
+                        if (domainId) {
+                            conditions.push(eq(items.domainId, domainId));
                         }
 
                         return db
@@ -80,6 +84,51 @@ export const AgentService = {
                                 id: items.id,
                                 title: items.title,
                                 type: items.type,
+                                summary: items.summary,
+                                nextMicroStep: items.nextMicroStep,
+                                lastTouchedAt: items.lastTouchedAt,
+                            })
+                            .from(items)
+                            .where(and(...conditions))
+                            .orderBy(desc(items.lastTouchedAt));
+                    },
+                }),
+
+                getInboxAndParked: tool({
+                    description:
+                        "Fetch items with status 'inbox' or 'parked' from rayeearc.items, optionally filtered by status, domainSlug, or item type.",
+                    inputSchema: z.object({
+                        status: z.enum(["inbox", "parked"]).optional(),
+                        domainSlug: z.string().trim().min(1).optional(),
+                        type: z.enum(itemTypeEnum.enumValues).optional(),
+                    }),
+                    execute: async ({
+                        status: filterStatus,
+                        domainSlug: filterSlug,
+                        type,
+                    }) => {
+                        const conditions: SQL[] = [
+                            filterStatus
+                                ? eq(items.status, filterStatus)
+                                : inArray(items.status, ["inbox", "parked"]),
+                        ];
+
+                        if (type) {
+                            conditions.push(eq(items.type, type));
+                        }
+
+                        const domainId = await resolveDomainId(filterSlug);
+                        if (domainId === null) return [];
+                        if (domainId) {
+                            conditions.push(eq(items.domainId, domainId));
+                        }
+
+                        return db
+                            .select({
+                                id: items.id,
+                                title: items.title,
+                                type: items.type,
+                                status: items.status,
                                 summary: items.summary,
                                 nextMicroStep: items.nextMicroStep,
                                 lastTouchedAt: items.lastTouchedAt,
