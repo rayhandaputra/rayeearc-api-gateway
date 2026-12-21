@@ -16,8 +16,10 @@ export interface MainDatabaseConfig {
 }
 
 const getEnvSource = (): Record<string, string | undefined> =>
-    (globalThis as { Bun?: { env?: Record<string, string | undefined> } }).Bun
-        ?.env ?? process.env;
+    (typeof Bun !== "undefined" ? Bun.env : process.env) as Record<
+        string,
+        string | undefined
+    >;
 
 export function resolveMainDatabaseConfig(
     envVars: Record<string, string | undefined> = getEnvSource(),
@@ -97,4 +99,9 @@ export function resolveMainDatabaseConfig(
 
 export const databases = {
     main: resolveMainDatabaseConfig(),
+};
+
+export const DB_CONFIG = {
+    url: (getEnvSource().DATABASE_URL ?? "").trim(),
+    schema: "rayeearc" as const,
 };

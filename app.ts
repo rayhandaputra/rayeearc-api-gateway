@@ -1,5 +1,5 @@
 /**
- * RayeeArc Backend API (Bun + Hono + Sequelize PostgreSQL + Zod)
+ * RayeeArc Backend API (Bun + Hono + Drizzle / PostgreSQL + Zod)
  *
  * Arsitektur Modular Builder (simetris dengan FE `PANDUAN-MODULAR-BUILDER.md`):
  *
@@ -21,7 +21,7 @@ import { Hono } from "hono";
 import { Router } from "./apps/router";
 import { CONFIG } from "./apps/config";
 
-const app = new Hono();
+export const app = new Hono();
 Router(app);
 
 export default {
