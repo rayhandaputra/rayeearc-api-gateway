@@ -13,6 +13,7 @@ import {
     listCategories,
     payBill,
     payInstallment,
+    transferToSavings,
     updateCategory,
     upsertSalarySchedule,
 } from "./handler";
@@ -33,4 +34,5 @@ export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
     r.post("/categories", createCategory);
     r.patch("/categories/:id", updateCategory);
     r.delete("/categories/:id", deleteCategory);
+    r.post("/savings/transfer", transferToSavings);
 });

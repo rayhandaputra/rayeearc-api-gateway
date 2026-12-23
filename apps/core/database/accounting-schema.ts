@@ -21,6 +21,7 @@ export type JournalReferenceType =
     | "AUTO_SALARY"
     | "MANUAL_EXPENSE"
     | "MANUAL_INCOME"
+    | "SAVINGS_TRANSFER"
     | "BILL_PAYMENT"
     | "SAVINGS_LOAN"
     | "DEBT_INSTALLMENT"
@@ -34,9 +35,12 @@ export interface SalaryScheduleEntry {
 export interface InstallmentPlanEntry {
     loan_journal_id: string;
     title: string;
+    kind?: "INTERNAL_DEBT" | "EXTERNAL_INSTALLMENT";
     total: number;
     tenor: number;
     per_month: number;
+    due_day?: number;
+    coa_id?: string | null;
     schedule: string[]; // YYYY-MM[]
     paid_periods?: string[]; // YYYY-MM[]
     wallet_coa_id?: string;

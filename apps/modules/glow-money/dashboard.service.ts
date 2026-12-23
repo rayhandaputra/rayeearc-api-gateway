@@ -108,6 +108,7 @@ export const dashboardService = {
         let periodSpending = 0;
         let periodPaidBills = 0;
         let periodPaidInstallments = 0;
+        let periodSavingsTransferred = 0;
 
         for (const row of periodRows) {
             const coa = coaMap.get(row.coaId);
@@ -143,6 +144,10 @@ export const dashboardService = {
             ) {
                 periodPaidInstallments += row.debit;
             }
+
+            if (row.referenceType === "SAVINGS_TRANSFER" && row.debit > 0) {
+                periodSavingsTransferred += row.debit;
+            }
         }
 
         // If PKWTT salary is PROJECTED (before 28th), include in projected income breakdown
@@ -160,13 +165,14 @@ export const dashboardService = {
         const activeBills: Array<{
             id: string;
             kind: "BILL" | "INSTALLMENT";
+            payment_type: "BILL_PAYMENT" | "DEBT_INSTALLMENT";
             title: string;
             amount: number;
             due_date: string;
             period_key: string;
             status: "unpaid";
             loan_journal_id?: string;
-            coa_id?: string;
+            coa_id?: string | null;
         }> = [];
 
         let unpaidBillsTotal = 0;
@@ -176,6 +182,7 @@ export const dashboardService = {
                 activeBills.push({
                     id: b.id,
                     kind: "BILL",
+                    payment_type: "BILL_PAYMENT",
                     title: b.title,
                     amount: b.amount,
                     due_date: b.due_date,
@@ -192,22 +199,40 @@ export const dashboardService = {
             const idx = plan.schedule.indexOf(periodKey);
             if (idx !== -1 && !paidSet.has(periodKey)) {
                 unpaidInstallmentsTotal += plan.per_month;
+                const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
+                const isExternal = plan.kind === "EXTERNAL_INSTALLMENT";
                 activeBills.push({
                     id: `${plan.loan_journal_id}:${periodKey}`,
                     kind: "INSTALLMENT",
-                    title: `${plan.title} (Cicilan ${idx + 1}/${plan.tenor})`,
+                    payment_type: isExternal ? "BILL_PAYMENT" : "DEBT_INSTALLMENT",
+                    title: `${plan.title} (${idx + 1}/${plan.tenor})`,
                     amount: plan.per_month,
-                    due_date: `${periodKey}-28`,
+                    due_date: `${periodKey}-${dueDayStr}`,
                     period_key: periodKey,
                     status: "unpaid",
                     loan_journal_id: plan.loan_journal_id,
+                    coa_id: plan.coa_id ?? null,
                 });
             }
         }
 
         const totalBills = unpaidBillsTotal + periodPaidBills;
         const totalInstallments = unpaidInstallmentsTotal + periodPaidInstallments;
-        const safeToSpend = totalIncome - periodSpending - totalBills - totalInstallments;
+        const safeToSpend =
+            totalIncome -
+            periodSpending -
+            totalBills -
+            totalInstallments -
+            periodSavingsTransferred;
+
+        const savingsCoaBudget =
+            categoryBudgets.find((c) => c.id === ACCOUNTING_COA_IDS.SAVINGS_FAMILY)
+                ?.effective_budget ?? 0;
+        const remainingSavingsTarget = Math.max(0, savingsCoaBudget - periodSavingsTransferred);
+        const savingsProgressPercent =
+            savingsCoaBudget > 0
+                ? Math.min(100, Math.round((periodSavingsTransferred / savingsCoaBudget) * 100))
+                : 0;
 
         // Recent expenses / transactions summary
         const journalDebitMap = new Map<string, { amount: number; coaName: string }>();
@@ -238,9 +263,16 @@ export const dashboardService = {
                 total_spending: periodSpending,
                 total_bills: totalBills,
                 total_installments: totalInstallments,
+                total_savings_transferred: periodSavingsTransferred,
                 total_savings_balance: totalSavingsBalance,
                 total_remaining_debt: totalRemainingDebt,
                 net_worth: netWorth,
+                savings_goal: {
+                    target_monthly: savingsCoaBudget,
+                    transferred_this_month: periodSavingsTransferred,
+                    remaining_target: remainingSavingsTarget,
+                    progress_percent: savingsProgressPercent,
+                },
             },
             hot_money: hotMoney,
             income_breakdown: [...incomeBreakdownMap.entries()].map(([source, amount]) => ({

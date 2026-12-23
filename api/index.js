@@ -1418,7 +1418,8 @@ var ACCOUNTING_COA_IDS = {
   UTILITIES: "coa_10",
   RENT: "coa_11",
   TRANSPORT: "coa_12",
-  OTHER_EXPENSE: "coa_13"
+  OTHER_EXPENSE: "coa_13",
+  INSTALLMENT_FALLBACK: "coa_19"
 };
 var PeriodKeySchema = z6.string().regex(/^\d{4}-\d{2}$/, "Expected YYYY-MM");
 var DateSchema = z6.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD");
@@ -1460,15 +1461,41 @@ var BillsQuerySchema = z6.object({
   status: z6.enum(["unpaid", "paid"]).default("unpaid")
 });
 var CreateBillSchema = z6.object({
+  kind: z6.enum(["RECURRING_BILL", "INSTALLMENT"]).default("RECURRING_BILL"),
   title: z6.string().min(1).max(255),
-  amount: z6.number().int().positive(),
-  coa_id: z6.string().min(1).max(26).default(ACCOUNTING_COA_IDS.UTILITIES),
-  due_date: DateSchema
+  // RECURRING_BILL fields
+  amount: z6.number().int().positive().optional(),
+  due_date: DateSchema.optional(),
+  // INSTALLMENT fields
+  input_mode: z6.enum(["PER_MONTH", "TOTAL"]).optional().default("PER_MONTH"),
+  monthly_amount: z6.number().int().positive().optional(),
+  total_amount: z6.number().int().positive().optional(),
+  remaining_months: z6.number().int().min(1).max(120).optional(),
+  start_period: PeriodKeySchema.optional(),
+  end_period: PeriodKeySchema.optional(),
+  due_day: z6.number().int().min(1).max(31).optional().default(28),
+  coa_id: z6.string().min(1).max(26).nullable().optional()
 });
 var PayBillSchema = z6.object({
-  bill_id: z6.string().min(1).max(64),
-  wallet_coa_id: z6.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+  bill_or_installment_id: z6.string().min(1).max(100).optional(),
+  bill_id: z6.string().min(1).max(100).optional(),
+  type: z6.enum(["DEBT_INSTALLMENT", "BILL_PAYMENT", "CC_ROLLOVER"]).default("BILL_PAYMENT"),
+  period_key: PeriodKeySchema.optional(),
+  amount: z6.number().int().positive().optional(),
+  source_coa_id: z6.string().min(1).max(26).optional(),
+  wallet_coa_id: z6.string().min(1).max(26).optional(),
+  fee_amount: z6.number().int().min(0).optional().default(0),
+  fee_paid_from: z6.enum(["LIMIT", "BANK"]).optional().default("LIMIT"),
   paid_date: DateSchema,
+  description: z6.string().max(500).optional(),
+  recorded_by: RecordedBySchema
+});
+var SavingsTransferSchema = z6.object({
+  from_coa_id: z6.string().min(1).max(26),
+  to_coa_id: z6.string().min(1).max(26),
+  amount: z6.number().int().positive(),
+  journal_date: DateSchema,
+  description: z6.string().max(500).optional(),
   recorded_by: RecordedBySchema
 });
 var BorrowSavingsSchema = z6.object({
@@ -1503,7 +1530,7 @@ var CategoryListQuerySchema = z6.object({
 });
 var CreateCategorySchema = z6.object({
   name: z6.string().min(1).max(255),
-  type: z6.enum(["EXPENSE", "INCOME"]),
+  type: z6.enum(["EXPENSE", "INCOME", "ASSET"]),
   group_id: z6.string().min(1).max(26).optional(),
   parent_id: z6.string().min(1).max(26).nullable().optional(),
   monthly_budget: z6.number().int().min(0).default(0),
@@ -1667,7 +1694,7 @@ var categoryService = {
     });
   },
   async createCategory(input) {
-    const defaultGroupId = input.type === "EXPENSE" ? ACCOUNTING_GROUP_IDS.EXPENSE_LIFESTYLE : ACCOUNTING_GROUP_IDS.EXTRA_INCOME;
+    const defaultGroupId = input.type === "EXPENSE" ? ACCOUNTING_GROUP_IDS.EXPENSE_LIFESTYLE : input.type === "ASSET" ? ACCOUNTING_GROUP_IDS.LIQUID_ASSETS : ACCOUNTING_GROUP_IDS.EXTRA_INCOME;
     const groupId = input.group_id ?? defaultGroupId;
     if (input.parent_id) {
       const [parent] = await accountingDb.select().from(accountingCoas).where(eq2(accountingCoas.id, input.parent_id));
@@ -1678,7 +1705,7 @@ var categoryService = {
         throw new BadRequestError("Parent category must have the same account type");
       }
     }
-    const prefix = input.type === "EXPENSE" ? "5" : "4";
+    const prefix = input.type === "EXPENSE" ? "5" : input.type === "ASSET" ? "1" : "4";
     const suffix = String(Math.floor(1e3 + Math.random() * 8999));
     const code = input.code?.trim() || `${prefix}-${suffix}`;
     const id = ulid3();
@@ -2116,6 +2143,7 @@ var dashboardService = {
     let periodSpending = 0;
     let periodPaidBills = 0;
     let periodPaidInstallments = 0;
+    let periodSavingsTransferred = 0;
     for (const row of periodRows) {
       const coa = coaMap.get(row.coaId);
       if (!coa) continue;
@@ -2143,6 +2171,9 @@ var dashboardService = {
       if (row.referenceType === "DEBT_INSTALLMENT" && row.coaId === ACCOUNTING_COA_IDS.SAVINGS_FAMILY && row.debit > 0) {
         periodPaidInstallments += row.debit;
       }
+      if (row.referenceType === "SAVINGS_TRANSFER" && row.debit > 0) {
+        periodSavingsTransferred += row.debit;
+      }
     }
     let totalIncome = periodPostedIncome;
     if (salary.status === "PROJECTED" && salary.amount > 0) {
@@ -2160,6 +2191,7 @@ var dashboardService = {
         activeBills.push({
           id: b.id,
           kind: "BILL",
+          payment_type: "BILL_PAYMENT",
           title: b.title,
           amount: b.amount,
           due_date: b.due_date,
@@ -2175,21 +2207,28 @@ var dashboardService = {
       const idx = plan.schedule.indexOf(periodKey);
       if (idx !== -1 && !paidSet.has(periodKey)) {
         unpaidInstallmentsTotal += plan.per_month;
+        const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
+        const isExternal = plan.kind === "EXTERNAL_INSTALLMENT";
         activeBills.push({
           id: `${plan.loan_journal_id}:${periodKey}`,
           kind: "INSTALLMENT",
-          title: `${plan.title} (Cicilan ${idx + 1}/${plan.tenor})`,
+          payment_type: isExternal ? "BILL_PAYMENT" : "DEBT_INSTALLMENT",
+          title: `${plan.title} (${idx + 1}/${plan.tenor})`,
           amount: plan.per_month,
-          due_date: `${periodKey}-28`,
+          due_date: `${periodKey}-${dueDayStr}`,
           period_key: periodKey,
           status: "unpaid",
-          loan_journal_id: plan.loan_journal_id
+          loan_journal_id: plan.loan_journal_id,
+          coa_id: plan.coa_id ?? null
         });
       }
     }
     const totalBills = unpaidBillsTotal + periodPaidBills;
     const totalInstallments = unpaidInstallmentsTotal + periodPaidInstallments;
-    const safeToSpend = totalIncome - periodSpending - totalBills - totalInstallments;
+    const safeToSpend = totalIncome - periodSpending - totalBills - totalInstallments - periodSavingsTransferred;
+    const savingsCoaBudget = categoryBudgets.find((c) => c.id === ACCOUNTING_COA_IDS.SAVINGS_FAMILY)?.effective_budget ?? 0;
+    const remainingSavingsTarget = Math.max(0, savingsCoaBudget - periodSavingsTransferred);
+    const savingsProgressPercent = savingsCoaBudget > 0 ? Math.min(100, Math.round(periodSavingsTransferred / savingsCoaBudget * 100)) : 0;
     const journalDebitMap = /* @__PURE__ */ new Map();
     for (const row of periodRows) {
       const coa = coaMap.get(row.coaId);
@@ -2216,9 +2255,16 @@ var dashboardService = {
         total_spending: periodSpending,
         total_bills: totalBills,
         total_installments: totalInstallments,
+        total_savings_transferred: periodSavingsTransferred,
         total_savings_balance: totalSavingsBalance,
         total_remaining_debt: totalRemainingDebt,
-        net_worth: netWorth
+        net_worth: netWorth,
+        savings_goal: {
+          target_monthly: savingsCoaBudget,
+          transferred_this_month: periodSavingsTransferred,
+          remaining_target: remainingSavingsTarget,
+          progress_percent: savingsProgressPercent
+        }
       },
       hot_money: hotMoney,
       income_breakdown: [...incomeBreakdownMap.entries()].map(([source, amount]) => ({
@@ -2412,6 +2458,18 @@ var debtService = {
 import { desc as desc3, eq as eq7, inArray as inArray3 } from "drizzle-orm";
 import { ulid as ulid6 } from "ulid";
 init_accounting_db();
+function addMonthsPeriod(startPeriod, offset) {
+  const [yStr, mStr] = startPeriod.split("-");
+  const totalMonths = Number(yStr) * 12 + (Number(mStr) - 1) + offset;
+  const year = Math.floor(totalMonths / 12);
+  const month = totalMonths % 12 + 1;
+  return formatPeriodKey(year, month);
+}
+function diffMonthsInclusive(startPeriod, endPeriod) {
+  const [sy, sm] = startPeriod.split("-").map(Number);
+  const [ey, em] = endPeriod.split("-").map(Number);
+  return (ey - sy) * 12 + (em - sm) + 1;
+}
 var transactionService = {
   async createExpense(input) {
     if (input.discount_amount > input.gross_amount) {
@@ -2480,57 +2538,276 @@ var transactionService = {
     );
     return { journal_id: journalId, amount: input.amount };
   },
+  async transferToSavings(input) {
+    if (input.from_coa_id === input.to_coa_id) {
+      throw new BadRequestError("Sumber dan tujuan transfer tidak boleh sama");
+    }
+    const coas = await accountingDb.select().from(accountingCoas).where(inArray3(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
+    const fromCoa = coas.find((c) => c.id === input.from_coa_id);
+    const toCoa = coas.find((c) => c.id === input.to_coa_id);
+    if (!fromCoa || fromCoa.type !== "ASSET" || !toCoa || toCoa.type !== "ASSET") {
+      throw new BadRequestError("Transfer tabungan harus antar akun ASSET");
+    }
+    const periodKey = toPeriodKey(input.journal_date);
+    const journalId = await accountingDb.transaction(
+      (tx) => insertBalancedJournal(tx, {
+        journalDate: input.journal_date,
+        referenceType: "SAVINGS_TRANSFER",
+        periodKey,
+        description: input.description?.trim() || `Transfer ke ${toCoa.name}`,
+        recordedBy: input.recorded_by ?? "Suami",
+        mutations: [
+          { coaId: toCoa.id, debit: input.amount, credit: 0, note: "Tabungan bertambah" },
+          { coaId: fromCoa.id, debit: 0, credit: input.amount, note: `Dari ${fromCoa.name}` }
+        ]
+      })
+    );
+    return { journal_id: journalId, amount: input.amount };
+  },
   async createBill(input) {
-    return accountingDb.transaction(async (tx) => {
-      const [billsGroup] = await tx.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
-      if (!billsGroup) {
-        throw new NotFoundError("EXPENSE_BILLS group not found");
+    const kind = input.kind ?? "RECURRING_BILL";
+    if (kind === "RECURRING_BILL") {
+      if (!input.amount || !input.due_date) {
+        throw new BadRequestError("amount and due_date are required for RECURRING_BILL");
       }
-      const newBill = {
-        id: `bill_${ulid6()}`,
+      const coaId2 = input.coa_id || ACCOUNTING_COA_IDS.UTILITIES;
+      return accountingDb.transaction(async (tx) => {
+        const [billsGroup] = await tx.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        if (!billsGroup) {
+          throw new NotFoundError("EXPENSE_BILLS group not found");
+        }
+        const newBill = {
+          id: `bill_${ulid6()}`,
+          title: input.title.trim(),
+          amount: input.amount,
+          coa_id: coaId2,
+          due_date: input.due_date,
+          period_key: toPeriodKey(input.due_date)
+        };
+        const existing = billsGroup.meta.bills ?? [];
+        await tx.update(accountingGroups).set({
+          meta: { ...billsGroup.meta, bills: [...existing, newBill] },
+          modifiedOn: /* @__PURE__ */ new Date()
+        }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        return newBill;
+      });
+    }
+    const now = /* @__PURE__ */ new Date();
+    const startPeriod = input.start_period ?? formatPeriodKey(now.getFullYear(), now.getMonth() + 1);
+    const inputMode = input.input_mode ?? "PER_MONTH";
+    let months = input.remaining_months ?? 0;
+    if (months <= 0 && input.end_period) {
+      months = diffMonthsInclusive(startPeriod, input.end_period);
+    }
+    if (months <= 0) {
+      throw new BadRequestError("remaining_months or valid end_period is required");
+    }
+    let perMonth = 0;
+    let totalAmount = 0;
+    if (inputMode === "PER_MONTH") {
+      perMonth = input.monthly_amount ?? input.amount ?? 0;
+      if (perMonth <= 0) throw new BadRequestError("monthly_amount must be > 0");
+      totalAmount = perMonth * months;
+    } else {
+      totalAmount = input.total_amount ?? input.amount ?? 0;
+      if (totalAmount <= 0) throw new BadRequestError("total_amount must be > 0");
+      perMonth = Math.ceil(totalAmount / months);
+    }
+    const schedule = Array.from({ length: months }, (_, i) => addMonthsPeriod(startPeriod, i));
+    const coaId = input.coa_id || ACCOUNTING_COA_IDS.INSTALLMENT_FALLBACK;
+    const dueDay = input.due_day ?? 28;
+    return accountingDb.transaction(async (tx) => {
+      const [debtGroup] = await tx.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      if (!debtGroup) {
+        throw new NotFoundError("INTERNAL_DEBT group not found");
+      }
+      const planId = `inst_${ulid6()}`;
+      const newPlan = {
+        loan_journal_id: planId,
         title: input.title.trim(),
-        amount: input.amount,
-        coa_id: input.coa_id,
-        due_date: input.due_date,
-        period_key: toPeriodKey(input.due_date)
+        kind: "EXTERNAL_INSTALLMENT",
+        total: totalAmount,
+        tenor: months,
+        per_month: perMonth,
+        due_day: dueDay,
+        coa_id: coaId,
+        schedule,
+        paid_periods: []
       };
-      const existing = billsGroup.meta.bills ?? [];
+      const existingPlans = debtGroup.meta.installments ?? [];
       await tx.update(accountingGroups).set({
-        meta: { ...billsGroup.meta, bills: [...existing, newBill] },
+        meta: { ...debtGroup.meta, installments: [...existingPlans, newPlan] },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
-      return newBill;
+      }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      return newPlan;
     });
   },
   async payBill(input) {
+    const targetId = input.bill_or_installment_id ?? input.bill_id;
+    if (!targetId) {
+      throw new BadRequestError("bill_or_installment_id is required");
+    }
+    const sourceCoaId = input.source_coa_id ?? input.wallet_coa_id ?? ACCOUNTING_COA_IDS.BANK_PAYROLL;
+    const paymentType = input.type ?? "BILL_PAYMENT";
+    if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
+      const hotMoney = await creditCardService.getHotMoneySummary();
+      const feeAmt = input.fee_amount ?? 0;
+      const payAmt = input.amount ?? 0;
+      const feeMode = input.fee_paid_from ?? "LIMIT";
+      const needed = payAmt + (feeMode === "LIMIT" ? feeAmt : 0);
+      if (needed > hotMoney.available_limit) {
+        throw new BadRequestError(
+          `Sisa limit CC tidak mencukupi (tersedia Rp ${hotMoney.available_limit.toLocaleString("id-ID")}, butuh Rp ${needed.toLocaleString("id-ID")})`
+        );
+      }
+    }
     return accountingDb.transaction(async (tx) => {
-      const [billsGroup] = await tx.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
-      if (!billsGroup) {
-        throw new NotFoundError("EXPENSE_BILLS group not found");
+      const groups = await tx.select().from(accountingGroups).where(
+        inArray3(accountingGroups.id, [
+          ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
+          ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
+        ])
+      );
+      const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
+      const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+      const bills = billsGroup?.meta.bills ?? [];
+      const bill = bills.find((b) => b.id === targetId);
+      if (bill) {
+        const payAmount2 = input.amount ?? bill.amount;
+        const periodKey2 = input.period_key ?? bill.period_key;
+        const desc6 = input.description?.trim() || bill.title;
+        let journalId2;
+        if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
+          const feeAmt = input.fee_amount ?? 0;
+          const feeMode = input.fee_paid_from ?? "LIMIT";
+          const mutations = [
+            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount2, credit: 0, note: `Bayar ${desc6}` },
+            {
+              coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
+              debit: 0,
+              credit: feeMode === "LIMIT" ? payAmount2 + feeAmt : payAmount2,
+              note: "Tagihan CC baru"
+            }
+          ];
+          if (feeAmt > 0) {
+            mutations.push({ coaId: ACCOUNTING_COA_IDS.FINANCE_FEE, debit: feeAmt, credit: 0, note: "Biaya admin CC" });
+            if (feeMode === "BANK") {
+              mutations.push({ coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL, debit: 0, credit: feeAmt, note: "Fee CC dari bank" });
+            }
+          }
+          journalId2 = await insertBalancedJournal(tx, {
+            journalDate: input.paid_date,
+            referenceType: "CC_ROLLOVER",
+            referenceId: bill.id,
+            periodKey: periodKey2,
+            description: desc6,
+            recordedBy: input.recorded_by ?? "Suami",
+            mutations
+          });
+        } else {
+          journalId2 = await insertBalancedJournal(tx, {
+            journalDate: input.paid_date,
+            referenceType: "BILL_PAYMENT",
+            referenceId: bill.id,
+            periodKey: periodKey2,
+            description: desc6,
+            recordedBy: input.recorded_by ?? "Suami",
+            mutations: [
+              { coaId: bill.coa_id, debit: payAmount2, credit: 0, note: `Bayar tagihan ${desc6}` },
+              { coaId: sourceCoaId, debit: 0, credit: payAmount2, note: "Pembayaran tagihan" }
+            ]
+          });
+        }
+        await tx.update(accountingGroups).set({
+          meta: { ...billsGroup.meta, bills: bills.filter((b) => b.id !== bill.id) },
+          modifiedOn: /* @__PURE__ */ new Date()
+        }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        return { journal_id: journalId2, status: "PAID" };
       }
-      const bills = billsGroup.meta.bills ?? [];
-      const bill = bills.find((b) => b.id === input.bill_id);
-      if (!bill) {
-        throw new NotFoundError("Scheduled bill not found");
+      const [parsedLoanId, parsedPeriod] = targetId.includes(":") ? targetId.split(":") : [targetId, input.period_key];
+      const periodKey = input.period_key ?? parsedPeriod;
+      if (!periodKey) {
+        throw new NotFoundError("Scheduled bill or installment period not found");
       }
-      const journalId = await insertBalancedJournal(tx, {
-        journalDate: input.paid_date,
-        referenceType: "BILL_PAYMENT",
-        referenceId: bill.id,
-        periodKey: bill.period_key,
-        description: bill.title,
-        recordedBy: input.recorded_by ?? "Suami",
-        mutations: [
-          { coaId: bill.coa_id, debit: bill.amount, credit: 0, note: `Bayar tagihan ${bill.title}` },
-          { coaId: input.wallet_coa_id, debit: 0, credit: bill.amount, note: "Pembayaran tagihan" }
-        ]
-      });
-      const remaining = bills.filter((b) => b.id !== input.bill_id);
+      const plans = debtGroup?.meta.installments ?? [];
+      const planIndex = plans.findIndex((p) => p.loan_journal_id === parsedLoanId);
+      if (planIndex === -1) {
+        throw new NotFoundError("Scheduled bill or installment not found");
+      }
+      const plan = plans[planIndex];
+      const paidPeriods = plan.paid_periods ?? [];
+      if (paidPeriods.includes(periodKey)) {
+        throw new BadRequestError(`Installment for ${periodKey} is already paid`);
+      }
+      const payAmount = input.amount ?? plan.per_month;
+      const instNum = Math.max(1, plan.schedule.indexOf(periodKey) + 1);
+      const desc5 = input.description?.trim() || `${plan.title} (${instNum}/${plan.tenor})`;
+      let journalId;
+      if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
+        const feeAmt = input.fee_amount ?? 0;
+        const feeMode = input.fee_paid_from ?? "LIMIT";
+        const mutations = [
+          { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount, credit: 0, note: `Bayar ${desc5}` },
+          {
+            coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
+            debit: 0,
+            credit: feeMode === "LIMIT" ? payAmount + feeAmt : payAmount,
+            note: "Tagihan CC baru"
+          }
+        ];
+        if (feeAmt > 0) {
+          mutations.push({ coaId: ACCOUNTING_COA_IDS.FINANCE_FEE, debit: feeAmt, credit: 0, note: "Biaya admin CC" });
+          if (feeMode === "BANK") {
+            mutations.push({ coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL, debit: 0, credit: feeAmt, note: "Fee CC dari bank" });
+          }
+        }
+        journalId = await insertBalancedJournal(tx, {
+          journalDate: input.paid_date,
+          referenceType: "CC_ROLLOVER",
+          referenceId: `${plan.loan_journal_id}:${periodKey}`,
+          periodKey,
+          description: desc5,
+          recordedBy: input.recorded_by ?? "Suami",
+          mutations
+        });
+      } else if (plan.kind === "EXTERNAL_INSTALLMENT") {
+        const targetExpenseCoa = plan.coa_id || ACCOUNTING_COA_IDS.INSTALLMENT_FALLBACK;
+        journalId = await insertBalancedJournal(tx, {
+          journalDate: input.paid_date,
+          referenceType: "BILL_PAYMENT",
+          referenceId: `${plan.loan_journal_id}:${periodKey}`,
+          periodKey,
+          description: desc5,
+          recordedBy: input.recorded_by ?? "Suami",
+          mutations: [
+            { coaId: targetExpenseCoa, debit: payAmount, credit: 0, note: desc5 },
+            { coaId: sourceCoaId, debit: 0, credit: payAmount, note: "Pembayaran cicilan" }
+          ]
+        });
+      } else {
+        journalId = ulid6();
+        await tx.insert(accountingLedgerJournals).values({
+          id: journalId,
+          journalDate: input.paid_date,
+          referenceType: "DEBT_INSTALLMENT",
+          referenceId: `${plan.loan_journal_id}:${periodKey}`,
+          periodKey,
+          description: desc5,
+          recordedBy: input.recorded_by ?? "Suami"
+        });
+        await tx.insert(accountingLedgerMutations).values([
+          { id: ulid6(), journalId, coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY, debit: payAmount, credit: 0, note: "Saldo tabungan kembali" },
+          { id: ulid6(), journalId, coaId: sourceCoaId, debit: 0, credit: payAmount, note: `Potong budget ${periodKey}` },
+          { id: ulid6(), journalId, coaId: ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS, debit: payAmount, credit: 0, note: "Sisa hutang turun" }
+        ]);
+      }
+      const updatedPlans = [...plans];
+      updatedPlans[planIndex] = { ...plan, paid_periods: [...paidPeriods, periodKey] };
       await tx.update(accountingGroups).set({
-        meta: { ...billsGroup.meta, bills: remaining },
+        meta: { ...debtGroup.meta, installments: updatedPlans },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
-      return { journal_id: journalId, paid_bill: bill };
+      }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      return { journal_id: journalId, status: "PAID" };
     });
   },
   async getBills(status) {
@@ -2548,6 +2825,7 @@ var transactionService = {
         items2.push({
           id: b.id,
           kind: "BILL",
+          payment_type: "BILL_PAYMENT",
           title: b.title,
           amount: b.amount,
           due_date: b.due_date,
@@ -2559,18 +2837,22 @@ var transactionService = {
       }
       for (const plan of debtGroup?.meta.installments ?? []) {
         const paidSet = new Set(plan.paid_periods ?? []);
+        const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
         plan.schedule.forEach((pk, idx) => {
           if (!paidSet.has(pk)) {
+            const isExternal = plan.kind === "EXTERNAL_INSTALLMENT";
             items2.push({
               id: `${plan.loan_journal_id}:${pk}`,
               kind: "INSTALLMENT",
-              title: `${plan.title} (Cicilan ${idx + 1}/${plan.tenor})`,
+              payment_type: isExternal ? "BILL_PAYMENT" : "DEBT_INSTALLMENT",
+              title: `${plan.title} (${idx + 1}/${plan.tenor})`,
               amount: plan.per_month,
-              due_date: `${pk}-28`,
+              due_date: `${pk}-${dueDayStr}`,
               period_key: pk,
               year: pk.slice(0, 4),
               status: "unpaid",
-              loan_journal_id: plan.loan_journal_id
+              loan_journal_id: plan.loan_journal_id,
+              coa_id: plan.coa_id ?? null
             });
           }
         });
@@ -2582,8 +2864,7 @@ var transactionService = {
         referenceType: accountingLedgerJournals.referenceType,
         periodKey: accountingLedgerJournals.periodKey,
         description: accountingLedgerJournals.description,
-        debit: accountingLedgerMutations.debit,
-        coaId: accountingLedgerMutations.coaId
+        debit: accountingLedgerMutations.debit
       }).from(accountingLedgerJournals).innerJoin(
         accountingLedgerMutations,
         eq7(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
@@ -2595,6 +2876,7 @@ var transactionService = {
         items2.push({
           id: row.id,
           kind: row.referenceType === "DEBT_INSTALLMENT" ? "INSTALLMENT" : "BILL",
+          payment_type: row.referenceType === "DEBT_INSTALLMENT" ? "DEBT_INSTALLMENT" : "BILL_PAYMENT",
           title: row.description,
           amount: row.debit,
           due_date: row.journalDate,
@@ -2692,6 +2974,11 @@ var deleteCategory = defineEndpoint({
   params: CategoryIdParamSchema,
   run: ({ params }) => categoryService.deleteCategory(params.id)
 });
+var transferToSavings = defineEndpoint({
+  body: SavingsTransferSchema,
+  status: http_status_default.CREATED,
+  run: ({ body }) => transactionService.transferToSavings(body)
+});
 
 // apps/modules/glow-money/routes.ts
 var glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
@@ -2710,6 +2997,7 @@ var glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
   r.post("/categories", createCategory);
   r.patch("/categories/:id", updateCategory);
   r.delete("/categories/:id", deleteCategory);
+  r.post("/savings/transfer", transferToSavings);
 });
 
 // apps/modules/glow-notebook/constant.ts

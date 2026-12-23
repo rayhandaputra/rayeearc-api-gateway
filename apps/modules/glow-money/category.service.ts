@@ -153,7 +153,7 @@ export const categoryService = {
 
     async createCategory(input: {
         name: string;
-        type: "EXPENSE" | "INCOME";
+        type: "EXPENSE" | "INCOME" | "ASSET";
         group_id?: string;
         parent_id?: string | null;
         monthly_budget: number;
@@ -164,7 +164,9 @@ export const categoryService = {
         const defaultGroupId =
             input.type === "EXPENSE"
                 ? ACCOUNTING_GROUP_IDS.EXPENSE_LIFESTYLE
-                : ACCOUNTING_GROUP_IDS.EXTRA_INCOME;
+                : input.type === "ASSET"
+                  ? ACCOUNTING_GROUP_IDS.LIQUID_ASSETS
+                  : ACCOUNTING_GROUP_IDS.EXTRA_INCOME;
         const groupId = input.group_id ?? defaultGroupId;
 
         if (input.parent_id) {
@@ -180,7 +182,7 @@ export const categoryService = {
             }
         }
 
-        const prefix = input.type === "EXPENSE" ? "5" : "4";
+        const prefix = input.type === "EXPENSE" ? "5" : input.type === "ASSET" ? "1" : "4";
         const suffix = String(Math.floor(1000 + Math.random() * 8999));
         const code = input.code?.trim() || `${prefix}-${suffix}`;
         const id = ulid();

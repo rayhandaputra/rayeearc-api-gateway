@@ -13,6 +13,7 @@ import {
     PayBillSchema,
     PayInstallmentSchema,
     SalaryTimelineQuerySchema,
+    SavingsTransferSchema,
     UpdateCategorySchema,
     UpsertSalaryScheduleSchema,
 } from "./constant";
@@ -109,4 +110,10 @@ export const updateCategory = defineEndpoint({
 export const deleteCategory = defineEndpoint({
     params: CategoryIdParamSchema,
     run: ({ params }) => categoryService.deleteCategory(params.id),
+});
+
+export const transferToSavings = defineEndpoint({
+    body: SavingsTransferSchema,
+    status: HttpStatusCode.CREATED,
+    run: ({ body }) => transactionService.transferToSavings(body),
 });

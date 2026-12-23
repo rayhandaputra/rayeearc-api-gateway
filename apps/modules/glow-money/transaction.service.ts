@@ -7,10 +7,26 @@ import {
     accountingGroups,
     accountingLedgerJournals,
     accountingLedgerMutations,
+    type InstallmentPlanEntry,
     type ScheduledBillEntry,
 } from "../../core/database/accounting-db";
 import { ACCOUNTING_COA_IDS, ACCOUNTING_GROUP_IDS } from "./constant";
-import { insertBalancedJournal, toPeriodKey } from "./ledger.helper";
+import { creditCardService } from "./credit-card.service";
+import { formatPeriodKey, insertBalancedJournal, toPeriodKey, type MutationInput } from "./ledger.helper";
+
+function addMonthsPeriod(startPeriod: string, offset: number): string {
+    const [yStr, mStr] = startPeriod.split("-");
+    const totalMonths = Number(yStr) * 12 + (Number(mStr) - 1) + offset;
+    const year = Math.floor(totalMonths / 12);
+    const month = (totalMonths % 12) + 1;
+    return formatPeriodKey(year, month);
+}
+
+function diffMonthsInclusive(startPeriod: string, endPeriod: string): number {
+    const [sy, sm] = startPeriod.split("-").map(Number);
+    const [ey, em] = endPeriod.split("-").map(Number);
+    return (ey - sy) * 12 + (em - sm) + 1;
+}
 
 export const transactionService = {
     async createExpense(input: {
@@ -116,89 +132,382 @@ export const transactionService = {
         return { journal_id: journalId, amount: input.amount };
     },
 
-    async createBill(input: {
-        title: string;
+    async transferToSavings(input: {
+        from_coa_id: string;
+        to_coa_id: string;
         amount: number;
-        coa_id: string;
-        due_date: string;
+        journal_date: string;
+        description?: string;
+        recorded_by?: "Suami" | "Istri";
     }) {
+        if (input.from_coa_id === input.to_coa_id) {
+            throw new BadRequestError("Sumber dan tujuan transfer tidak boleh sama");
+        }
+
+        const coas = await accountingDb
+            .select()
+            .from(accountingCoas)
+            .where(inArray(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
+
+        const fromCoa = coas.find((c) => c.id === input.from_coa_id);
+        const toCoa = coas.find((c) => c.id === input.to_coa_id);
+
+        if (!fromCoa || fromCoa.type !== "ASSET" || !toCoa || toCoa.type !== "ASSET") {
+            throw new BadRequestError("Transfer tabungan harus antar akun ASSET");
+        }
+
+        const periodKey = toPeriodKey(input.journal_date);
+        const journalId = await accountingDb.transaction((tx) =>
+            insertBalancedJournal(tx, {
+                journalDate: input.journal_date,
+                referenceType: "SAVINGS_TRANSFER",
+                periodKey,
+                description: input.description?.trim() || `Transfer ke ${toCoa.name}`,
+                recordedBy: input.recorded_by ?? "Suami",
+                mutations: [
+                    { coaId: toCoa.id, debit: input.amount, credit: 0, note: "Tabungan bertambah" },
+                    { coaId: fromCoa.id, debit: 0, credit: input.amount, note: `Dari ${fromCoa.name}` },
+                ],
+            }),
+        );
+
+        return { journal_id: journalId, amount: input.amount };
+    },
+
+    async createBill(input: {
+        kind?: "RECURRING_BILL" | "INSTALLMENT";
+        title: string;
+        amount?: number;
+        due_date?: string;
+        input_mode?: "PER_MONTH" | "TOTAL";
+        monthly_amount?: number;
+        total_amount?: number;
+        remaining_months?: number;
+        start_period?: string;
+        end_period?: string;
+        due_day?: number;
+        coa_id?: string | null;
+    }) {
+        const kind = input.kind ?? "RECURRING_BILL";
+
+        if (kind === "RECURRING_BILL") {
+            if (!input.amount || !input.due_date) {
+                throw new BadRequestError("amount and due_date are required for RECURRING_BILL");
+            }
+            const coaId = input.coa_id || ACCOUNTING_COA_IDS.UTILITIES;
+
+            return accountingDb.transaction(async (tx) => {
+                const [billsGroup] = await tx
+                    .select()
+                    .from(accountingGroups)
+                    .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+
+                if (!billsGroup) {
+                    throw new NotFoundError("EXPENSE_BILLS group not found");
+                }
+
+                const newBill: ScheduledBillEntry = {
+                    id: `bill_${ulid()}`,
+                    title: input.title.trim(),
+                    amount: input.amount!,
+                    coa_id: coaId,
+                    due_date: input.due_date!,
+                    period_key: toPeriodKey(input.due_date!),
+                };
+
+                const existing = billsGroup.meta.bills ?? [];
+                await tx
+                    .update(accountingGroups)
+                    .set({
+                        meta: { ...billsGroup.meta, bills: [...existing, newBill] },
+                        modifiedOn: new Date(),
+                    })
+                    .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+
+                return newBill;
+            });
+        }
+
+        // INSTALLMENT mode
+        const now = new Date();
+        const startPeriod =
+            input.start_period ?? formatPeriodKey(now.getFullYear(), now.getMonth() + 1);
+        const inputMode = input.input_mode ?? "PER_MONTH";
+
+        let months = input.remaining_months ?? 0;
+        if (months <= 0 && input.end_period) {
+            months = diffMonthsInclusive(startPeriod, input.end_period);
+        }
+        if (months <= 0) {
+            throw new BadRequestError("remaining_months or valid end_period is required");
+        }
+
+        let perMonth = 0;
+        let totalAmount = 0;
+        if (inputMode === "PER_MONTH") {
+            perMonth = input.monthly_amount ?? input.amount ?? 0;
+            if (perMonth <= 0) throw new BadRequestError("monthly_amount must be > 0");
+            totalAmount = perMonth * months;
+        } else {
+            totalAmount = input.total_amount ?? input.amount ?? 0;
+            if (totalAmount <= 0) throw new BadRequestError("total_amount must be > 0");
+            perMonth = Math.ceil(totalAmount / months);
+        }
+
+        const schedule = Array.from({ length: months }, (_, i) => addMonthsPeriod(startPeriod, i));
+        const coaId = input.coa_id || ACCOUNTING_COA_IDS.INSTALLMENT_FALLBACK;
+        const dueDay = input.due_day ?? 28;
+
         return accountingDb.transaction(async (tx) => {
-            const [billsGroup] = await tx
+            const [debtGroup] = await tx
                 .select()
                 .from(accountingGroups)
-                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
 
-            if (!billsGroup) {
-                throw new NotFoundError("EXPENSE_BILLS group not found");
+            if (!debtGroup) {
+                throw new NotFoundError("INTERNAL_DEBT group not found");
             }
 
-            const newBill: ScheduledBillEntry = {
-                id: `bill_${ulid()}`,
+            const planId = `inst_${ulid()}`;
+            const newPlan: InstallmentPlanEntry = {
+                loan_journal_id: planId,
                 title: input.title.trim(),
-                amount: input.amount,
-                coa_id: input.coa_id,
-                due_date: input.due_date,
-                period_key: toPeriodKey(input.due_date),
+                kind: "EXTERNAL_INSTALLMENT",
+                total: totalAmount,
+                tenor: months,
+                per_month: perMonth,
+                due_day: dueDay,
+                coa_id: coaId,
+                schedule,
+                paid_periods: [],
             };
 
-            const existing = billsGroup.meta.bills ?? [];
+            const existingPlans = debtGroup.meta.installments ?? [];
             await tx
                 .update(accountingGroups)
                 .set({
-                    meta: { ...billsGroup.meta, bills: [...existing, newBill] },
+                    meta: { ...debtGroup.meta, installments: [...existingPlans, newPlan] },
                     modifiedOn: new Date(),
                 })
-                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
 
-            return newBill;
+            return newPlan;
         });
     },
 
     async payBill(input: {
-        bill_id: string;
-        wallet_coa_id: string;
+        bill_or_installment_id?: string;
+        bill_id?: string;
+        type?: "DEBT_INSTALLMENT" | "BILL_PAYMENT" | "CC_ROLLOVER";
+        period_key?: string;
+        amount?: number;
+        source_coa_id?: string;
+        wallet_coa_id?: string;
+        fee_amount?: number;
+        fee_paid_from?: "LIMIT" | "BANK";
         paid_date: string;
+        description?: string;
         recorded_by?: "Suami" | "Istri";
     }) {
+        const targetId = input.bill_or_installment_id ?? input.bill_id;
+        if (!targetId) {
+            throw new BadRequestError("bill_or_installment_id is required");
+        }
+
+        const sourceCoaId =
+            input.source_coa_id ?? input.wallet_coa_id ?? ACCOUNTING_COA_IDS.BANK_PAYROLL;
+        const paymentType = input.type ?? "BILL_PAYMENT";
+
+        // Validate CC rollover limit BEFORE transaction if paying via CC
+        if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
+            const hotMoney = await creditCardService.getHotMoneySummary();
+            const feeAmt = input.fee_amount ?? 0;
+            const payAmt = input.amount ?? 0;
+            const feeMode = input.fee_paid_from ?? "LIMIT";
+            const needed = payAmt + (feeMode === "LIMIT" ? feeAmt : 0);
+            if (needed > hotMoney.available_limit) {
+                throw new BadRequestError(
+                    `Sisa limit CC tidak mencukupi (tersedia Rp ${hotMoney.available_limit.toLocaleString("id-ID")}, butuh Rp ${needed.toLocaleString("id-ID")})`,
+                );
+            }
+        }
+
         return accountingDb.transaction(async (tx) => {
-            const [billsGroup] = await tx
+            const groups = await tx
                 .select()
                 .from(accountingGroups)
-                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+                .where(
+                    inArray(accountingGroups.id, [
+                        ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
+                        ACCOUNTING_GROUP_IDS.INTERNAL_DEBT,
+                    ]),
+                );
 
-            if (!billsGroup) {
-                throw new NotFoundError("EXPENSE_BILLS group not found");
+            const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
+            const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+
+            // Case A: Scheduled recurring bill in grp_08.meta.bills
+            const bills = billsGroup?.meta.bills ?? [];
+            const bill = bills.find((b) => b.id === targetId);
+
+            if (bill) {
+                const payAmount = input.amount ?? bill.amount;
+                const periodKey = input.period_key ?? bill.period_key;
+                const desc = input.description?.trim() || bill.title;
+
+                let journalId: string;
+                if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
+                    const feeAmt = input.fee_amount ?? 0;
+                    const feeMode = input.fee_paid_from ?? "LIMIT";
+                    const mutations: MutationInput[] = [
+                        { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount, credit: 0, note: `Bayar ${desc}` },
+                        {
+                            coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
+                            debit: 0,
+                            credit: feeMode === "LIMIT" ? payAmount + feeAmt : payAmount,
+                            note: "Tagihan CC baru",
+                        },
+                    ];
+                    if (feeAmt > 0) {
+                        mutations.push({ coaId: ACCOUNTING_COA_IDS.FINANCE_FEE, debit: feeAmt, credit: 0, note: "Biaya admin CC" });
+                        if (feeMode === "BANK") {
+                            mutations.push({ coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL, debit: 0, credit: feeAmt, note: "Fee CC dari bank" });
+                        }
+                    }
+                    journalId = await insertBalancedJournal(tx, {
+                        journalDate: input.paid_date,
+                        referenceType: "CC_ROLLOVER",
+                        referenceId: bill.id,
+                        periodKey,
+                        description: desc,
+                        recordedBy: input.recorded_by ?? "Suami",
+                        mutations,
+                    });
+                } else {
+                    journalId = await insertBalancedJournal(tx, {
+                        journalDate: input.paid_date,
+                        referenceType: "BILL_PAYMENT",
+                        referenceId: bill.id,
+                        periodKey,
+                        description: desc,
+                        recordedBy: input.recorded_by ?? "Suami",
+                        mutations: [
+                            { coaId: bill.coa_id, debit: payAmount, credit: 0, note: `Bayar tagihan ${desc}` },
+                            { coaId: sourceCoaId, debit: 0, credit: payAmount, note: "Pembayaran tagihan" },
+                        ],
+                    });
+                }
+
+                await tx
+                    .update(accountingGroups)
+                    .set({
+                        meta: { ...billsGroup!.meta, bills: bills.filter((b) => b.id !== bill.id) },
+                        modifiedOn: new Date(),
+                    })
+                    .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+
+                return { journal_id: journalId, status: "PAID" as const };
             }
 
-            const bills = billsGroup.meta.bills ?? [];
-            const bill = bills.find((b) => b.id === input.bill_id);
-            if (!bill) {
-                throw new NotFoundError("Scheduled bill not found");
+            // Case B: Installment (either "loanId:YYYY-MM" or loanId + period_key)
+            const [parsedLoanId, parsedPeriod] = targetId.includes(":")
+                ? targetId.split(":")
+                : [targetId, input.period_key];
+            const periodKey = input.period_key ?? parsedPeriod;
+
+            if (!periodKey) {
+                throw new NotFoundError("Scheduled bill or installment period not found");
             }
 
-            const journalId = await insertBalancedJournal(tx, {
-                journalDate: input.paid_date,
-                referenceType: "BILL_PAYMENT",
-                referenceId: bill.id,
-                periodKey: bill.period_key,
-                description: bill.title,
-                recordedBy: input.recorded_by ?? "Suami",
-                mutations: [
-                    { coaId: bill.coa_id, debit: bill.amount, credit: 0, note: `Bayar tagihan ${bill.title}` },
-                    { coaId: input.wallet_coa_id, debit: 0, credit: bill.amount, note: "Pembayaran tagihan" },
-                ],
-            });
+            const plans = debtGroup?.meta.installments ?? [];
+            const planIndex = plans.findIndex((p) => p.loan_journal_id === parsedLoanId);
+            if (planIndex === -1) {
+                throw new NotFoundError("Scheduled bill or installment not found");
+            }
 
-            const remaining = bills.filter((b) => b.id !== input.bill_id);
+            const plan = plans[planIndex];
+            const paidPeriods = plan.paid_periods ?? [];
+            if (paidPeriods.includes(periodKey)) {
+                throw new BadRequestError(`Installment for ${periodKey} is already paid`);
+            }
+
+            const payAmount = input.amount ?? plan.per_month;
+            const instNum = Math.max(1, plan.schedule.indexOf(periodKey) + 1);
+            const desc = input.description?.trim() || `${plan.title} (${instNum}/${plan.tenor})`;
+
+            let journalId: string;
+            if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
+                const feeAmt = input.fee_amount ?? 0;
+                const feeMode = input.fee_paid_from ?? "LIMIT";
+                const mutations: MutationInput[] = [
+                    { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount, credit: 0, note: `Bayar ${desc}` },
+                    {
+                        coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
+                        debit: 0,
+                        credit: feeMode === "LIMIT" ? payAmount + feeAmt : payAmount,
+                        note: "Tagihan CC baru",
+                    },
+                ];
+                if (feeAmt > 0) {
+                    mutations.push({ coaId: ACCOUNTING_COA_IDS.FINANCE_FEE, debit: feeAmt, credit: 0, note: "Biaya admin CC" });
+                    if (feeMode === "BANK") {
+                        mutations.push({ coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL, debit: 0, credit: feeAmt, note: "Fee CC dari bank" });
+                    }
+                }
+                journalId = await insertBalancedJournal(tx, {
+                    journalDate: input.paid_date,
+                    referenceType: "CC_ROLLOVER",
+                    referenceId: `${plan.loan_journal_id}:${periodKey}`,
+                    periodKey,
+                    description: desc,
+                    recordedBy: input.recorded_by ?? "Suami",
+                    mutations,
+                });
+            } else if (plan.kind === "EXTERNAL_INSTALLMENT") {
+                const targetExpenseCoa = plan.coa_id || ACCOUNTING_COA_IDS.INSTALLMENT_FALLBACK;
+                journalId = await insertBalancedJournal(tx, {
+                    journalDate: input.paid_date,
+                    referenceType: "BILL_PAYMENT",
+                    referenceId: `${plan.loan_journal_id}:${periodKey}`,
+                    periodKey,
+                    description: desc,
+                    recordedBy: input.recorded_by ?? "Suami",
+                    mutations: [
+                        { coaId: targetExpenseCoa, debit: payAmount, credit: 0, note: desc },
+                        { coaId: sourceCoaId, debit: 0, credit: payAmount, note: "Pembayaran cicilan" },
+                    ],
+                });
+            } else {
+                // Internal Debt Installment (Pinjam Tabungan)
+                journalId = ulid();
+                await tx.insert(accountingLedgerJournals).values({
+                    id: journalId,
+                    journalDate: input.paid_date,
+                    referenceType: "DEBT_INSTALLMENT",
+                    referenceId: `${plan.loan_journal_id}:${periodKey}`,
+                    periodKey,
+                    description: desc,
+                    recordedBy: input.recorded_by ?? "Suami",
+                });
+                await tx.insert(accountingLedgerMutations).values([
+                    { id: ulid(), journalId, coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY, debit: payAmount, credit: 0, note: "Saldo tabungan kembali" },
+                    { id: ulid(), journalId, coaId: sourceCoaId, debit: 0, credit: payAmount, note: `Potong budget ${periodKey}` },
+                    { id: ulid(), journalId, coaId: ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS, debit: payAmount, credit: 0, note: "Sisa hutang turun" },
+                ]);
+            }
+
+            const updatedPlans = [...plans];
+            updatedPlans[planIndex] = { ...plan, paid_periods: [...paidPeriods, periodKey] };
+
             await tx
                 .update(accountingGroups)
                 .set({
-                    meta: { ...billsGroup.meta, bills: remaining },
+                    meta: { ...debtGroup!.meta, installments: updatedPlans },
                     modifiedOn: new Date(),
                 })
-                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
 
-            return { journal_id: journalId, paid_bill: bill };
+            return { journal_id: journalId, status: "PAID" as const };
         });
     },
 
@@ -219,6 +528,7 @@ export const transactionService = {
         type BillListItem = {
             id: string;
             kind: "BILL" | "INSTALLMENT";
+            payment_type: "BILL_PAYMENT" | "DEBT_INSTALLMENT";
             title: string;
             amount: number;
             due_date: string;
@@ -226,7 +536,7 @@ export const transactionService = {
             year: string;
             status: "unpaid" | "paid";
             loan_journal_id?: string;
-            coa_id?: string;
+            coa_id?: string | null;
         };
 
         const items: BillListItem[] = [];
@@ -236,6 +546,7 @@ export const transactionService = {
                 items.push({
                     id: b.id,
                     kind: "BILL",
+                    payment_type: "BILL_PAYMENT",
                     title: b.title,
                     amount: b.amount,
                     due_date: b.due_date,
@@ -248,18 +559,22 @@ export const transactionService = {
 
             for (const plan of debtGroup?.meta.installments ?? []) {
                 const paidSet = new Set(plan.paid_periods ?? []);
+                const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
                 plan.schedule.forEach((pk, idx) => {
                     if (!paidSet.has(pk)) {
+                        const isExternal = plan.kind === "EXTERNAL_INSTALLMENT";
                         items.push({
                             id: `${plan.loan_journal_id}:${pk}`,
                             kind: "INSTALLMENT",
-                            title: `${plan.title} (Cicilan ${idx + 1}/${plan.tenor})`,
+                            payment_type: isExternal ? "BILL_PAYMENT" : "DEBT_INSTALLMENT",
+                            title: `${plan.title} (${idx + 1}/${plan.tenor})`,
                             amount: plan.per_month,
-                            due_date: `${pk}-28`,
+                            due_date: `${pk}-${dueDayStr}`,
                             period_key: pk,
                             year: pk.slice(0, 4),
                             status: "unpaid",
                             loan_journal_id: plan.loan_journal_id,
+                            coa_id: plan.coa_id ?? null,
                         });
                     }
                 });
@@ -273,7 +588,6 @@ export const transactionService = {
                     periodKey: accountingLedgerJournals.periodKey,
                     description: accountingLedgerJournals.description,
                     debit: accountingLedgerMutations.debit,
-                    coaId: accountingLedgerMutations.coaId,
                 })
                 .from(accountingLedgerJournals)
                 .innerJoin(
@@ -290,6 +604,7 @@ export const transactionService = {
                 items.push({
                     id: row.id,
                     kind: row.referenceType === "DEBT_INSTALLMENT" ? "INSTALLMENT" : "BILL",
+                    payment_type: row.referenceType === "DEBT_INSTALLMENT" ? "DEBT_INSTALLMENT" : "BILL_PAYMENT",
                     title: row.description,
                     amount: row.debit,
                     due_date: row.journalDate,
@@ -300,7 +615,6 @@ export const transactionService = {
             }
         }
 
-        // Group by year descending
         const groupedMap = new Map<string, BillListItem[]>();
         for (const it of items) {
             const list = groupedMap.get(it.year) ?? [];
