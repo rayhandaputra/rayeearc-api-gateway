@@ -1,52 +1,80 @@
 import { defineEndpoint, HttpStatusCode } from "../../builder";
 import {
+    BillsQuerySchema,
+    BorrowSavingsSchema,
     CreateBillSchema,
     CreateExpenseSchema,
     CreateIncomeSchema,
-    IdParamSchema,
-    UpdateBillSchema,
+    CreditCardRolloverSchema,
+    DashboardQuerySchema,
+    PayBillSchema,
+    PayInstallmentSchema,
+    SalaryTimelineQuerySchema,
+    UpsertSalaryScheduleSchema,
 } from "./constant";
-import { GlowMoneyService } from "./service";
+import { creditCardService } from "./credit-card.service";
+import { dashboardService } from "./dashboard.service";
+import { debtService } from "./debt.service";
+import { salaryService } from "./salary.service";
+import { transactionService } from "./transaction.service";
 
-export const getMoneySummary = defineEndpoint({
-    run: () => GlowMoneyService.summary(),
+export const getDashboard = defineEndpoint({
+    query: DashboardQuerySchema,
+    run: ({ query }) => dashboardService.getDashboard(query.year, query.month, query.view),
+});
+
+export const getSalaryTimeline = defineEndpoint({
+    query: SalaryTimelineQuerySchema,
+    run: ({ query }) => salaryService.getTimeline(query.from, query.to),
+});
+
+export const upsertSalarySchedule = defineEndpoint({
+    body: UpsertSalaryScheduleSchema,
+    status: HttpStatusCode.CREATED,
+    run: ({ body }) => salaryService.upsertSchedule(body.effective_from, body.amount),
 });
 
 export const createExpense = defineEndpoint({
     body: CreateExpenseSchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => GlowMoneyService.createExpense(body),
-});
-
-export const deleteExpense = defineEndpoint({
-    params: IdParamSchema,
-    run: ({ params }) => GlowMoneyService.deleteExpense(params.id),
-});
-
-export const createBill = defineEndpoint({
-    body: CreateBillSchema,
-    status: HttpStatusCode.CREATED,
-    run: ({ body }) => GlowMoneyService.createBill(body),
-});
-
-export const updateBill = defineEndpoint({
-    params: IdParamSchema,
-    body: UpdateBillSchema,
-    run: ({ params, body }) => GlowMoneyService.updateBill(params.id, body),
-});
-
-export const deleteBill = defineEndpoint({
-    params: IdParamSchema,
-    run: ({ params }) => GlowMoneyService.deleteBill(params.id),
+    run: ({ body }) => transactionService.createExpense(body),
 });
 
 export const createIncome = defineEndpoint({
     body: CreateIncomeSchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => GlowMoneyService.createIncome(body),
+    run: ({ body }) => transactionService.createIncome(body),
 });
 
-export const deleteIncome = defineEndpoint({
-    params: IdParamSchema,
-    run: ({ params }) => GlowMoneyService.deleteIncome(params.id),
+export const getBills = defineEndpoint({
+    query: BillsQuerySchema,
+    run: ({ query }) => transactionService.getBills(query.status),
+});
+
+export const createBill = defineEndpoint({
+    body: CreateBillSchema,
+    status: HttpStatusCode.CREATED,
+    run: ({ body }) => transactionService.createBill(body),
+});
+
+export const payBill = defineEndpoint({
+    body: PayBillSchema,
+    run: ({ body }) => transactionService.payBill(body),
+});
+
+export const borrowFromSavings = defineEndpoint({
+    body: BorrowSavingsSchema,
+    status: HttpStatusCode.CREATED,
+    run: ({ body }) => debtService.borrowFromSavings(body),
+});
+
+export const payInstallment = defineEndpoint({
+    body: PayInstallmentSchema,
+    run: ({ body }) => debtService.payInstallment(body),
+});
+
+export const executeCreditCardRollover = defineEndpoint({
+    body: CreditCardRolloverSchema,
+    status: HttpStatusCode.CREATED,
+    run: ({ body }) => creditCardService.executeRollover(body),
 });

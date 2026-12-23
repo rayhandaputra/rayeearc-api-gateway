@@ -1,0 +1,264 @@
+import { desc, eq, inArray, sql } from "drizzle-orm";
+import {
+    accountingCoas,
+    accountingDb,
+    accountingGroups,
+    accountingLedgerJournals,
+    accountingLedgerMutations,
+} from "../../core/database/accounting-db";
+import { ACCOUNTING_COA_IDS, ACCOUNTING_GROUP_IDS } from "./constant";
+import { creditCardService } from "./credit-card.service";
+import { formatPeriodKey } from "./ledger.helper";
+import { salaryService } from "./salary.service";
+
+export const dashboardService = {
+    async getDashboard(year?: number, month?: number, view: "month" | "week" = "month") {
+        const now = new Date();
+        const targetYear = year ?? now.getFullYear();
+        const targetMonth = month ?? now.getMonth() + 1;
+        const periodKey = formatPeriodKey(targetYear, targetMonth);
+
+        // 1. Lazy auto-post or project PKWTT salary
+        const salary = await salaryService.ensureSalaryPosted(targetYear, targetMonth);
+
+        // 2. Hot Money (Credit Card) strictly separated
+        const hotMoney = await creditCardService.getHotMoneySummary();
+
+        // 3. Load COAs, Groups, All-time Asset/Debt balances, and Period Ledger
+        const [coas, groups, balanceRows, periodRows, recentJournals] = await Promise.all([
+            accountingDb
+                .select()
+                .from(accountingCoas)
+                .where(eq(accountingCoas.isActive, true)),
+            accountingDb.select().from(accountingGroups),
+            accountingDb
+                .select({
+                    coaId: accountingLedgerMutations.coaId,
+                    debit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
+                    credit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`,
+                })
+                .from(accountingLedgerMutations)
+                .groupBy(accountingLedgerMutations.coaId),
+            accountingDb
+                .select({
+                    journalId: accountingLedgerJournals.id,
+                    journalDate: accountingLedgerJournals.journalDate,
+                    referenceType: accountingLedgerJournals.referenceType,
+                    description: accountingLedgerJournals.description,
+                    recordedBy: accountingLedgerJournals.recordedBy,
+                    coaId: accountingLedgerMutations.coaId,
+                    debit: accountingLedgerMutations.debit,
+                    credit: accountingLedgerMutations.credit,
+                })
+                .from(accountingLedgerJournals)
+                .innerJoin(
+                    accountingLedgerMutations,
+                    eq(accountingLedgerMutations.journalId, accountingLedgerJournals.id),
+                )
+                .where(eq(accountingLedgerJournals.periodKey, periodKey))
+                .orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn)),
+            accountingDb
+                .select({
+                    id: accountingLedgerJournals.id,
+                    journalDate: accountingLedgerJournals.journalDate,
+                    referenceType: accountingLedgerJournals.referenceType,
+                    description: accountingLedgerJournals.description,
+                    recordedBy: accountingLedgerJournals.recordedBy,
+                })
+                .from(accountingLedgerJournals)
+                .where(eq(accountingLedgerJournals.periodKey, periodKey))
+                .orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn))
+                .limit(20),
+        ]);
+
+        const coaMap = new Map(coas.map((c) => [c.id, c]));
+        const balanceMap = new Map<string, { debit: number; credit: number }>();
+        for (const b of balanceRows) {
+            balanceMap.set(b.coaId, { debit: Number(b.debit), credit: Number(b.credit) });
+        }
+
+        // All-time Net Worth & Savings & Internal Debt
+        let totalAssetBalance = 0;
+        for (const c of coas) {
+            if (c.type === "ASSET") {
+                const bal = balanceMap.get(c.id);
+                totalAssetBalance += (bal?.debit ?? 0) - (bal?.credit ?? 0);
+            }
+        }
+        const savingsBalRow = balanceMap.get(ACCOUNTING_COA_IDS.SAVINGS_FAMILY);
+        const totalSavingsBalance = (savingsBalRow?.debit ?? 0) - (savingsBalRow?.credit ?? 0);
+
+        const debtBalRow = balanceMap.get(ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS);
+        const totalRemainingDebt = Math.max(
+            0,
+            (debtBalRow?.credit ?? 0) - (debtBalRow?.debit ?? 0),
+        );
+
+        // Net Worth = SUM(ASSET) - SUM(LIABILITY used: internal debt + CC used_balance)
+        // Hot Money available_credit_limit is NEVER included.
+        const netWorth = totalAssetBalance - (totalRemainingDebt + hotMoney.used_balance);
+
+        // Period Income & Spending & Category Breakdown
+        const incomeBreakdownMap = new Map<string, number>();
+        const categoryAllocMap = new Map<string, { coa_id: string; name: string; amount: number }>();
+
+        let periodPostedIncome = 0;
+        let periodSpending = 0;
+        let periodPaidBills = 0;
+        let periodPaidInstallments = 0;
+
+        for (const row of periodRows) {
+            const coa = coaMap.get(row.coaId);
+            if (!coa) continue;
+
+            if (coa.type === "INCOME" && row.credit > 0) {
+                periodPostedIncome += row.credit;
+                incomeBreakdownMap.set(
+                    coa.name,
+                    (incomeBreakdownMap.get(coa.name) ?? 0) + row.credit,
+                );
+            }
+
+            if (coa.type === "EXPENSE" && row.debit > 0) {
+                if (row.referenceType === "BILL_PAYMENT") {
+                    periodPaidBills += row.debit;
+                } else {
+                    periodSpending += row.debit;
+                }
+                const prev = categoryAllocMap.get(coa.id) ?? {
+                    coa_id: coa.id,
+                    name: coa.name,
+                    amount: 0,
+                };
+                prev.amount += row.debit;
+                categoryAllocMap.set(coa.id, prev);
+            }
+
+            if (
+                row.referenceType === "DEBT_INSTALLMENT" &&
+                row.coaId === ACCOUNTING_COA_IDS.SAVINGS_FAMILY &&
+                row.debit > 0
+            ) {
+                periodPaidInstallments += row.debit;
+            }
+        }
+
+        // If PKWTT salary is PROJECTED (before 28th), include in projected income breakdown
+        let totalIncome = periodPostedIncome;
+        if (salary.status === "PROJECTED" && salary.amount > 0) {
+            totalIncome += salary.amount;
+            const salaryCoaName = coaMap.get(ACCOUNTING_COA_IDS.SALARY_PKWTT)?.name ?? "Gaji Tetap (PKWTT)";
+            incomeBreakdownMap.set(salaryCoaName, salary.amount);
+        }
+
+        // Unpaid bills & installments in this period
+        const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
+        const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+
+        const activeBills: Array<{
+            id: string;
+            kind: "BILL" | "INSTALLMENT";
+            title: string;
+            amount: number;
+            due_date: string;
+            period_key: string;
+            status: "unpaid";
+            loan_journal_id?: string;
+            coa_id?: string;
+        }> = [];
+
+        let unpaidBillsTotal = 0;
+        for (const b of billsGroup?.meta.bills ?? []) {
+            if (b.period_key === periodKey) {
+                unpaidBillsTotal += b.amount;
+                activeBills.push({
+                    id: b.id,
+                    kind: "BILL",
+                    title: b.title,
+                    amount: b.amount,
+                    due_date: b.due_date,
+                    period_key: b.period_key,
+                    status: "unpaid",
+                    coa_id: b.coa_id,
+                });
+            }
+        }
+
+        let unpaidInstallmentsTotal = 0;
+        for (const plan of debtGroup?.meta.installments ?? []) {
+            const paidSet = new Set(plan.paid_periods ?? []);
+            const idx = plan.schedule.indexOf(periodKey);
+            if (idx !== -1 && !paidSet.has(periodKey)) {
+                unpaidInstallmentsTotal += plan.per_month;
+                activeBills.push({
+                    id: `${plan.loan_journal_id}:${periodKey}`,
+                    kind: "INSTALLMENT",
+                    title: `${plan.title} (Cicilan ${idx + 1}/${plan.tenor})`,
+                    amount: plan.per_month,
+                    due_date: `${periodKey}-28`,
+                    period_key: periodKey,
+                    status: "unpaid",
+                    loan_journal_id: plan.loan_journal_id,
+                });
+            }
+        }
+
+        const totalBills = unpaidBillsTotal + periodPaidBills;
+        const totalInstallments = unpaidInstallmentsTotal + periodPaidInstallments;
+        const safeToSpend = totalIncome - periodSpending - totalBills - totalInstallments;
+
+        // Recent expenses / transactions summary
+        const journalDebitMap = new Map<string, { amount: number; coaName: string }>();
+        for (const row of periodRows) {
+            const coa = coaMap.get(row.coaId);
+            if (!coa) continue;
+            if (row.debit > 0 && !journalDebitMap.has(row.journalId)) {
+                journalDebitMap.set(row.journalId, { amount: row.debit, coaName: coa.name });
+            }
+        }
+
+        const recentTransactions = recentJournals.map((j) => ({
+            id: j.id,
+            date: j.journalDate,
+            reference_type: j.referenceType,
+            description: j.description,
+            recorded_by: j.recordedBy,
+            amount: journalDebitMap.get(j.id)?.amount ?? 0,
+            category_name: journalDebitMap.get(j.id)?.coaName ?? j.referenceType,
+        }));
+
+        return {
+            period: { year: targetYear, month: targetMonth, period_key: periodKey, view },
+            salary,
+            summary: {
+                safe_to_spend: safeToSpend,
+                total_income: totalIncome,
+                total_spending: periodSpending,
+                total_bills: totalBills,
+                total_installments: totalInstallments,
+                total_savings_balance: totalSavingsBalance,
+                total_remaining_debt: totalRemainingDebt,
+                net_worth: netWorth,
+            },
+            hot_money: hotMoney,
+            income_breakdown: [...incomeBreakdownMap.entries()].map(([source, amount]) => ({
+                source,
+                amount,
+            })),
+            active_bills_and_installments: activeBills.sort((a, b) =>
+                a.due_date.localeCompare(b.due_date),
+            ),
+            category_allocations: [...categoryAllocMap.values()].sort(
+                (a, b) => b.amount - a.amount,
+            ),
+            recent_transactions: recentTransactions,
+            coas: coas.map((c) => ({
+                id: c.id,
+                group_id: c.groupId,
+                code: c.code,
+                name: c.name,
+                type: c.type,
+            })),
+        };
+    },
+};

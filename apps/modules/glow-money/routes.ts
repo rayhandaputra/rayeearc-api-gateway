@@ -1,23 +1,28 @@
 import { defineModuleRoutes } from "../../builder";
-import { GLOW_MONEY_PREFIX } from "./constant";
 import {
+    borrowFromSavings,
     createBill,
     createExpense,
     createIncome,
-    deleteBill,
-    deleteExpense,
-    deleteIncome,
-    getMoneySummary,
-    updateBill,
+    executeCreditCardRollover,
+    getBills,
+    getDashboard,
+    getSalaryTimeline,
+    payBill,
+    payInstallment,
+    upsertSalarySchedule,
 } from "./handler";
 
-export const glowMoneyRoutes = defineModuleRoutes(GLOW_MONEY_PREFIX, (r) => {
-    r.get("/summary", getMoneySummary);
-    r.post("/expenses", createExpense);
-    r.delete("/expenses/:id", deleteExpense);
+export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
+    r.get("/dashboard", getDashboard);
+    r.get("/salary/timeline", getSalaryTimeline);
+    r.post("/salary/schedules", upsertSalarySchedule);
+    r.post("/transactions/expense", createExpense);
+    r.post("/transactions/income", createIncome);
+    r.get("/bills", getBills);
     r.post("/bills", createBill);
-    r.patch("/bills/:id", updateBill);
-    r.delete("/bills/:id", deleteBill);
-    r.post("/incomes", createIncome);
-    r.delete("/incomes/:id", deleteIncome);
+    r.post("/bills/pay", payBill);
+    r.post("/debts/borrow-savings", borrowFromSavings);
+    r.post("/debts/pay-installment", payInstallment);
+    r.post("/credit-cards/rollover", executeCreditCardRollover);
 });

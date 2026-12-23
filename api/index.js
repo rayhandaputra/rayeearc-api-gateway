@@ -1,8 +1,196 @@
 var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
+};
 var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, { get: all[name], enumerable: true });
 };
+
+// apps/config/databases.ts
+function resolveMainDatabaseConfig(envVars = getEnvSource()) {
+  const env3 = envVars.ENV || envVars.NODE_ENV || "development";
+  const isProduction = env3 === "production";
+  const connectionUrl = (isProduction ? envVars.PRODUCTION_DATABASE_URL || envVars.DATABASE_URL || "" : envVars.DATABASE_URL || "").trim();
+  const rejectUnauthorized = envVars.DB_SSL_REJECT_UNAUTHORIZED !== "false";
+  if (connectionUrl) {
+    let parsed;
+    try {
+      parsed = new URL(connectionUrl);
+    } catch {
+      throw new Error(
+        "Invalid PostgreSQL connection URL in database configuration."
+      );
+    }
+    if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+      throw new Error(
+        "Unsupported database protocol; expected postgres:// or postgresql://."
+      );
+    }
+    const sslMode = parsed.searchParams.get("sslmode");
+    const sslEnabled2 = envVars.DB_SSL === "false" ? false : isProduction || sslMode === "require" || sslMode === "verify-ca" || sslMode === "verify-full" || envVars.DB_SSL === "true";
+    return {
+      url: connectionUrl,
+      username: decodeURIComponent(parsed.username || ""),
+      password: decodeURIComponent(parsed.password || ""),
+      host: parsed.hostname,
+      database: parsed.pathname.replace(/^\//, "") || "postgres",
+      port: Number(parsed.port || 5432),
+      ssl: sslEnabled2,
+      dialect: "postgres",
+      dialectOptions: sslEnabled2 ? { ssl: { require: true, rejectUnauthorized } } : {}
+    };
+  }
+  const sslEnabled = isProduction ? envVars.DB_SSL !== "false" : envVars.DB_SSL === "true";
+  return {
+    username: envVars.DB_USERNAME || "postgres",
+    password: envVars.DB_PASSWORD || "",
+    host: envVars.DB_HOST || "127.0.0.1",
+    database: envVars.DB_NAME || "rayeearc",
+    port: Number(envVars.DB_PORT || 5432),
+    ssl: sslEnabled,
+    dialect: "postgres",
+    dialectOptions: sslEnabled ? { ssl: { require: true, rejectUnauthorized } } : {}
+  };
+}
+var getEnvSource, databases, DB_CONFIG;
+var init_databases = __esm({
+  "apps/config/databases.ts"() {
+    "use strict";
+    getEnvSource = () => typeof Bun !== "undefined" ? Bun.env : process.env;
+    databases = {
+      main: resolveMainDatabaseConfig()
+    };
+    DB_CONFIG = {
+      url: (getEnvSource().DATABASE_URL ?? "").trim(),
+      schema: "rayeearc"
+    };
+  }
+});
+
+// apps/core/database/accounting-schema.ts
+var accounting_schema_exports = {};
+__export(accounting_schema_exports, {
+  accountingCoas: () => accountingCoas,
+  accountingGroups: () => accountingGroups,
+  accountingLedgerJournals: () => accountingLedgerJournals,
+  accountingLedgerMutations: () => accountingLedgerMutations
+});
+import { sql as sql4 } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  char,
+  date,
+  index as index2,
+  jsonb as jsonb2,
+  pgTable,
+  text as text2,
+  timestamp as timestamp2,
+  uniqueIndex,
+  varchar
+} from "drizzle-orm/pg-core";
+var accountingGroups, accountingCoas, accountingLedgerJournals, accountingLedgerMutations;
+var init_accounting_schema = __esm({
+  "apps/core/database/accounting-schema.ts"() {
+    "use strict";
+    accountingGroups = pgTable("accounting_groups", {
+      id: varchar("id", { length: 26 }).primaryKey(),
+      code: varchar("code", { length: 64 }).notNull().unique(),
+      name: varchar("name", { length: 255 }).notNull(),
+      type: varchar("type", { length: 16 }).$type().notNull(),
+      meta: jsonb2("meta").$type().default({}).notNull(),
+      createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull(),
+      modifiedOn: timestamp2("modified_on", { withTimezone: true }).defaultNow().notNull()
+    });
+    accountingCoas = pgTable(
+      "accounting_coas",
+      {
+        id: varchar("id", { length: 26 }).primaryKey(),
+        groupId: varchar("group_id", { length: 26 }).notNull().references(() => accountingGroups.id, { onDelete: "restrict" }),
+        code: varchar("code", { length: 32 }).notNull().unique(),
+        name: varchar("name", { length: 255 }).notNull(),
+        type: varchar("type", { length: 16 }).$type().notNull(),
+        isActive: boolean("is_active").default(true).notNull(),
+        createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull(),
+        modifiedOn: timestamp2("modified_on", { withTimezone: true }).defaultNow().notNull()
+      },
+      (t) => [index2("idx_accounting_coas_group").on(t.groupId, t.isActive)]
+    );
+    accountingLedgerJournals = pgTable(
+      "accounting_ledger_journals",
+      {
+        id: varchar("id", { length: 26 }).primaryKey(),
+        journalDate: date("journal_date", { mode: "string" }).notNull(),
+        referenceType: varchar("reference_type", { length: 32 }).$type().notNull(),
+        referenceId: varchar("reference_id", { length: 64 }),
+        periodKey: char("period_key", { length: 7 }).notNull(),
+        description: text2("description").default("").notNull(),
+        recordedBy: varchar("recorded_by", { length: 32 }),
+        createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull()
+      },
+      (t) => [
+        uniqueIndex("uq_auto_salary_period").on(t.referenceType, t.periodKey).where(sql4`reference_type = 'AUTO_SALARY'`),
+        index2("idx_accounting_journals_period").on(t.periodKey, t.journalDate)
+      ]
+    );
+    accountingLedgerMutations = pgTable(
+      "accounting_ledger_mutations",
+      {
+        id: varchar("id", { length: 26 }).primaryKey(),
+        journalId: varchar("journal_id", { length: 26 }).notNull().references(() => accountingLedgerJournals.id, { onDelete: "cascade" }),
+        coaId: varchar("coa_id", { length: 26 }).notNull().references(() => accountingCoas.id, { onDelete: "restrict" }),
+        debit: bigint("debit", { mode: "number" }).default(0).notNull(),
+        credit: bigint("credit", { mode: "number" }).default(0).notNull(),
+        note: text2("note")
+      },
+      (t) => [
+        index2("idx_accounting_mutations_journal").on(t.journalId),
+        index2("idx_accounting_mutations_coa").on(t.coaId)
+      ]
+    );
+  }
+});
+
+// apps/core/database/accounting-db.ts
+var accounting_db_exports = {};
+__export(accounting_db_exports, {
+  accountingCoas: () => accountingCoas,
+  accountingDb: () => accountingDb,
+  accountingGroups: () => accountingGroups,
+  accountingLedgerJournals: () => accountingLedgerJournals,
+  accountingLedgerMutations: () => accountingLedgerMutations
+});
+import { drizzle as drizzle2 } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+var cfg, pool, accountingDb;
+var init_accounting_db = __esm({
+  "apps/core/database/accounting-db.ts"() {
+    "use strict";
+    init_databases();
+    init_accounting_schema();
+    init_accounting_schema();
+    cfg = databases.main;
+    pool = cfg.url ? new Pool({
+      connectionString: cfg.url,
+      ssl: cfg.ssl ? cfg.dialectOptions.ssl : void 0
+    }) : new Pool({
+      host: cfg.host,
+      port: cfg.port,
+      user: cfg.username,
+      password: cfg.password,
+      database: cfg.database,
+      ssl: cfg.ssl ? cfg.dialectOptions.ssl : void 0
+    });
+    accountingDb = drizzle2(pool, { schema: accounting_schema_exports });
+  }
+});
 
 // apps/vercel.ts
 import { handle } from "hono/vercel";
@@ -148,9 +336,9 @@ var fail = (error_message, details) => buildResponse({
   error_message,
   data: details ?? null
 });
-var escapeHtml = (text2) => text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-var formatWibDate = (date = /* @__PURE__ */ new Date()) => {
-  const wib = new Date(date.getTime() + 7 * 60 * 60 * 1e3);
+var escapeHtml = (text3) => text3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+var formatWibDate = (date2 = /* @__PURE__ */ new Date()) => {
+  const wib = new Date(date2.getTime() + 7 * 60 * 60 * 1e3);
   const pad = (n) => String(n).padStart(2, "0");
   return `${wib.getUTCFullYear()}-${pad(wib.getUTCMonth() + 1)}-${pad(wib.getUTCDate())} ${pad(wib.getUTCHours())}:${pad(wib.getUTCMinutes())}:${pad(wib.getUTCSeconds())}`;
 };
@@ -317,65 +505,9 @@ var AI_CONFIG = {
 };
 
 // apps/core/database/connection.ts
+init_databases();
 import { Sequelize } from "sequelize";
 import * as pg from "pg";
-
-// apps/config/databases.ts
-var getEnvSource = () => typeof Bun !== "undefined" ? Bun.env : process.env;
-function resolveMainDatabaseConfig(envVars = getEnvSource()) {
-  const env3 = envVars.ENV || envVars.NODE_ENV || "development";
-  const isProduction = env3 === "production";
-  const connectionUrl = (isProduction ? envVars.PRODUCTION_DATABASE_URL || envVars.DATABASE_URL || "" : envVars.DATABASE_URL || "").trim();
-  const rejectUnauthorized = envVars.DB_SSL_REJECT_UNAUTHORIZED !== "false";
-  if (connectionUrl) {
-    let parsed;
-    try {
-      parsed = new URL(connectionUrl);
-    } catch {
-      throw new Error(
-        "Invalid PostgreSQL connection URL in database configuration."
-      );
-    }
-    if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
-      throw new Error(
-        "Unsupported database protocol; expected postgres:// or postgresql://."
-      );
-    }
-    const sslMode = parsed.searchParams.get("sslmode");
-    const sslEnabled2 = envVars.DB_SSL === "false" ? false : isProduction || sslMode === "require" || sslMode === "verify-ca" || sslMode === "verify-full" || envVars.DB_SSL === "true";
-    return {
-      url: connectionUrl,
-      username: decodeURIComponent(parsed.username || ""),
-      password: decodeURIComponent(parsed.password || ""),
-      host: parsed.hostname,
-      database: parsed.pathname.replace(/^\//, "") || "postgres",
-      port: Number(parsed.port || 5432),
-      ssl: sslEnabled2,
-      dialect: "postgres",
-      dialectOptions: sslEnabled2 ? { ssl: { require: true, rejectUnauthorized } } : {}
-    };
-  }
-  const sslEnabled = isProduction ? envVars.DB_SSL !== "false" : envVars.DB_SSL === "true";
-  return {
-    username: envVars.DB_USERNAME || "postgres",
-    password: envVars.DB_PASSWORD || "",
-    host: envVars.DB_HOST || "127.0.0.1",
-    database: envVars.DB_NAME || "rayeearc",
-    port: Number(envVars.DB_PORT || 5432),
-    ssl: sslEnabled,
-    dialect: "postgres",
-    dialectOptions: sslEnabled ? { ssl: { require: true, rejectUnauthorized } } : {}
-  };
-}
-var databases = {
-  main: resolveMainDatabaseConfig()
-};
-var DB_CONFIG = {
-  url: (getEnvSource().DATABASE_URL ?? "").trim(),
-  schema: "rayeearc"
-};
-
-// apps/core/database/connection.ts
 var dbOptions = {
   dialect: "postgres",
   dialectModule: pg,
@@ -393,6 +525,7 @@ var SequelizeConnection = {
 };
 
 // apps/core/database/drizzle.ts
+init_databases();
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 
@@ -1251,176 +1384,1087 @@ var glowGroceriesRoutes = defineModuleRoutes(GLOW_GROCERIES_PREFIX, (r) => {
 
 // apps/modules/glow-money/constant.ts
 import { z as z6 } from "zod";
-var GLOW_MONEY_PREFIX = "/glow/money";
-var MONEY_CATEGORIES = [
-  "groceries",
-  "rent",
-  "gas",
-  "bills",
-  "loans",
-  "fun",
-  "clothes",
-  "other"
-];
+var ACCOUNTING_GROUP_IDS = {
+  FIXED_SALARY_PKWTT: "grp_01",
+  LIQUID_ASSETS: "grp_02",
+  EXTRA_INCOME: "grp_03",
+  EXPENSE_GROCERIES: "grp_04",
+  INTERNAL_DEBT: "grp_05",
+  CREDIT_CARD_LIMIT: "grp_06",
+  EXPENSE_FINANCE_FEES: "grp_07",
+  EXPENSE_BILLS: "grp_08",
+  EXPENSE_LIFESTYLE: "grp_09"
+};
+var ACCOUNTING_COA_IDS = {
+  BANK_PAYROLL: "coa_01",
+  SALARY_PKWTT: "coa_02",
+  EXTRA_INCOME: "coa_03",
+  DISCOUNT_INCOME: "coa_04",
+  GROCERIES: "coa_05",
+  SAVINGS_FAMILY: "coa_06",
+  DEBT_TO_SAVINGS: "coa_07",
+  CREDIT_CARD: "coa_08",
+  FINANCE_FEE: "coa_09",
+  UTILITIES: "coa_10",
+  RENT: "coa_11",
+  TRANSPORT: "coa_12",
+  OTHER_EXPENSE: "coa_13"
+};
+var PeriodKeySchema = z6.string().regex(/^\d{4}-\d{2}$/, "Expected YYYY-MM");
+var DateSchema = z6.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD");
+var RecordedBySchema = z6.enum(["Suami", "Istri"]).optional();
+var DashboardQuerySchema = z6.object({
+  year: z6.coerce.number().int().min(2020).max(2100).optional(),
+  month: z6.coerce.number().int().min(1).max(12).optional(),
+  view: z6.enum(["month", "week"]).optional().default("month")
+});
+var SalaryTimelineQuerySchema = z6.object({
+  from: PeriodKeySchema,
+  to: PeriodKeySchema
+});
+var UpsertSalaryScheduleSchema = z6.object({
+  effective_from: PeriodKeySchema,
+  amount: z6.number().int().positive()
+});
 var CreateExpenseSchema = z6.object({
-  amount: z6.number().positive(),
-  note: z6.string().optional(),
-  expense_date: z6.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  category: z6.enum(MONEY_CATEGORIES)
+  coa_id: z6.string().min(1).max(26),
+  wallet_coa_id: z6.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+  gross_amount: z6.number().int().positive(),
+  discount_amount: z6.number().int().min(0).default(0),
+  expense_date: DateSchema,
+  note: z6.string().max(500).optional(),
+  recorded_by: RecordedBySchema
+}).refine((d) => d.discount_amount <= d.gross_amount, {
+  message: "discount_amount cannot exceed gross_amount",
+  path: ["discount_amount"]
+});
+var CreateIncomeSchema = z6.object({
+  coa_id: z6.string().min(1).max(26).default(ACCOUNTING_COA_IDS.EXTRA_INCOME),
+  wallet_coa_id: z6.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+  amount: z6.number().int().positive(),
+  income_date: DateSchema,
+  note: z6.string().max(500).optional(),
+  recorded_by: RecordedBySchema
+});
+var BillsQuerySchema = z6.object({
+  status: z6.enum(["unpaid", "paid"]).default("unpaid")
 });
 var CreateBillSchema = z6.object({
   title: z6.string().min(1).max(255),
-  amount: z6.number().positive(),
-  category: z6.enum(MONEY_CATEGORIES),
-  due_date: z6.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+  amount: z6.number().int().positive(),
+  coa_id: z6.string().min(1).max(26).default(ACCOUNTING_COA_IDS.UTILITIES),
+  due_date: DateSchema
 });
-var UpdateBillSchema = z6.object({
-  title: z6.string().min(1).max(255).optional(),
-  amount: z6.number().positive().optional(),
-  is_paid: z6.boolean().optional()
+var PayBillSchema = z6.object({
+  bill_id: z6.string().min(1).max(64),
+  wallet_coa_id: z6.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+  paid_date: DateSchema,
+  recorded_by: RecordedBySchema
 });
-var CreateIncomeSchema = z6.object({
-  source: z6.string().min(1).max(255),
-  amount: z6.number().positive(),
-  income_date: z6.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+var BorrowSavingsSchema = z6.object({
+  title: z6.string().min(1).max(255),
+  amount: z6.number().int().positive(),
+  tenor: z6.number().int().min(1).max(36),
+  loan_date: DateSchema,
+  target_coa_id: z6.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+  recorded_by: RecordedBySchema
 });
-var IdParamSchema4 = z6.object({
-  id: z6.string().min(1).max(26)
+var PayInstallmentSchema = z6.object({
+  loan_journal_id: z6.string().min(1).max(26),
+  period_key: PeriodKeySchema,
+  wallet_coa_id: z6.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+  paid_date: DateSchema,
+  recorded_by: RecordedBySchema
+});
+var CreditCardRolloverSchema = z6.object({
+  principal_amount: z6.number().int().positive(),
+  fee_amount: z6.number().int().min(0),
+  fee_paid_from: z6.enum(["LIMIT", "BANK"]),
+  wallet_coa_id: z6.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+  rollover_date: DateSchema,
+  note: z6.string().max(500).optional(),
+  recorded_by: RecordedBySchema
 });
 
-// apps/modules/glow-money/model.ts
-import { DataTypes as DataTypes5, Model as Model5 } from "sequelize";
-var GlowMoneyExpenseModel = class extends Model5 {
-};
-GlowMoneyExpenseModel.init(
-  {
-    ...baseColumns(),
-    amount: { type: DataTypes5.DECIMAL(14, 2), allowNull: false },
-    note: { type: DataTypes5.TEXT, allowNull: true },
-    expense_date: { type: DataTypes5.DATEONLY, allowNull: false },
-    category: { type: DataTypes5.STRING(24), allowNull: false }
-  },
-  baseModelOptions(SequelizeConnection.main, "glow_money_expenses")
-);
-var GlowMoneyBillModel = class extends Model5 {
-};
-GlowMoneyBillModel.init(
-  {
-    ...baseColumns(),
-    title: { type: DataTypes5.STRING(255), allowNull: false },
-    amount: { type: DataTypes5.DECIMAL(14, 2), allowNull: false },
-    category: { type: DataTypes5.STRING(24), allowNull: false },
-    due_date: { type: DataTypes5.DATEONLY, allowNull: false },
-    is_paid: { type: DataTypes5.BOOLEAN, allowNull: false, defaultValue: false }
-  },
-  baseModelOptions(SequelizeConnection.main, "glow_money_bills")
-);
-var GlowMoneyIncomeModel = class extends Model5 {
-};
-GlowMoneyIncomeModel.init(
-  {
-    ...baseColumns(),
-    source: { type: DataTypes5.STRING(255), allowNull: false },
-    amount: { type: DataTypes5.DECIMAL(14, 2), allowNull: false },
-    income_date: { type: DataTypes5.DATEONLY, allowNull: false }
-  },
-  baseModelOptions(SequelizeConnection.main, "glow_money_incomes")
-);
+// apps/modules/glow-money/credit-card.service.ts
+import { eq as eq2, sql as sql5 } from "drizzle-orm";
+init_accounting_db();
 
-// apps/modules/glow-money/service.ts
-var GlowMoneyService = {
-  summary: async () => {
-    const [expenses, bills, incomes] = await Promise.all([
-      GlowMoneyExpenseModel.findAll({ order: [["expense_date", "DESC"], ["created_on", "DESC"]] }),
-      GlowMoneyBillModel.findAll({ order: [["due_date", "ASC"], ["created_on", "ASC"]] }),
-      GlowMoneyIncomeModel.findAll({ order: [["income_date", "DESC"], ["created_on", "DESC"]] })
-    ]);
+// apps/modules/glow-money/ledger.helper.ts
+import { ulid as ulid2 } from "ulid";
+init_accounting_db();
+var toPeriodKey = (dateStr) => dateStr.slice(0, 7);
+var formatPeriodKey = (year, month) => `${year}-${String(month).padStart(2, "0")}`;
+async function insertBalancedJournal(tx, input) {
+  let totalDebit = 0;
+  let totalCredit = 0;
+  for (const m of input.mutations) {
+    const d = Math.trunc(m.debit ?? 0);
+    const c = Math.trunc(m.credit ?? 0);
+    if (d < 0 || c < 0 || d > 0 && c > 0) {
+      throw new BadRequestError("Invalid mutation debit/credit values");
+    }
+    totalDebit += d;
+    totalCredit += c;
+  }
+  if (totalDebit !== totalCredit || totalDebit === 0) {
+    throw new BadRequestError(
+      `Unbalanced journal entry: debit=${totalDebit}, credit=${totalCredit}`
+    );
+  }
+  const journalId = ulid2();
+  await tx.insert(accountingLedgerJournals).values({
+    id: journalId,
+    journalDate: input.journalDate,
+    referenceType: input.referenceType,
+    referenceId: input.referenceId ?? null,
+    periodKey: input.periodKey,
+    description: input.description,
+    recordedBy: input.recordedBy ?? null
+  });
+  await tx.insert(accountingLedgerMutations).values(
+    input.mutations.map((m) => ({
+      id: ulid2(),
+      journalId,
+      coaId: m.coaId,
+      debit: Math.trunc(m.debit ?? 0),
+      credit: Math.trunc(m.credit ?? 0),
+      note: m.note ?? null
+    }))
+  );
+  return journalId;
+}
+
+// apps/modules/glow-money/credit-card.service.ts
+var creditCardService = {
+  async getHotMoneySummary() {
+    const [group] = await accountingDb.select().from(accountingGroups).where(eq2(accountingGroups.id, ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT));
+    if (!group) {
+      throw new NotFoundError("CREDIT_CARD_LIMIT group not found");
+    }
+    const [balanceRow] = await accountingDb.select({
+      used: sql5`COALESCE(SUM(${accountingLedgerMutations.credit} - ${accountingLedgerMutations.debit}), 0)::bigint`
+    }).from(accountingLedgerMutations).where(eq2(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.CREDIT_CARD));
+    const totalLimit = group.meta.total_credit_limit ?? 1e7;
+    const usedBalance = Math.max(0, Number(balanceRow?.used ?? 0));
+    const availableLimit = Math.max(0, totalLimit - usedBalance);
+    const dueDay = group.meta.due_date ?? 5;
+    const now = /* @__PURE__ */ new Date();
+    const dueMonth = now.getDate() > dueDay ? now.getMonth() + 2 : now.getMonth() + 1;
+    const dueYear = dueMonth > 12 ? now.getFullYear() + 1 : now.getFullYear();
+    const normalizedMonth = dueMonth > 12 ? 1 : dueMonth;
+    const nextDueDate = `${dueYear}-${String(normalizedMonth).padStart(2, "0")}-${String(dueDay).padStart(2, "0")}`;
     return {
-      expenses: expenses.map((r) => r.get({ plain: true })),
-      bills: bills.map((r) => r.get({ plain: true })),
-      incomes: incomes.map((r) => r.get({ plain: true }))
+      total_limit: totalLimit,
+      used_balance: usedBalance,
+      available_limit: availableLimit,
+      next_due_date: nextDueDate,
+      billing_date: group.meta.billing_date ?? 15,
+      due_date: dueDay
     };
   },
-  createExpense: async (body) => {
-    const row = await GlowMoneyExpenseModel.create({
-      amount: body.amount,
-      note: body.note ?? null,
-      expense_date: body.expense_date,
-      category: body.category
+  async executeRollover(input) {
+    const hotMoney = await this.getHotMoneySummary();
+    const limitNeeded = input.principal_amount + (input.fee_paid_from === "LIMIT" ? input.fee_amount : 0);
+    if (limitNeeded > hotMoney.available_limit) {
+      throw new BadRequestError(
+        `Sisa limit CC tidak mencukupi (tersedia Rp ${hotMoney.available_limit.toLocaleString("id-ID")}, butuh Rp ${limitNeeded.toLocaleString("id-ID")})`
+      );
+    }
+    const periodKey = toPeriodKey(input.rollover_date);
+    const mutations = [
+      {
+        coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
+        debit: input.principal_amount,
+        credit: 0,
+        note: "Pelunasan tagihan CC lama"
+      },
+      {
+        coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
+        debit: 0,
+        credit: input.fee_paid_from === "LIMIT" ? input.principal_amount + input.fee_amount : input.principal_amount,
+        note: input.fee_paid_from === "LIMIT" ? "Tarikan CC baru (pokok + fee)" : "Tarikan CC baru (pokok)"
+      }
+    ];
+    if (input.fee_amount > 0) {
+      mutations.push({
+        coaId: ACCOUNTING_COA_IDS.FINANCE_FEE,
+        debit: input.fee_amount,
+        credit: 0,
+        note: "Biaya admin / fee gestun (beban riil)"
+      });
+      if (input.fee_paid_from === "BANK") {
+        mutations.push({
+          coaId: input.wallet_coa_id,
+          debit: 0,
+          credit: input.fee_amount,
+          note: "Bayar fee gestun dari bank"
+        });
+      }
+    }
+    const journalId = await accountingDb.transaction(
+      (tx) => insertBalancedJournal(tx, {
+        journalDate: input.rollover_date,
+        referenceType: "CC_ROLLOVER",
+        periodKey,
+        description: input.note?.trim() || "Rollover Tagihan CC (Gestun)",
+        recordedBy: input.recorded_by ?? "Suami",
+        mutations
+      })
+    );
+    const updatedHotMoney = await this.getHotMoneySummary();
+    return { journal_id: journalId, hot_money: updatedHotMoney };
+  }
+};
+
+// apps/modules/glow-money/dashboard.service.ts
+init_accounting_db();
+import { desc as desc2, eq as eq4, sql as sql6 } from "drizzle-orm";
+
+// apps/modules/glow-money/salary.service.ts
+import { and as and2, eq as eq3, gte, lte } from "drizzle-orm";
+import { ulid as ulid3 } from "ulid";
+init_accounting_db();
+var MONTH_NAMES_ID = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "Mei",
+  "Jun",
+  "Jul",
+  "Agu",
+  "Sep",
+  "Okt",
+  "Nov",
+  "Des"
+];
+function resolveScheduledAmount(schedules, periodKey) {
+  const sorted = [...schedules].sort((a, b) => a.effective_from.localeCompare(b.effective_from));
+  let matched = 0;
+  for (const s of sorted) {
+    if (s.effective_from <= periodKey) {
+      matched = s.amount;
+    }
+  }
+  return matched;
+}
+function getTodayParts() {
+  const now = /* @__PURE__ */ new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth() + 1;
+  const d = now.getDate();
+  return {
+    year: y,
+    month: m,
+    day: d,
+    iso: `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`
+  };
+}
+function isOnOrAfterPayday(year, month, payday) {
+  const today = getTodayParts();
+  if (today.year > year) return true;
+  if (today.year < year) return false;
+  if (today.month > month) return true;
+  if (today.month < month) return false;
+  return today.day >= payday;
+}
+function nextPeriod(periodKey) {
+  const [y, m] = periodKey.split("-").map(Number);
+  if (m === 12) return formatPeriodKey(y + 1, 1);
+  return formatPeriodKey(y, m + 1);
+}
+var salaryService = {
+  async ensureSalaryPosted(year, month) {
+    const periodKey = formatPeriodKey(year, month);
+    const prevYearKey = formatPeriodKey(year - 1, month);
+    const [group] = await accountingDb.select().from(accountingGroups).where(eq3(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+    if (!group) {
+      throw new NotFoundError("FIXED_SALARY_PKWTT group not found");
+    }
+    const payday = group.meta.payday ?? 28;
+    const schedules = group.meta.schedules ?? [];
+    const scheduledAmount = resolveScheduledAmount(schedules, periodKey);
+    const prevYearAmount = resolveScheduledAmount(schedules, prevYearKey);
+    const deltaFromPrevYear = prevYearAmount > 0 ? scheduledAmount - prevYearAmount : 0;
+    const [existing] = await accountingDb.select().from(accountingLedgerJournals).where(
+      and2(
+        eq3(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+        eq3(accountingLedgerJournals.periodKey, periodKey)
+      )
+    );
+    if (existing) {
+      const muts = await accountingDb.select().from(accountingLedgerMutations).where(eq3(accountingLedgerMutations.journalId, existing.id));
+      const postedAmount = muts.find((m) => m.coaId === ACCOUNTING_COA_IDS.SALARY_PKWTT)?.credit ?? scheduledAmount;
+      return {
+        period_key: periodKey,
+        status: "POSTED",
+        amount: postedAmount,
+        payday,
+        delta_from_prev_year: deltaFromPrevYear,
+        journal_id: existing.id
+      };
+    }
+    if (!isOnOrAfterPayday(year, month, payday) || scheduledAmount <= 0) {
+      return {
+        period_key: periodKey,
+        status: "PROJECTED",
+        amount: scheduledAmount,
+        payday,
+        delta_from_prev_year: deltaFromPrevYear,
+        journal_id: null
+      };
+    }
+    const paydayDate = `${periodKey}-${String(payday).padStart(2, "0")}`;
+    const monthLabel = `${MONTH_NAMES_ID[month - 1]} ${year}`;
+    const journalId = await accountingDb.transaction(async (tx) => {
+      const newId = ulid3();
+      const inserted = await tx.insert(accountingLedgerJournals).values({
+        id: newId,
+        journalDate: paydayDate,
+        referenceType: "AUTO_SALARY",
+        referenceId: periodKey,
+        periodKey,
+        description: `Gaji Tetap PKWTT ${monthLabel}`,
+        recordedBy: "Suami"
+      }).onConflictDoNothing().returning({ id: accountingLedgerJournals.id });
+      if (inserted.length > 0) {
+        await tx.insert(accountingLedgerMutations).values([
+          {
+            id: ulid3(),
+            journalId: newId,
+            coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL,
+            debit: scheduledAmount,
+            credit: 0,
+            note: `Auto-post gaji tgl ${payday}`
+          },
+          {
+            id: ulid3(),
+            journalId: newId,
+            coaId: ACCOUNTING_COA_IDS.SALARY_PKWTT,
+            debit: 0,
+            credit: scheduledAmount,
+            note: `Gaji PKWTT ${monthLabel}`
+          }
+        ]);
+        return newId;
+      }
+      const [raceWinner] = await tx.select({ id: accountingLedgerJournals.id }).from(accountingLedgerJournals).where(
+        and2(
+          eq3(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+          eq3(accountingLedgerJournals.periodKey, periodKey)
+        )
+      );
+      return raceWinner?.id ?? null;
     });
-    return row.get({ plain: true });
+    return {
+      period_key: periodKey,
+      status: "POSTED",
+      amount: scheduledAmount,
+      payday,
+      delta_from_prev_year: deltaFromPrevYear,
+      journal_id: journalId
+    };
   },
-  deleteExpense: (id) => softDeleteRecordById(GlowMoneyExpenseModel, id, "Expense"),
-  createBill: async (body) => {
-    const row = await GlowMoneyBillModel.create({
-      title: body.title,
-      amount: body.amount,
-      category: body.category,
-      due_date: body.due_date,
-      is_paid: false
+  async getTimeline(from, to) {
+    if (from > to) {
+      throw new BadRequestError("`from` period must be <= `to` period");
+    }
+    const [group] = await accountingDb.select().from(accountingGroups).where(eq3(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+    const schedules = group?.meta.schedules ?? [];
+    const payday = group?.meta.payday ?? 28;
+    const journals = await accountingDb.select({
+      periodKey: accountingLedgerJournals.periodKey,
+      credit: accountingLedgerMutations.credit
+    }).from(accountingLedgerJournals).innerJoin(
+      accountingLedgerMutations,
+      eq3(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+    ).where(
+      and2(
+        eq3(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+        eq3(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.SALARY_PKWTT),
+        gte(accountingLedgerJournals.periodKey, from),
+        lte(accountingLedgerJournals.periodKey, to)
+      )
+    );
+    const postedMap = /* @__PURE__ */ new Map();
+    for (const j of journals) {
+      postedMap.set(j.periodKey, j.credit);
+    }
+    const items2 = [];
+    let cursor = from;
+    let prevAmount = null;
+    let guard = 0;
+    while (cursor <= to && guard < 120) {
+      guard += 1;
+      const [y, m] = cursor.split("-").map(Number);
+      const posted = postedMap.get(cursor);
+      const amount = posted ?? resolveScheduledAmount(schedules, cursor);
+      const source = posted !== void 0 ? "JOURNAL" : "SCHEDULE";
+      const status_ui = posted !== void 0 ? "POSTED" : "PROJECTED";
+      const delta_prev = prevAmount !== null ? amount - prevAmount : 0;
+      const is_transition = prevAmount !== null && amount !== prevAmount;
+      items2.push({
+        period_key: cursor,
+        label: `${MONTH_NAMES_ID[m - 1]} ${y}`,
+        amount,
+        source,
+        status_ui,
+        is_transition,
+        delta_prev
+      });
+      prevAmount = amount;
+      cursor = nextPeriod(cursor);
+    }
+    return { payday, schedules, timeline: items2 };
+  },
+  async upsertSchedule(effectiveFrom, amount) {
+    return accountingDb.transaction(async (tx) => {
+      const [group] = await tx.select().from(accountingGroups).where(eq3(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+      if (!group) {
+        throw new NotFoundError("FIXED_SALARY_PKWTT group not found");
+      }
+      const existing = (group.meta.schedules ?? []).filter(
+        (s) => s.effective_from !== effectiveFrom
+      );
+      const updatedSchedules = [...existing, { effective_from: effectiveFrom, amount }].sort(
+        (a, b) => a.effective_from.localeCompare(b.effective_from)
+      );
+      await tx.update(accountingGroups).set({
+        meta: { ...group.meta, schedules: updatedSchedules },
+        modifiedOn: /* @__PURE__ */ new Date()
+      }).where(eq3(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+      return { schedules: updatedSchedules };
     });
-    return row.get({ plain: true });
-  },
-  updateBill: (id, patch) => updateRecordById(GlowMoneyBillModel, id, patch, "Bill"),
-  deleteBill: (id) => softDeleteRecordById(GlowMoneyBillModel, id, "Bill"),
-  createIncome: async (body) => {
-    const row = await GlowMoneyIncomeModel.create({
-      source: body.source,
-      amount: body.amount,
-      income_date: body.income_date
+  }
+};
+
+// apps/modules/glow-money/dashboard.service.ts
+var dashboardService = {
+  async getDashboard(year, month, view = "month") {
+    const now = /* @__PURE__ */ new Date();
+    const targetYear = year ?? now.getFullYear();
+    const targetMonth = month ?? now.getMonth() + 1;
+    const periodKey = formatPeriodKey(targetYear, targetMonth);
+    const salary = await salaryService.ensureSalaryPosted(targetYear, targetMonth);
+    const hotMoney = await creditCardService.getHotMoneySummary();
+    const [coas, groups, balanceRows, periodRows, recentJournals] = await Promise.all([
+      accountingDb.select().from(accountingCoas).where(eq4(accountingCoas.isActive, true)),
+      accountingDb.select().from(accountingGroups),
+      accountingDb.select({
+        coaId: accountingLedgerMutations.coaId,
+        debit: sql6`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
+        credit: sql6`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
+      }).from(accountingLedgerMutations).groupBy(accountingLedgerMutations.coaId),
+      accountingDb.select({
+        journalId: accountingLedgerJournals.id,
+        journalDate: accountingLedgerJournals.journalDate,
+        referenceType: accountingLedgerJournals.referenceType,
+        description: accountingLedgerJournals.description,
+        recordedBy: accountingLedgerJournals.recordedBy,
+        coaId: accountingLedgerMutations.coaId,
+        debit: accountingLedgerMutations.debit,
+        credit: accountingLedgerMutations.credit
+      }).from(accountingLedgerJournals).innerJoin(
+        accountingLedgerMutations,
+        eq4(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+      ).where(eq4(accountingLedgerJournals.periodKey, periodKey)).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)),
+      accountingDb.select({
+        id: accountingLedgerJournals.id,
+        journalDate: accountingLedgerJournals.journalDate,
+        referenceType: accountingLedgerJournals.referenceType,
+        description: accountingLedgerJournals.description,
+        recordedBy: accountingLedgerJournals.recordedBy
+      }).from(accountingLedgerJournals).where(eq4(accountingLedgerJournals.periodKey, periodKey)).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)).limit(20)
+    ]);
+    const coaMap = new Map(coas.map((c) => [c.id, c]));
+    const balanceMap = /* @__PURE__ */ new Map();
+    for (const b of balanceRows) {
+      balanceMap.set(b.coaId, { debit: Number(b.debit), credit: Number(b.credit) });
+    }
+    let totalAssetBalance = 0;
+    for (const c of coas) {
+      if (c.type === "ASSET") {
+        const bal = balanceMap.get(c.id);
+        totalAssetBalance += (bal?.debit ?? 0) - (bal?.credit ?? 0);
+      }
+    }
+    const savingsBalRow = balanceMap.get(ACCOUNTING_COA_IDS.SAVINGS_FAMILY);
+    const totalSavingsBalance = (savingsBalRow?.debit ?? 0) - (savingsBalRow?.credit ?? 0);
+    const debtBalRow = balanceMap.get(ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS);
+    const totalRemainingDebt = Math.max(
+      0,
+      (debtBalRow?.credit ?? 0) - (debtBalRow?.debit ?? 0)
+    );
+    const netWorth = totalAssetBalance - (totalRemainingDebt + hotMoney.used_balance);
+    const incomeBreakdownMap = /* @__PURE__ */ new Map();
+    const categoryAllocMap = /* @__PURE__ */ new Map();
+    let periodPostedIncome = 0;
+    let periodSpending = 0;
+    let periodPaidBills = 0;
+    let periodPaidInstallments = 0;
+    for (const row of periodRows) {
+      const coa = coaMap.get(row.coaId);
+      if (!coa) continue;
+      if (coa.type === "INCOME" && row.credit > 0) {
+        periodPostedIncome += row.credit;
+        incomeBreakdownMap.set(
+          coa.name,
+          (incomeBreakdownMap.get(coa.name) ?? 0) + row.credit
+        );
+      }
+      if (coa.type === "EXPENSE" && row.debit > 0) {
+        if (row.referenceType === "BILL_PAYMENT") {
+          periodPaidBills += row.debit;
+        } else {
+          periodSpending += row.debit;
+        }
+        const prev = categoryAllocMap.get(coa.id) ?? {
+          coa_id: coa.id,
+          name: coa.name,
+          amount: 0
+        };
+        prev.amount += row.debit;
+        categoryAllocMap.set(coa.id, prev);
+      }
+      if (row.referenceType === "DEBT_INSTALLMENT" && row.coaId === ACCOUNTING_COA_IDS.SAVINGS_FAMILY && row.debit > 0) {
+        periodPaidInstallments += row.debit;
+      }
+    }
+    let totalIncome = periodPostedIncome;
+    if (salary.status === "PROJECTED" && salary.amount > 0) {
+      totalIncome += salary.amount;
+      const salaryCoaName = coaMap.get(ACCOUNTING_COA_IDS.SALARY_PKWTT)?.name ?? "Gaji Tetap (PKWTT)";
+      incomeBreakdownMap.set(salaryCoaName, salary.amount);
+    }
+    const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
+    const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+    const activeBills = [];
+    let unpaidBillsTotal = 0;
+    for (const b of billsGroup?.meta.bills ?? []) {
+      if (b.period_key === periodKey) {
+        unpaidBillsTotal += b.amount;
+        activeBills.push({
+          id: b.id,
+          kind: "BILL",
+          title: b.title,
+          amount: b.amount,
+          due_date: b.due_date,
+          period_key: b.period_key,
+          status: "unpaid",
+          coa_id: b.coa_id
+        });
+      }
+    }
+    let unpaidInstallmentsTotal = 0;
+    for (const plan of debtGroup?.meta.installments ?? []) {
+      const paidSet = new Set(plan.paid_periods ?? []);
+      const idx = plan.schedule.indexOf(periodKey);
+      if (idx !== -1 && !paidSet.has(periodKey)) {
+        unpaidInstallmentsTotal += plan.per_month;
+        activeBills.push({
+          id: `${plan.loan_journal_id}:${periodKey}`,
+          kind: "INSTALLMENT",
+          title: `${plan.title} (Cicilan ${idx + 1}/${plan.tenor})`,
+          amount: plan.per_month,
+          due_date: `${periodKey}-28`,
+          period_key: periodKey,
+          status: "unpaid",
+          loan_journal_id: plan.loan_journal_id
+        });
+      }
+    }
+    const totalBills = unpaidBillsTotal + periodPaidBills;
+    const totalInstallments = unpaidInstallmentsTotal + periodPaidInstallments;
+    const safeToSpend = totalIncome - periodSpending - totalBills - totalInstallments;
+    const journalDebitMap = /* @__PURE__ */ new Map();
+    for (const row of periodRows) {
+      const coa = coaMap.get(row.coaId);
+      if (!coa) continue;
+      if (row.debit > 0 && !journalDebitMap.has(row.journalId)) {
+        journalDebitMap.set(row.journalId, { amount: row.debit, coaName: coa.name });
+      }
+    }
+    const recentTransactions = recentJournals.map((j) => ({
+      id: j.id,
+      date: j.journalDate,
+      reference_type: j.referenceType,
+      description: j.description,
+      recorded_by: j.recordedBy,
+      amount: journalDebitMap.get(j.id)?.amount ?? 0,
+      category_name: journalDebitMap.get(j.id)?.coaName ?? j.referenceType
+    }));
+    return {
+      period: { year: targetYear, month: targetMonth, period_key: periodKey, view },
+      salary,
+      summary: {
+        safe_to_spend: safeToSpend,
+        total_income: totalIncome,
+        total_spending: periodSpending,
+        total_bills: totalBills,
+        total_installments: totalInstallments,
+        total_savings_balance: totalSavingsBalance,
+        total_remaining_debt: totalRemainingDebt,
+        net_worth: netWorth
+      },
+      hot_money: hotMoney,
+      income_breakdown: [...incomeBreakdownMap.entries()].map(([source, amount]) => ({
+        source,
+        amount
+      })),
+      active_bills_and_installments: activeBills.sort(
+        (a, b) => a.due_date.localeCompare(b.due_date)
+      ),
+      category_allocations: [...categoryAllocMap.values()].sort(
+        (a, b) => b.amount - a.amount
+      ),
+      recent_transactions: recentTransactions,
+      coas: coas.map((c) => ({
+        id: c.id,
+        group_id: c.groupId,
+        code: c.code,
+        name: c.name,
+        type: c.type
+      }))
+    };
+  }
+};
+
+// apps/modules/glow-money/debt.service.ts
+import { eq as eq5 } from "drizzle-orm";
+import { ulid as ulid4 } from "ulid";
+init_accounting_db();
+function generateSchedulePeriods(startDate, tenor) {
+  const [yStr, mStr] = startDate.slice(0, 7).split("-");
+  let year = Number(yStr);
+  let month = Number(mStr);
+  const periods = [];
+  for (let i = 0; i < tenor; i++) {
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+    periods.push(formatPeriodKey(year, month));
+  }
+  return periods;
+}
+var debtService = {
+  async borrowFromSavings(input) {
+    const periodKey = toPeriodKey(input.loan_date);
+    const perMonth = Math.ceil(input.amount / input.tenor);
+    const schedule = generateSchedulePeriods(input.loan_date, input.tenor);
+    return accountingDb.transaction(async (tx) => {
+      const [debtGroup] = await tx.select().from(accountingGroups).where(eq5(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      if (!debtGroup) {
+        throw new NotFoundError("INTERNAL_DEBT group not found");
+      }
+      const journalId = ulid4();
+      const { accountingLedgerJournals: accountingLedgerJournals2, accountingLedgerMutations: accountingLedgerMutations2 } = await Promise.resolve().then(() => (init_accounting_db(), accounting_db_exports));
+      await tx.insert(accountingLedgerJournals2).values({
+        id: journalId,
+        journalDate: input.loan_date,
+        referenceType: "SAVINGS_LOAN",
+        periodKey,
+        description: `Pinjam Tabungan: ${input.title}`,
+        recordedBy: input.recorded_by ?? "Suami"
+      });
+      await tx.insert(accountingLedgerMutations2).values([
+        {
+          id: ulid4(),
+          journalId,
+          coaId: input.target_coa_id,
+          debit: input.amount,
+          credit: 0,
+          note: "Tambah kas belanja"
+        },
+        {
+          id: ulid4(),
+          journalId,
+          coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY,
+          debit: 0,
+          credit: input.amount,
+          note: "Saldo tabungan berkurang"
+        },
+        {
+          id: ulid4(),
+          journalId,
+          coaId: ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS,
+          debit: 0,
+          credit: input.amount,
+          note: "Track kewajiban internal"
+        }
+      ]);
+      const newPlan = {
+        loan_journal_id: journalId,
+        title: input.title,
+        total: input.amount,
+        tenor: input.tenor,
+        per_month: perMonth,
+        schedule,
+        paid_periods: [],
+        wallet_coa_id: input.target_coa_id
+      };
+      const existingPlans = debtGroup.meta.installments ?? [];
+      await tx.update(accountingGroups).set({
+        meta: {
+          ...debtGroup.meta,
+          installments: [...existingPlans, newPlan]
+        },
+        modifiedOn: /* @__PURE__ */ new Date()
+      }).where(eq5(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      return { journal_id: journalId, installment_plan: newPlan };
     });
-    return row.get({ plain: true });
   },
-  deleteIncome: (id) => softDeleteRecordById(GlowMoneyIncomeModel, id, "Income")
+  async payInstallment(input) {
+    return accountingDb.transaction(async (tx) => {
+      const [debtGroup] = await tx.select().from(accountingGroups).where(eq5(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      if (!debtGroup) {
+        throw new NotFoundError("INTERNAL_DEBT group not found");
+      }
+      const plans = debtGroup.meta.installments ?? [];
+      const planIndex = plans.findIndex((p) => p.loan_journal_id === input.loan_journal_id);
+      if (planIndex === -1) {
+        throw new NotFoundError("Installment plan not found");
+      }
+      const plan = plans[planIndex];
+      if (!plan.schedule.includes(input.period_key)) {
+        throw new BadRequestError(`Period ${input.period_key} is not in installment schedule`);
+      }
+      const paidPeriods = plan.paid_periods ?? [];
+      if (paidPeriods.includes(input.period_key)) {
+        throw new BadRequestError(`Installment for ${input.period_key} is already paid`);
+      }
+      const installmentNum = plan.schedule.indexOf(input.period_key) + 1;
+      const amount = plan.per_month;
+      const journalId = ulid4();
+      const { accountingLedgerJournals: accountingLedgerJournals2, accountingLedgerMutations: accountingLedgerMutations2 } = await Promise.resolve().then(() => (init_accounting_db(), accounting_db_exports));
+      await tx.insert(accountingLedgerJournals2).values({
+        id: journalId,
+        journalDate: input.paid_date,
+        referenceType: "DEBT_INSTALLMENT",
+        referenceId: `${input.loan_journal_id}:${input.period_key}`,
+        periodKey: input.period_key,
+        description: `Cicilan ${installmentNum}/${plan.tenor} ${plan.title}`,
+        recordedBy: input.recorded_by ?? "Suami"
+      });
+      await tx.insert(accountingLedgerMutations2).values([
+        {
+          id: ulid4(),
+          journalId,
+          coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY,
+          debit: amount,
+          credit: 0,
+          note: "Saldo tabungan kembali"
+        },
+        {
+          id: ulid4(),
+          journalId,
+          coaId: input.wallet_coa_id,
+          debit: 0,
+          credit: amount,
+          note: `Potong budget ${input.period_key}`
+        },
+        {
+          id: ulid4(),
+          journalId,
+          coaId: ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS,
+          debit: amount,
+          credit: 0,
+          note: "Sisa hutang turun"
+        }
+      ]);
+      const updatedPlan = {
+        ...plan,
+        paid_periods: [...paidPeriods, input.period_key]
+      };
+      const updatedPlans = [...plans];
+      updatedPlans[planIndex] = updatedPlan;
+      await tx.update(accountingGroups).set({
+        meta: { ...debtGroup.meta, installments: updatedPlans },
+        modifiedOn: /* @__PURE__ */ new Date()
+      }).where(eq5(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      return { journal_id: journalId, installment_plan: updatedPlan };
+    });
+  }
+};
+
+// apps/modules/glow-money/transaction.service.ts
+import { desc as desc3, eq as eq6, inArray as inArray3 } from "drizzle-orm";
+import { ulid as ulid5 } from "ulid";
+init_accounting_db();
+var transactionService = {
+  async createExpense(input) {
+    if (input.discount_amount > input.gross_amount) {
+      throw new BadRequestError("discount_amount cannot exceed gross_amount");
+    }
+    const netCashPaid = input.gross_amount - input.discount_amount;
+    const periodKey = toPeriodKey(input.expense_date);
+    const [expenseCoa] = await accountingDb.select().from(accountingCoas).where(eq6(accountingCoas.id, input.coa_id));
+    if (!expenseCoa || expenseCoa.type !== "EXPENSE") {
+      throw new BadRequestError("Invalid EXPENSE COA");
+    }
+    const mutations = [
+      {
+        coaId: input.coa_id,
+        debit: input.gross_amount,
+        credit: 0,
+        note: input.discount_amount > 0 ? "Nilai asli budget (Gross)" : input.note ?? null
+      },
+      ...netCashPaid > 0 ? [
+        {
+          coaId: input.wallet_coa_id,
+          debit: 0,
+          credit: netCashPaid,
+          note: "Uang fisik keluar"
+        }
+      ] : [],
+      ...input.discount_amount > 0 ? [
+        {
+          coaId: ACCOUNTING_COA_IDS.DISCOUNT_INCOME,
+          debit: 0,
+          credit: input.discount_amount,
+          note: "Promo / Diskon diakui terpisah"
+        }
+      ] : []
+    ];
+    const journalId = await accountingDb.transaction(
+      (tx) => insertBalancedJournal(tx, {
+        journalDate: input.expense_date,
+        referenceType: "MANUAL_EXPENSE",
+        periodKey,
+        description: input.note?.trim() || expenseCoa.name,
+        recordedBy: input.recorded_by ?? "Suami",
+        mutations
+      })
+    );
+    return { journal_id: journalId, gross_amount: input.gross_amount, net_cash: netCashPaid };
+  },
+  async createIncome(input) {
+    const periodKey = toPeriodKey(input.income_date);
+    const [incomeCoa] = await accountingDb.select().from(accountingCoas).where(eq6(accountingCoas.id, input.coa_id));
+    if (!incomeCoa || incomeCoa.type !== "INCOME") {
+      throw new BadRequestError("Invalid INCOME COA");
+    }
+    const journalId = await accountingDb.transaction(
+      (tx) => insertBalancedJournal(tx, {
+        journalDate: input.income_date,
+        referenceType: "MANUAL_INCOME",
+        periodKey,
+        description: input.note?.trim() || incomeCoa.name,
+        recordedBy: input.recorded_by ?? "Suami",
+        mutations: [
+          { coaId: input.wallet_coa_id, debit: input.amount, credit: 0, note: "Dana masuk" },
+          { coaId: input.coa_id, debit: 0, credit: input.amount, note: incomeCoa.name }
+        ]
+      })
+    );
+    return { journal_id: journalId, amount: input.amount };
+  },
+  async createBill(input) {
+    return accountingDb.transaction(async (tx) => {
+      const [billsGroup] = await tx.select().from(accountingGroups).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+      if (!billsGroup) {
+        throw new NotFoundError("EXPENSE_BILLS group not found");
+      }
+      const newBill = {
+        id: `bill_${ulid5()}`,
+        title: input.title.trim(),
+        amount: input.amount,
+        coa_id: input.coa_id,
+        due_date: input.due_date,
+        period_key: toPeriodKey(input.due_date)
+      };
+      const existing = billsGroup.meta.bills ?? [];
+      await tx.update(accountingGroups).set({
+        meta: { ...billsGroup.meta, bills: [...existing, newBill] },
+        modifiedOn: /* @__PURE__ */ new Date()
+      }).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+      return newBill;
+    });
+  },
+  async payBill(input) {
+    return accountingDb.transaction(async (tx) => {
+      const [billsGroup] = await tx.select().from(accountingGroups).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+      if (!billsGroup) {
+        throw new NotFoundError("EXPENSE_BILLS group not found");
+      }
+      const bills = billsGroup.meta.bills ?? [];
+      const bill = bills.find((b) => b.id === input.bill_id);
+      if (!bill) {
+        throw new NotFoundError("Scheduled bill not found");
+      }
+      const journalId = await insertBalancedJournal(tx, {
+        journalDate: input.paid_date,
+        referenceType: "BILL_PAYMENT",
+        referenceId: bill.id,
+        periodKey: bill.period_key,
+        description: bill.title,
+        recordedBy: input.recorded_by ?? "Suami",
+        mutations: [
+          { coaId: bill.coa_id, debit: bill.amount, credit: 0, note: `Bayar tagihan ${bill.title}` },
+          { coaId: input.wallet_coa_id, debit: 0, credit: bill.amount, note: "Pembayaran tagihan" }
+        ]
+      });
+      const remaining = bills.filter((b) => b.id !== input.bill_id);
+      await tx.update(accountingGroups).set({
+        meta: { ...billsGroup.meta, bills: remaining },
+        modifiedOn: /* @__PURE__ */ new Date()
+      }).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+      return { journal_id: journalId, paid_bill: bill };
+    });
+  },
+  async getBills(status) {
+    const groups = await accountingDb.select().from(accountingGroups).where(
+      inArray3(accountingGroups.id, [
+        ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
+        ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
+      ])
+    );
+    const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
+    const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+    const items2 = [];
+    if (status === "unpaid") {
+      for (const b of billsGroup?.meta.bills ?? []) {
+        items2.push({
+          id: b.id,
+          kind: "BILL",
+          title: b.title,
+          amount: b.amount,
+          due_date: b.due_date,
+          period_key: b.period_key,
+          year: b.period_key.slice(0, 4),
+          status: "unpaid",
+          coa_id: b.coa_id
+        });
+      }
+      for (const plan of debtGroup?.meta.installments ?? []) {
+        const paidSet = new Set(plan.paid_periods ?? []);
+        plan.schedule.forEach((pk, idx) => {
+          if (!paidSet.has(pk)) {
+            items2.push({
+              id: `${plan.loan_journal_id}:${pk}`,
+              kind: "INSTALLMENT",
+              title: `${plan.title} (Cicilan ${idx + 1}/${plan.tenor})`,
+              amount: plan.per_month,
+              due_date: `${pk}-28`,
+              period_key: pk,
+              year: pk.slice(0, 4),
+              status: "unpaid",
+              loan_journal_id: plan.loan_journal_id
+            });
+          }
+        });
+      }
+    } else {
+      const paidJournals = await accountingDb.select({
+        id: accountingLedgerJournals.id,
+        journalDate: accountingLedgerJournals.journalDate,
+        referenceType: accountingLedgerJournals.referenceType,
+        periodKey: accountingLedgerJournals.periodKey,
+        description: accountingLedgerJournals.description,
+        debit: accountingLedgerMutations.debit,
+        coaId: accountingLedgerMutations.coaId
+      }).from(accountingLedgerJournals).innerJoin(
+        accountingLedgerMutations,
+        eq6(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+      ).where(inArray3(accountingLedgerJournals.referenceType, ["BILL_PAYMENT", "DEBT_INSTALLMENT"])).orderBy(desc3(accountingLedgerJournals.journalDate));
+      const seen = /* @__PURE__ */ new Set();
+      for (const row of paidJournals) {
+        if (row.debit <= 0 || seen.has(row.id)) continue;
+        seen.add(row.id);
+        items2.push({
+          id: row.id,
+          kind: row.referenceType === "DEBT_INSTALLMENT" ? "INSTALLMENT" : "BILL",
+          title: row.description,
+          amount: row.debit,
+          due_date: row.journalDate,
+          period_key: row.periodKey,
+          year: row.periodKey.slice(0, 4),
+          status: "paid"
+        });
+      }
+    }
+    const groupedMap = /* @__PURE__ */ new Map();
+    for (const it of items2) {
+      const list = groupedMap.get(it.year) ?? [];
+      list.push(it);
+      groupedMap.set(it.year, list);
+    }
+    const grouped = [...groupedMap.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([year, list]) => ({
+      year,
+      total_amount: list.reduce((s, x) => s + x.amount, 0),
+      items: list.sort((a, b) => a.due_date.localeCompare(b.due_date))
+    }));
+    return { status, grouped };
+  }
 };
 
 // apps/modules/glow-money/handler.ts
-var getMoneySummary = defineEndpoint({
-  run: () => GlowMoneyService.summary()
+var getDashboard = defineEndpoint({
+  query: DashboardQuerySchema,
+  run: ({ query }) => dashboardService.getDashboard(query.year, query.month, query.view)
+});
+var getSalaryTimeline = defineEndpoint({
+  query: SalaryTimelineQuerySchema,
+  run: ({ query }) => salaryService.getTimeline(query.from, query.to)
+});
+var upsertSalarySchedule = defineEndpoint({
+  body: UpsertSalaryScheduleSchema,
+  status: http_status_default.CREATED,
+  run: ({ body }) => salaryService.upsertSchedule(body.effective_from, body.amount)
 });
 var createExpense = defineEndpoint({
   body: CreateExpenseSchema,
   status: http_status_default.CREATED,
-  run: ({ body }) => GlowMoneyService.createExpense(body)
-});
-var deleteExpense = defineEndpoint({
-  params: IdParamSchema4,
-  run: ({ params }) => GlowMoneyService.deleteExpense(params.id)
-});
-var createBill = defineEndpoint({
-  body: CreateBillSchema,
-  status: http_status_default.CREATED,
-  run: ({ body }) => GlowMoneyService.createBill(body)
-});
-var updateBill = defineEndpoint({
-  params: IdParamSchema4,
-  body: UpdateBillSchema,
-  run: ({ params, body }) => GlowMoneyService.updateBill(params.id, body)
-});
-var deleteBill = defineEndpoint({
-  params: IdParamSchema4,
-  run: ({ params }) => GlowMoneyService.deleteBill(params.id)
+  run: ({ body }) => transactionService.createExpense(body)
 });
 var createIncome = defineEndpoint({
   body: CreateIncomeSchema,
   status: http_status_default.CREATED,
-  run: ({ body }) => GlowMoneyService.createIncome(body)
+  run: ({ body }) => transactionService.createIncome(body)
 });
-var deleteIncome = defineEndpoint({
-  params: IdParamSchema4,
-  run: ({ params }) => GlowMoneyService.deleteIncome(params.id)
+var getBills = defineEndpoint({
+  query: BillsQuerySchema,
+  run: ({ query }) => transactionService.getBills(query.status)
+});
+var createBill = defineEndpoint({
+  body: CreateBillSchema,
+  status: http_status_default.CREATED,
+  run: ({ body }) => transactionService.createBill(body)
+});
+var payBill = defineEndpoint({
+  body: PayBillSchema,
+  run: ({ body }) => transactionService.payBill(body)
+});
+var borrowFromSavings = defineEndpoint({
+  body: BorrowSavingsSchema,
+  status: http_status_default.CREATED,
+  run: ({ body }) => debtService.borrowFromSavings(body)
+});
+var payInstallment = defineEndpoint({
+  body: PayInstallmentSchema,
+  run: ({ body }) => debtService.payInstallment(body)
+});
+var executeCreditCardRollover = defineEndpoint({
+  body: CreditCardRolloverSchema,
+  status: http_status_default.CREATED,
+  run: ({ body }) => creditCardService.executeRollover(body)
 });
 
 // apps/modules/glow-money/routes.ts
-var glowMoneyRoutes = defineModuleRoutes(GLOW_MONEY_PREFIX, (r) => {
-  r.get("/summary", getMoneySummary);
-  r.post("/expenses", createExpense);
-  r.delete("/expenses/:id", deleteExpense);
+var glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
+  r.get("/dashboard", getDashboard);
+  r.get("/salary/timeline", getSalaryTimeline);
+  r.post("/salary/schedules", upsertSalarySchedule);
+  r.post("/transactions/expense", createExpense);
+  r.post("/transactions/income", createIncome);
+  r.get("/bills", getBills);
   r.post("/bills", createBill);
-  r.patch("/bills/:id", updateBill);
-  r.delete("/bills/:id", deleteBill);
-  r.post("/incomes", createIncome);
-  r.delete("/incomes/:id", deleteIncome);
+  r.post("/bills/pay", payBill);
+  r.post("/debts/borrow-savings", borrowFromSavings);
+  r.post("/debts/pay-installment", payInstallment);
+  r.post("/credit-cards/rollover", executeCreditCardRollover);
 });
 
 // apps/modules/glow-notebook/constant.ts
@@ -1441,22 +2485,22 @@ var UpdateNotebookPageSchema = z7.object({
 var ReorderNotebookPagesSchema = z7.object({
   orderedIds: z7.array(z7.string().min(1).max(26)).min(1)
 });
-var IdParamSchema5 = z7.object({
+var IdParamSchema4 = z7.object({
   id: z7.string().min(1).max(26)
 });
 
 // apps/modules/glow-notebook/model.ts
-import { DataTypes as DataTypes6, Model as Model6 } from "sequelize";
-var GlowNotebookPageModel = class extends Model6 {
+import { DataTypes as DataTypes5, Model as Model5 } from "sequelize";
+var GlowNotebookPageModel = class extends Model5 {
 };
 GlowNotebookPageModel.init(
   {
     ...baseColumns(),
-    category: { type: DataTypes6.STRING(64), allowNull: false, defaultValue: "General" },
-    title: { type: DataTypes6.STRING(255), allowNull: false },
-    content: { type: DataTypes6.TEXT, allowNull: false, defaultValue: "" },
+    category: { type: DataTypes5.STRING(64), allowNull: false, defaultValue: "General" },
+    title: { type: DataTypes5.STRING(255), allowNull: false },
+    content: { type: DataTypes5.TEXT, allowNull: false, defaultValue: "" },
     sortOrder: {
-      type: DataTypes6.INTEGER,
+      type: DataTypes5.INTEGER,
       allowNull: false,
       defaultValue: 0,
       field: "sort_order"
@@ -1489,8 +2533,8 @@ var GlowNotebookService = {
   reorder: async (orderedIds) => {
     await Promise.all(
       orderedIds.map(
-        (id, index2) => GlowNotebookPageModel.update(
-          { sortOrder: index2 },
+        (id, index3) => GlowNotebookPageModel.update(
+          { sortOrder: index3 },
           { where: { id } }
         )
       )
@@ -1510,7 +2554,7 @@ var createNotebookPage = defineEndpoint({
   run: ({ body }) => GlowNotebookService.create(body)
 });
 var updateNotebookPage = defineEndpoint({
-  params: IdParamSchema5,
+  params: IdParamSchema4,
   body: UpdateNotebookPageSchema,
   run: ({ params, body }) => GlowNotebookService.update(params.id, body)
 });
@@ -1519,7 +2563,7 @@ var reorderNotebookPages = defineEndpoint({
   run: ({ body }) => GlowNotebookService.reorder(body.orderedIds)
 });
 var deleteNotebookPage = defineEndpoint({
-  params: IdParamSchema5,
+  params: IdParamSchema4,
   run: ({ params }) => GlowNotebookService.remove(params.id)
 });
 
@@ -1550,33 +2594,33 @@ var UpdateStepSchema = z8.object({
   to_buy: z8.boolean().optional(),
   done_on: z8.array(z8.string()).optional()
 });
-var IdParamSchema6 = z8.object({
+var IdParamSchema5 = z8.object({
   id: z8.string().min(1).max(26)
 });
 
 // apps/modules/glow-self-care/model.ts
-import { DataTypes as DataTypes7, Model as Model7 } from "sequelize";
-var GlowSelfCareRoutineModel = class extends Model7 {
+import { DataTypes as DataTypes6, Model as Model6 } from "sequelize";
+var GlowSelfCareRoutineModel = class extends Model6 {
 };
 GlowSelfCareRoutineModel.init(
   {
     ...baseColumns(),
-    title: { type: DataTypes7.STRING(255), allowNull: false },
-    sort_order: { type: DataTypes7.INTEGER, allowNull: false, defaultValue: 0 }
+    title: { type: DataTypes6.STRING(255), allowNull: false },
+    sort_order: { type: DataTypes6.INTEGER, allowNull: false, defaultValue: 0 }
   },
   baseModelOptions(SequelizeConnection.main, "glow_self_care_routines")
 );
-var GlowSelfCareStepModel = class extends Model7 {
+var GlowSelfCareStepModel = class extends Model6 {
 };
 GlowSelfCareStepModel.init(
   {
     ...baseColumns(),
-    routine_id: { type: DataTypes7.STRING(26), allowNull: false },
-    title: { type: DataTypes7.STRING(255), allowNull: false },
-    note: { type: DataTypes7.TEXT, allowNull: true },
-    to_buy: { type: DataTypes7.BOOLEAN, allowNull: false, defaultValue: false },
-    done_on: { type: DataTypes7.JSONB, allowNull: false, defaultValue: [] },
-    sort_order: { type: DataTypes7.INTEGER, allowNull: false, defaultValue: 0 }
+    routine_id: { type: DataTypes6.STRING(26), allowNull: false },
+    title: { type: DataTypes6.STRING(255), allowNull: false },
+    note: { type: DataTypes6.TEXT, allowNull: true },
+    to_buy: { type: DataTypes6.BOOLEAN, allowNull: false, defaultValue: false },
+    done_on: { type: DataTypes6.JSONB, allowNull: false, defaultValue: [] },
+    sort_order: { type: DataTypes6.INTEGER, allowNull: false, defaultValue: 0 }
   },
   baseModelOptions(SequelizeConnection.main, "glow_self_care_steps")
 );
@@ -1634,7 +2678,7 @@ var createSelfCareRoutine = defineEndpoint({
   run: ({ body }) => GlowSelfCareService.createRoutine(body)
 });
 var deleteSelfCareRoutine = defineEndpoint({
-  params: IdParamSchema6,
+  params: IdParamSchema5,
   run: ({ params }) => GlowSelfCareService.deleteRoutine(params.id)
 });
 var createSelfCareStep = defineEndpoint({
@@ -1643,12 +2687,12 @@ var createSelfCareStep = defineEndpoint({
   run: ({ body }) => GlowSelfCareService.createStep(body)
 });
 var updateSelfCareStep = defineEndpoint({
-  params: IdParamSchema6,
+  params: IdParamSchema5,
   body: UpdateStepSchema,
   run: ({ params, body }) => GlowSelfCareService.updateStep(params.id, body)
 });
 var deleteSelfCareStep = defineEndpoint({
-  params: IdParamSchema6,
+  params: IdParamSchema5,
   run: ({ params }) => GlowSelfCareService.deleteStep(params.id)
 });
 
@@ -1737,90 +2781,90 @@ var UpdateReminderSchema = z9.object({
   title: z9.string().min(1).max(255).optional(),
   done: z9.boolean().optional()
 });
-var IdParamSchema7 = z9.object({
+var IdParamSchema6 = z9.object({
   id: z9.string().min(1).max(26)
 });
 
 // apps/modules/glow-today/model.ts
-import { DataTypes as DataTypes8, Model as Model8 } from "sequelize";
-var GlowPreferenceModel = class extends Model8 {
+import { DataTypes as DataTypes7, Model as Model7 } from "sequelize";
+var GlowPreferenceModel = class extends Model7 {
 };
 GlowPreferenceModel.init(
   {
     ...baseColumns(),
-    profile_key: { type: DataTypes8.STRING(32), allowNull: false, defaultValue: "default" },
-    locale: { type: DataTypes8.STRING(4), allowNull: false, defaultValue: "EN" },
-    is_dark: { type: DataTypes8.BOOLEAN, allowNull: false, defaultValue: false },
-    water_goal: { type: DataTypes8.SMALLINT, allowNull: false, defaultValue: 8 },
-    fitness_goal: { type: DataTypes8.SMALLINT, allowNull: false, defaultValue: 4 },
-    selected_day_id: { type: DataTypes8.STRING(8), allowNull: false, defaultValue: "sat" }
+    profile_key: { type: DataTypes7.STRING(32), allowNull: false, defaultValue: "default" },
+    locale: { type: DataTypes7.STRING(4), allowNull: false, defaultValue: "EN" },
+    is_dark: { type: DataTypes7.BOOLEAN, allowNull: false, defaultValue: false },
+    water_goal: { type: DataTypes7.SMALLINT, allowNull: false, defaultValue: 8 },
+    fitness_goal: { type: DataTypes7.SMALLINT, allowNull: false, defaultValue: 4 },
+    selected_day_id: { type: DataTypes7.STRING(8), allowNull: false, defaultValue: "sat" }
   },
   baseModelOptions(SequelizeConnection.main, "glow_preferences")
 );
-var GlowDailyLogModel = class extends Model8 {
+var GlowDailyLogModel = class extends Model7 {
 };
 GlowDailyLogModel.init(
   {
     ...baseColumns(),
-    log_date: { type: DataTypes8.DATEONLY, allowNull: false },
-    water_glasses: { type: DataTypes8.SMALLINT, allowNull: false, defaultValue: 0 },
-    mood: { type: DataTypes8.STRING(16), allowNull: false, defaultValue: "Okay" },
-    energy: { type: DataTypes8.SMALLINT, allowNull: false, defaultValue: 3 },
-    self_care_day_tag: { type: DataTypes8.STRING(64), allowNull: true }
+    log_date: { type: DataTypes7.DATEONLY, allowNull: false },
+    water_glasses: { type: DataTypes7.SMALLINT, allowNull: false, defaultValue: 0 },
+    mood: { type: DataTypes7.STRING(16), allowNull: false, defaultValue: "Okay" },
+    energy: { type: DataTypes7.SMALLINT, allowNull: false, defaultValue: 3 },
+    self_care_day_tag: { type: DataTypes7.STRING(64), allowNull: true }
   },
   baseModelOptions(SequelizeConnection.main, "glow_daily_logs")
 );
-var GlowScheduleModel = class extends Model8 {
+var GlowScheduleModel = class extends Model7 {
 };
 GlowScheduleModel.init(
   {
     ...baseColumns(),
-    log_date: { type: DataTypes8.DATEONLY, allowNull: false },
-    time: { type: DataTypes8.STRING(16), allowNull: false },
-    title: { type: DataTypes8.STRING(255), allowNull: false },
-    subtitle: { type: DataTypes8.STRING(255), allowNull: true },
-    done: { type: DataTypes8.BOOLEAN, allowNull: false, defaultValue: false },
-    sort_order: { type: DataTypes8.INTEGER, allowNull: false, defaultValue: 0 }
+    log_date: { type: DataTypes7.DATEONLY, allowNull: false },
+    time: { type: DataTypes7.STRING(16), allowNull: false },
+    title: { type: DataTypes7.STRING(255), allowNull: false },
+    subtitle: { type: DataTypes7.STRING(255), allowNull: true },
+    done: { type: DataTypes7.BOOLEAN, allowNull: false, defaultValue: false },
+    sort_order: { type: DataTypes7.INTEGER, allowNull: false, defaultValue: 0 }
   },
   baseModelOptions(SequelizeConnection.main, "glow_schedules")
 );
-var GlowTrackerModel = class extends Model8 {
+var GlowTrackerModel = class extends Model7 {
 };
 GlowTrackerModel.init(
   {
     ...baseColumns(),
-    log_date: { type: DataTypes8.DATEONLY, allowNull: false },
-    title: { type: DataTypes8.STRING(255), allowNull: false },
-    subtitle: { type: DataTypes8.STRING(255), allowNull: true },
-    done: { type: DataTypes8.BOOLEAN, allowNull: false, defaultValue: false },
-    sort_order: { type: DataTypes8.INTEGER, allowNull: false, defaultValue: 0 }
+    log_date: { type: DataTypes7.DATEONLY, allowNull: false },
+    title: { type: DataTypes7.STRING(255), allowNull: false },
+    subtitle: { type: DataTypes7.STRING(255), allowNull: true },
+    done: { type: DataTypes7.BOOLEAN, allowNull: false, defaultValue: false },
+    sort_order: { type: DataTypes7.INTEGER, allowNull: false, defaultValue: 0 }
   },
   baseModelOptions(SequelizeConnection.main, "glow_trackers")
 );
-var GlowHabitModel = class extends Model8 {
+var GlowHabitModel = class extends Model7 {
 };
 GlowHabitModel.init(
   {
     ...baseColumns(),
-    title: { type: DataTypes8.STRING(255), allowNull: false },
-    done: { type: DataTypes8.BOOLEAN, allowNull: false, defaultValue: false },
+    title: { type: DataTypes7.STRING(255), allowNull: false },
+    done: { type: DataTypes7.BOOLEAN, allowNull: false, defaultValue: false },
     week_dots: {
-      type: DataTypes8.JSONB,
+      type: DataTypes7.JSONB,
       allowNull: false,
       defaultValue: [false, false, false, false, false, false, false]
     },
-    sort_order: { type: DataTypes8.INTEGER, allowNull: false, defaultValue: 0 }
+    sort_order: { type: DataTypes7.INTEGER, allowNull: false, defaultValue: 0 }
   },
   baseModelOptions(SequelizeConnection.main, "glow_habits")
 );
-var GlowReminderModel = class extends Model8 {
+var GlowReminderModel = class extends Model7 {
 };
 GlowReminderModel.init(
   {
     ...baseColumns(),
-    title: { type: DataTypes8.STRING(255), allowNull: false },
-    done: { type: DataTypes8.BOOLEAN, allowNull: false, defaultValue: false },
-    sort_order: { type: DataTypes8.INTEGER, allowNull: false, defaultValue: 0 }
+    title: { type: DataTypes7.STRING(255), allowNull: false },
+    done: { type: DataTypes7.BOOLEAN, allowNull: false, defaultValue: false },
+    sort_order: { type: DataTypes7.INTEGER, allowNull: false, defaultValue: 0 }
   },
   baseModelOptions(SequelizeConnection.main, "glow_reminders")
 );
@@ -1834,7 +2878,7 @@ var findOrCreateSafe = async (model, where, defaults) => {
   });
   return { row, created };
 };
-var ensureDefaults = async (date) => {
+var ensureDefaults = async (date2) => {
   await findOrCreateSafe(
     GlowPreferenceModel,
     { profile_key: "default" },
@@ -1848,7 +2892,7 @@ var ensureDefaults = async (date) => {
   );
   await findOrCreateSafe(
     GlowDailyLogModel,
-    { log_date: date },
+    { log_date: date2 },
     {
       water_glasses: 0,
       mood: "Okay",
@@ -1869,13 +2913,13 @@ var softDeleteById = async (model, id, label) => {
   return { id, deleted: true };
 };
 var GlowTodayService = {
-  getBootstrap: async (date = todayIso()) => {
-    await ensureDefaults(date);
+  getBootstrap: async (date2 = todayIso()) => {
+    await ensureDefaults(date2);
     const [pref, dailyLog, schedules, trackers, habits, reminders] = await Promise.all([
       GlowPreferenceModel.findOne({ where: { profile_key: "default" } }),
-      GlowDailyLogModel.findOne({ where: { log_date: date } }),
-      GlowScheduleModel.findAll({ where: { log_date: date }, order: [["sort_order", "ASC"], ["created_on", "ASC"]] }),
-      GlowTrackerModel.findAll({ where: { log_date: date }, order: [["sort_order", "ASC"], ["created_on", "ASC"]] }),
+      GlowDailyLogModel.findOne({ where: { log_date: date2 } }),
+      GlowScheduleModel.findAll({ where: { log_date: date2 }, order: [["sort_order", "ASC"], ["created_on", "ASC"]] }),
+      GlowTrackerModel.findAll({ where: { log_date: date2 }, order: [["sort_order", "ASC"], ["created_on", "ASC"]] }),
       GlowHabitModel.findAll({ order: [["sort_order", "ASC"], ["created_on", "ASC"]] }),
       GlowReminderModel.findAll({ order: [["sort_order", "ASC"], ["created_on", "ASC"]] })
     ]);
@@ -1996,12 +3040,12 @@ var createSchedule = defineEndpoint({
   run: ({ body }) => GlowTodayService.createSchedule(body)
 });
 var updateSchedule = defineEndpoint({
-  params: IdParamSchema7,
+  params: IdParamSchema6,
   body: UpdateScheduleSchema,
   run: ({ params, body }) => GlowTodayService.updateSchedule(params.id, body)
 });
 var deleteSchedule = defineEndpoint({
-  params: IdParamSchema7,
+  params: IdParamSchema6,
   run: ({ params }) => GlowTodayService.deleteSchedule(params.id)
 });
 var createTracker = defineEndpoint({
@@ -2010,12 +3054,12 @@ var createTracker = defineEndpoint({
   run: ({ body }) => GlowTodayService.createTracker(body)
 });
 var updateTracker = defineEndpoint({
-  params: IdParamSchema7,
+  params: IdParamSchema6,
   body: UpdateTrackerSchema,
   run: ({ params, body }) => GlowTodayService.updateTracker(params.id, body)
 });
 var deleteTracker = defineEndpoint({
-  params: IdParamSchema7,
+  params: IdParamSchema6,
   run: ({ params }) => GlowTodayService.deleteTracker(params.id)
 });
 var createHabit = defineEndpoint({
@@ -2024,12 +3068,12 @@ var createHabit = defineEndpoint({
   run: ({ body }) => GlowTodayService.createHabit(body)
 });
 var updateHabit = defineEndpoint({
-  params: IdParamSchema7,
+  params: IdParamSchema6,
   body: UpdateHabitSchema,
   run: ({ params, body }) => GlowTodayService.updateHabit(params.id, body)
 });
 var deleteHabit = defineEndpoint({
-  params: IdParamSchema7,
+  params: IdParamSchema6,
   run: ({ params }) => GlowTodayService.deleteHabit(params.id)
 });
 var createReminder = defineEndpoint({
@@ -2038,12 +3082,12 @@ var createReminder = defineEndpoint({
   run: ({ body }) => GlowTodayService.createReminder(body)
 });
 var updateReminder = defineEndpoint({
-  params: IdParamSchema7,
+  params: IdParamSchema6,
   body: UpdateReminderSchema,
   run: ({ params, body }) => GlowTodayService.updateReminder(params.id, body)
 });
 var deleteReminder = defineEndpoint({
-  params: IdParamSchema7,
+  params: IdParamSchema6,
   run: ({ params }) => GlowTodayService.deleteReminder(params.id)
 });
 
@@ -2088,26 +3132,26 @@ var UpdateWorkTaskSchema = z10.object({
   dot_color: z10.string().max(16).optional(),
   priority: z10.enum(WORK_PRIORITIES).optional()
 });
-var IdParamSchema8 = z10.object({
+var IdParamSchema7 = z10.object({
   id: z10.string().min(1).max(26)
 });
 
 // apps/modules/glow-work/model.ts
-import { DataTypes as DataTypes9, Model as Model9 } from "sequelize";
-var GlowWorkTaskModel = class extends Model9 {
+import { DataTypes as DataTypes8, Model as Model8 } from "sequelize";
+var GlowWorkTaskModel = class extends Model8 {
 };
 GlowWorkTaskModel.init(
   {
     ...baseColumns(),
-    bucket: { type: DataTypes9.STRING(24), allowNull: false, defaultValue: "agenda" },
-    title: { type: DataTypes9.STRING(255), allowNull: false },
-    subtitle: { type: DataTypes9.STRING(255), allowNull: true },
-    time: { type: DataTypes9.STRING(16), allowNull: true },
-    done: { type: DataTypes9.BOOLEAN, allowNull: false, defaultValue: false },
-    dot_color: { type: DataTypes9.STRING(16), allowNull: false, defaultValue: "#d97736" },
-    priority: { type: DataTypes9.STRING(16), allowNull: false, defaultValue: "none" },
-    due_date: { type: DataTypes9.DATEONLY, allowNull: true },
-    sort_order: { type: DataTypes9.INTEGER, allowNull: false, defaultValue: 0 }
+    bucket: { type: DataTypes8.STRING(24), allowNull: false, defaultValue: "agenda" },
+    title: { type: DataTypes8.STRING(255), allowNull: false },
+    subtitle: { type: DataTypes8.STRING(255), allowNull: true },
+    time: { type: DataTypes8.STRING(16), allowNull: true },
+    done: { type: DataTypes8.BOOLEAN, allowNull: false, defaultValue: false },
+    dot_color: { type: DataTypes8.STRING(16), allowNull: false, defaultValue: "#d97736" },
+    priority: { type: DataTypes8.STRING(16), allowNull: false, defaultValue: "none" },
+    due_date: { type: DataTypes8.DATEONLY, allowNull: true },
+    sort_order: { type: DataTypes8.INTEGER, allowNull: false, defaultValue: 0 }
   },
   baseModelOptions(SequelizeConnection.main, "glow_work_tasks")
 );
@@ -2154,7 +3198,7 @@ var createWorkTask = defineEndpoint({
   run: ({ body }) => GlowWorkService.create(body)
 });
 var updateWorkTask = defineEndpoint({
-  params: IdParamSchema8,
+  params: IdParamSchema7,
   body: UpdateWorkTaskSchema,
   run: ({ params, body }) => GlowWorkService.update(params.id, body)
 });
@@ -2162,7 +3206,7 @@ var moveAllCarriedToToday = defineEndpoint({
   run: () => GlowWorkService.moveAllCarriedToToday()
 });
 var deleteWorkTask = defineEndpoint({
-  params: IdParamSchema8,
+  params: IdParamSchema7,
   run: ({ params }) => GlowWorkService.remove(params.id)
 });
 
@@ -2262,7 +3306,7 @@ var ThemeTokensSchema = z11.object({
 var SlugParamSchema = z11.object({
   slug: z11.string().min(2).max(120).regex(/^[a-z0-9-]+$/)
 });
-var IdParamSchema9 = z11.object({
+var IdParamSchema8 = z11.object({
   id: z11.string().min(1).max(26)
 });
 var UpsertInvitationSchema = z11.object({
@@ -2289,56 +3333,56 @@ var CreateWishSchema = z11.object({
 });
 
 // apps/modules/invitations/model.ts
-import { DataTypes as DataTypes10, Model as Model10 } from "sequelize";
-var InvitationModel = class extends Model10 {
+import { DataTypes as DataTypes9, Model as Model9 } from "sequelize";
+var InvitationModel = class extends Model9 {
 };
 InvitationModel.init(
   {
     ...baseColumns(),
-    user_id: { type: DataTypes10.STRING(26), allowNull: false },
-    slug: { type: DataTypes10.STRING(120), allowNull: false },
+    user_id: { type: DataTypes9.STRING(26), allowNull: false },
+    slug: { type: DataTypes9.STRING(120), allowNull: false },
     template_id: {
-      type: DataTypes10.STRING(64),
+      type: DataTypes9.STRING(64),
       allowNull: false,
       defaultValue: "floral-classic"
     },
     status: {
-      type: DataTypes10.STRING(16),
+      type: DataTypes9.STRING(16),
       allowNull: false,
       defaultValue: "draft"
     },
-    expires_at: { type: DataTypes10.DATE, allowNull: true },
-    data: { type: DataTypes10.JSONB, allowNull: false, defaultValue: {} },
-    theme: { type: DataTypes10.JSONB, allowNull: false, defaultValue: {} }
+    expires_at: { type: DataTypes9.DATE, allowNull: true },
+    data: { type: DataTypes9.JSONB, allowNull: false, defaultValue: {} },
+    theme: { type: DataTypes9.JSONB, allowNull: false, defaultValue: {} }
   },
   baseModelOptions(SequelizeConnection.main, "invitations")
 );
-var InvitationRsvpModel = class extends Model10 {
+var InvitationRsvpModel = class extends Model9 {
 };
 InvitationRsvpModel.init(
   {
     ...baseColumns(),
-    invitation_id: { type: DataTypes10.STRING(26), allowNull: false },
-    guest_name: { type: DataTypes10.STRING(120), allowNull: false },
+    invitation_id: { type: DataTypes9.STRING(26), allowNull: false },
+    guest_name: { type: DataTypes9.STRING(120), allowNull: false },
     attendance: {
-      type: DataTypes10.STRING(16),
+      type: DataTypes9.STRING(16),
       allowNull: false,
       defaultValue: "hadir"
     },
-    guest_count: { type: DataTypes10.SMALLINT, allowNull: false, defaultValue: 1 },
-    message: { type: DataTypes10.TEXT, allowNull: true }
+    guest_count: { type: DataTypes9.SMALLINT, allowNull: false, defaultValue: 1 },
+    message: { type: DataTypes9.TEXT, allowNull: true }
   },
   baseModelOptions(SequelizeConnection.main, "invitation_rsvps")
 );
-var InvitationWishModel = class extends Model10 {
+var InvitationWishModel = class extends Model9 {
 };
 InvitationWishModel.init(
   {
     ...baseColumns(),
-    invitation_id: { type: DataTypes10.STRING(26), allowNull: false },
-    name: { type: DataTypes10.STRING(120), allowNull: false },
-    message: { type: DataTypes10.TEXT, allowNull: false },
-    is_hidden: { type: DataTypes10.BOOLEAN, allowNull: false, defaultValue: false }
+    invitation_id: { type: DataTypes9.STRING(26), allowNull: false },
+    name: { type: DataTypes9.STRING(120), allowNull: false },
+    message: { type: DataTypes9.TEXT, allowNull: false },
+    is_hidden: { type: DataTypes9.BOOLEAN, allowNull: false, defaultValue: false }
   },
   baseModelOptions(SequelizeConnection.main, "invitation_wishes")
 );
@@ -2485,7 +3529,7 @@ var listMyInvitations = defineEndpoint({
   run: ({ user }) => InvitationService.listByUser(user?.id ?? DEFAULT_USER_ID)
 });
 var getInvitationById = defineEndpoint({
-  params: IdParamSchema9,
+  params: IdParamSchema8,
   run: ({ params }) => InvitationService.getById(params.id)
 });
 var createInvitation = defineEndpoint({
@@ -2494,7 +3538,7 @@ var createInvitation = defineEndpoint({
   run: ({ user, body }) => InvitationService.create(user?.id ?? DEFAULT_USER_ID, body)
 });
 var updateInvitation = defineEndpoint({
-  params: IdParamSchema9,
+  params: IdParamSchema8,
   body: UpsertInvitationSchema.partial(),
   run: ({ params, body }) => InvitationService.update(params.id, body)
 });
@@ -2572,20 +3616,20 @@ var ItemContextQuerySchema = z12.object({
 });
 
 // apps/modules/items/service.ts
-import { and as and2, desc as desc2, eq as eq2, sql as sql4 } from "drizzle-orm";
+import { and as and3, desc as desc4, eq as eq7, sql as sql7 } from "drizzle-orm";
 var ItemsService = {
   list: async (filters = {}) => {
     const conditions = [];
     if (filters.status) {
-      conditions.push(eq2(items.status, filters.status));
+      conditions.push(eq7(items.status, filters.status));
     }
     if (filters.domainId) {
-      conditions.push(eq2(items.domainId, filters.domainId));
+      conditions.push(eq7(items.domainId, filters.domainId));
     }
     if (filters.type) {
-      conditions.push(eq2(items.type, filters.type));
+      conditions.push(eq7(items.type, filters.type));
     }
-    return db.select().from(items).where(conditions.length > 0 ? and2(...conditions) : void 0).orderBy(desc2(items.createdAt));
+    return db.select().from(items).where(conditions.length > 0 ? and3(...conditions) : void 0).orderBy(desc4(items.createdAt));
   },
   create: async (data) => {
     const [created] = await db.insert(items).values({
@@ -2602,7 +3646,7 @@ var ItemsService = {
     return created;
   },
   findOrFail: async (id) => {
-    const [item] = await db.select().from(items).where(eq2(items.id, id)).limit(1);
+    const [item] = await db.select().from(items).where(eq7(items.id, id)).limit(1);
     if (!item) {
       throw new NotFoundError(`Item ${id} not found`);
     }
@@ -2613,7 +3657,7 @@ var ItemsService = {
     const [updated] = await db.update(items).set({
       ...data,
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq2(items.id, id)).returning();
+    }).where(eq7(items.id, id)).returning();
     if (!updated) {
       throw new NotFoundError(`Item ${id} not found`);
     }
@@ -2621,12 +3665,12 @@ var ItemsService = {
   },
   remove: async (id) => {
     await ItemsService.findOrFail(id);
-    await db.delete(items).where(eq2(items.parentId, id));
-    await db.delete(items).where(eq2(items.id, id));
+    await db.delete(items).where(eq7(items.parentId, id));
+    await db.delete(items).where(eq7(items.id, id));
     return { id, deleted: true };
   },
   getContextTree: async (itemId, maxDepth = 5) => {
-    const result = await db.execute(sql4`
+    const result = await db.execute(sql7`
             WITH RECURSIVE context_chain AS (
                 SELECT
                     id,
@@ -2775,7 +3819,7 @@ var getGlowBootstrap = defineEndpoint({
       selfCareRoutines,
       fitnessRows,
       notebookRows,
-      money,
+      moneyDashboard,
       dailyLogs
     ] = await Promise.all([
       GlowTodayService.getBootstrap(query.date),
@@ -2785,7 +3829,7 @@ var getGlowBootstrap = defineEndpoint({
       GlowSelfCareService.listRoutines(),
       GlowFitnessService.list(),
       GlowNotebookService.list(),
-      GlowMoneyService.summary(),
+      dashboardService.getDashboard(),
       GlowDailyLogModel.findAll()
     ]);
     const mapWork = (r) => ({
@@ -2861,26 +3905,9 @@ var getGlowBootstrap = defineEndpoint({
       content: String(p.content ?? ""),
       updatedAt: formatShortDate(p.modified_on)
     }));
-    const moneyExpenses = money.expenses.map((e) => ({
-      id: String(e.id),
-      amount: Number(e.amount),
-      note: e.note ?? void 0,
-      date: String(e.expense_date),
-      category: String(e.category)
-    }));
-    const moneyBills = money.bills.map((b) => ({
-      id: String(b.id),
-      title: String(b.title),
-      amount: Number(b.amount),
-      category: String(b.category),
-      dueDate: String(b.due_date)
-    }));
-    const moneyIncomes = money.incomes.map((i) => ({
-      id: String(i.id),
-      source: String(i.source),
-      amount: Number(i.amount),
-      date: String(i.income_date)
-    }));
+    const moneyExpenses = [];
+    const moneyBills = [];
+    const moneyIncomes = [];
     const fitnessItems = fitnessWorkouts.map((w) => ({
       id: w.id,
       title: w.activity,
@@ -2910,7 +3937,8 @@ var getGlowBootstrap = defineEndpoint({
       notebookPages,
       moneyExpenses,
       moneyBills,
-      moneyIncomes
+      moneyIncomes,
+      moneyDashboard
     };
   }
 });

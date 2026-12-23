@@ -1,0 +1,134 @@
+import { sql } from "drizzle-orm";
+import {
+    bigint,
+    boolean,
+    char,
+    date,
+    index,
+    jsonb,
+    pgTable,
+    text,
+    timestamp,
+    uniqueIndex,
+    varchar,
+} from "drizzle-orm/pg-core";
+
+export type AccountType = "ASSET" | "LIABILITY" | "INCOME" | "EXPENSE";
+
+export type JournalReferenceType =
+    | "AUTO_SALARY"
+    | "MANUAL_EXPENSE"
+    | "MANUAL_INCOME"
+    | "BILL_PAYMENT"
+    | "SAVINGS_LOAN"
+    | "DEBT_INSTALLMENT"
+    | "CC_ROLLOVER";
+
+export interface SalaryScheduleEntry {
+    effective_from: string; // YYYY-MM
+    amount: number;
+}
+
+export interface InstallmentPlanEntry {
+    loan_journal_id: string;
+    title: string;
+    total: number;
+    tenor: number;
+    per_month: number;
+    schedule: string[]; // YYYY-MM[]
+    paid_periods?: string[]; // YYYY-MM[]
+    wallet_coa_id?: string;
+}
+
+export interface ScheduledBillEntry {
+    id: string;
+    title: string;
+    amount: number;
+    coa_id: string;
+    due_date: string; // YYYY-MM-DD
+    period_key: string; // YYYY-MM
+}
+
+export interface AccountingGroupMeta {
+    payday?: number;
+    auto_post?: boolean;
+    schedules?: SalaryScheduleEntry[];
+    is_default_wallet?: boolean;
+    installments?: InstallmentPlanEntry[];
+    is_hot_money?: boolean;
+    exclude_from_net_worth?: boolean;
+    total_credit_limit?: number;
+    billing_date?: number;
+    due_date?: number;
+    bills?: ScheduledBillEntry[];
+    [key: string]: unknown;
+}
+
+export const accountingGroups = pgTable("accounting_groups", {
+    id: varchar("id", { length: 26 }).primaryKey(),
+    code: varchar("code", { length: 64 }).notNull().unique(),
+    name: varchar("name", { length: 255 }).notNull(),
+    type: varchar("type", { length: 16 }).$type<AccountType>().notNull(),
+    meta: jsonb("meta").$type<AccountingGroupMeta>().default({}).notNull(),
+    createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+    modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const accountingCoas = pgTable(
+    "accounting_coas",
+    {
+        id: varchar("id", { length: 26 }).primaryKey(),
+        groupId: varchar("group_id", { length: 26 })
+            .notNull()
+            .references(() => accountingGroups.id, { onDelete: "restrict" }),
+        code: varchar("code", { length: 32 }).notNull().unique(),
+        name: varchar("name", { length: 255 }).notNull(),
+        type: varchar("type", { length: 16 }).$type<AccountType>().notNull(),
+        isActive: boolean("is_active").default(true).notNull(),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+        modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_accounting_coas_group").on(t.groupId, t.isActive)],
+);
+
+export const accountingLedgerJournals = pgTable(
+    "accounting_ledger_journals",
+    {
+        id: varchar("id", { length: 26 }).primaryKey(),
+        journalDate: date("journal_date", { mode: "string" }).notNull(),
+        referenceType: varchar("reference_type", { length: 32 })
+            .$type<JournalReferenceType>()
+            .notNull(),
+        referenceId: varchar("reference_id", { length: 64 }),
+        periodKey: char("period_key", { length: 7 }).notNull(),
+        description: text("description").default("").notNull(),
+        recordedBy: varchar("recorded_by", { length: 32 }),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [
+        uniqueIndex("uq_auto_salary_period")
+            .on(t.referenceType, t.periodKey)
+            .where(sql`reference_type = 'AUTO_SALARY'`),
+        index("idx_accounting_journals_period").on(t.periodKey, t.journalDate),
+    ],
+);
+
+export const accountingLedgerMutations = pgTable(
+    "accounting_ledger_mutations",
+    {
+        id: varchar("id", { length: 26 }).primaryKey(),
+        journalId: varchar("journal_id", { length: 26 })
+            .notNull()
+            .references(() => accountingLedgerJournals.id, { onDelete: "cascade" }),
+        coaId: varchar("coa_id", { length: 26 })
+            .notNull()
+            .references(() => accountingCoas.id, { onDelete: "restrict" }),
+        debit: bigint("debit", { mode: "number" }).default(0).notNull(),
+        credit: bigint("credit", { mode: "number" }).default(0).notNull(),
+        note: text("note"),
+    },
+    (t) => [
+        index("idx_accounting_mutations_journal").on(t.journalId),
+        index("idx_accounting_mutations_coa").on(t.coaId),
+    ],
+);

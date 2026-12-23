@@ -2,7 +2,7 @@ import { defineEndpoint } from "../builder";
 import { GlowCalendarService } from "../modules/glow-calendar/service";
 import { GlowFitnessService } from "../modules/glow-fitness/service";
 import { GlowGroceriesService } from "../modules/glow-groceries/service";
-import { GlowMoneyService } from "../modules/glow-money/service";
+import { dashboardService } from "../modules/glow-money/dashboard.service";
 import { GlowNotebookService } from "../modules/glow-notebook/service";
 import { GlowSelfCareService } from "../modules/glow-self-care/service";
 import { GlowDailyLogModel } from "../modules/glow-today/model";
@@ -26,7 +26,7 @@ export const getGlowBootstrap = defineEndpoint({
             selfCareRoutines,
             fitnessRows,
             notebookRows,
-            money,
+            moneyDashboard,
             dailyLogs,
         ] = await Promise.all([
             GlowTodayService.getBootstrap(query.date),
@@ -36,7 +36,7 @@ export const getGlowBootstrap = defineEndpoint({
             GlowSelfCareService.listRoutines(),
             GlowFitnessService.list(),
             GlowNotebookService.list(),
-            GlowMoneyService.summary(),
+            dashboardService.getDashboard(),
             GlowDailyLogModel.findAll(),
         ]);
 
@@ -126,28 +126,9 @@ export const getGlowBootstrap = defineEndpoint({
             updatedAt: formatShortDate(p.modified_on),
         }));
 
-        const moneyExpenses = money.expenses.map((e) => ({
-            id: String(e.id),
-            amount: Number(e.amount),
-            note: (e.note as string | null) ?? undefined,
-            date: String(e.expense_date),
-            category: String(e.category),
-        }));
-
-        const moneyBills = money.bills.map((b) => ({
-            id: String(b.id),
-            title: String(b.title),
-            amount: Number(b.amount),
-            category: String(b.category),
-            dueDate: String(b.due_date),
-        }));
-
-        const moneyIncomes = money.incomes.map((i) => ({
-            id: String(i.id),
-            source: String(i.source),
-            amount: Number(i.amount),
-            date: String(i.income_date),
-        }));
+        const moneyExpenses: unknown[] = [];
+        const moneyBills: unknown[] = [];
+        const moneyIncomes: unknown[] = [];
 
         const fitnessItems = fitnessWorkouts.map((w) => ({
             id: w.id,
@@ -181,6 +162,7 @@ export const getGlowBootstrap = defineEndpoint({
             moneyExpenses,
             moneyBills,
             moneyIncomes,
+            moneyDashboard,
         };
     },
 });

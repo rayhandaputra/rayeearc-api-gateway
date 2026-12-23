@@ -1,44 +1,118 @@
 import { z } from "zod";
 
-export const GLOW_MONEY_PREFIX = "/glow/money";
+export const ACCOUNTING_GROUP_IDS = {
+    FIXED_SALARY_PKWTT: "grp_01",
+    LIQUID_ASSETS: "grp_02",
+    EXTRA_INCOME: "grp_03",
+    EXPENSE_GROCERIES: "grp_04",
+    INTERNAL_DEBT: "grp_05",
+    CREDIT_CARD_LIMIT: "grp_06",
+    EXPENSE_FINANCE_FEES: "grp_07",
+    EXPENSE_BILLS: "grp_08",
+    EXPENSE_LIFESTYLE: "grp_09",
+} as const;
 
-export const MONEY_CATEGORIES = [
-    "groceries",
-    "rent",
-    "gas",
-    "bills",
-    "loans",
-    "fun",
-    "clothes",
-    "other",
-] as const;
+export const ACCOUNTING_COA_IDS = {
+    BANK_PAYROLL: "coa_01",
+    SALARY_PKWTT: "coa_02",
+    EXTRA_INCOME: "coa_03",
+    DISCOUNT_INCOME: "coa_04",
+    GROCERIES: "coa_05",
+    SAVINGS_FAMILY: "coa_06",
+    DEBT_TO_SAVINGS: "coa_07",
+    CREDIT_CARD: "coa_08",
+    FINANCE_FEE: "coa_09",
+    UTILITIES: "coa_10",
+    RENT: "coa_11",
+    TRANSPORT: "coa_12",
+    OTHER_EXPENSE: "coa_13",
+} as const;
 
-export const CreateExpenseSchema = z.object({
-    amount: z.number().positive(),
-    note: z.string().optional(),
-    expense_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    category: z.enum(MONEY_CATEGORIES),
+const PeriodKeySchema = z.string().regex(/^\d{4}-\d{2}$/, "Expected YYYY-MM");
+const DateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD");
+const RecordedBySchema = z.enum(["Suami", "Istri"]).optional();
+
+export const DashboardQuerySchema = z.object({
+    year: z.coerce.number().int().min(2020).max(2100).optional(),
+    month: z.coerce.number().int().min(1).max(12).optional(),
+    view: z.enum(["month", "week"]).optional().default("month"),
+});
+
+export const SalaryTimelineQuerySchema = z.object({
+    from: PeriodKeySchema,
+    to: PeriodKeySchema,
+});
+
+export const UpsertSalaryScheduleSchema = z.object({
+    effective_from: PeriodKeySchema,
+    amount: z.number().int().positive(),
+});
+
+export const CreateExpenseSchema = z
+    .object({
+        coa_id: z.string().min(1).max(26),
+        wallet_coa_id: z.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+        gross_amount: z.number().int().positive(),
+        discount_amount: z.number().int().min(0).default(0),
+        expense_date: DateSchema,
+        note: z.string().max(500).optional(),
+        recorded_by: RecordedBySchema,
+    })
+    .refine((d) => d.discount_amount <= d.gross_amount, {
+        message: "discount_amount cannot exceed gross_amount",
+        path: ["discount_amount"],
+    });
+
+export const CreateIncomeSchema = z.object({
+    coa_id: z.string().min(1).max(26).default(ACCOUNTING_COA_IDS.EXTRA_INCOME),
+    wallet_coa_id: z.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+    amount: z.number().int().positive(),
+    income_date: DateSchema,
+    note: z.string().max(500).optional(),
+    recorded_by: RecordedBySchema,
+});
+
+export const BillsQuerySchema = z.object({
+    status: z.enum(["unpaid", "paid"]).default("unpaid"),
 });
 
 export const CreateBillSchema = z.object({
     title: z.string().min(1).max(255),
-    amount: z.number().positive(),
-    category: z.enum(MONEY_CATEGORIES),
-    due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    amount: z.number().int().positive(),
+    coa_id: z.string().min(1).max(26).default(ACCOUNTING_COA_IDS.UTILITIES),
+    due_date: DateSchema,
 });
 
-export const UpdateBillSchema = z.object({
-    title: z.string().min(1).max(255).optional(),
-    amount: z.number().positive().optional(),
-    is_paid: z.boolean().optional(),
+export const PayBillSchema = z.object({
+    bill_id: z.string().min(1).max(64),
+    wallet_coa_id: z.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+    paid_date: DateSchema,
+    recorded_by: RecordedBySchema,
 });
 
-export const CreateIncomeSchema = z.object({
-    source: z.string().min(1).max(255),
-    amount: z.number().positive(),
-    income_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+export const BorrowSavingsSchema = z.object({
+    title: z.string().min(1).max(255),
+    amount: z.number().int().positive(),
+    tenor: z.number().int().min(1).max(36),
+    loan_date: DateSchema,
+    target_coa_id: z.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+    recorded_by: RecordedBySchema,
 });
 
-export const IdParamSchema = z.object({
-    id: z.string().min(1).max(26),
+export const PayInstallmentSchema = z.object({
+    loan_journal_id: z.string().min(1).max(26),
+    period_key: PeriodKeySchema,
+    wallet_coa_id: z.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+    paid_date: DateSchema,
+    recorded_by: RecordedBySchema,
+});
+
+export const CreditCardRolloverSchema = z.object({
+    principal_amount: z.number().int().positive(),
+    fee_amount: z.number().int().min(0),
+    fee_paid_from: z.enum(["LIMIT", "BANK"]),
+    wallet_coa_id: z.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+    rollover_date: DateSchema,
+    note: z.string().max(500).optional(),
+    recorded_by: RecordedBySchema,
 });
