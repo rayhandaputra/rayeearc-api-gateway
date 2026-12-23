@@ -94,6 +94,22 @@ export const CreateBillSchema = z.object({
     coa_id: z.string().min(1).max(26).nullable().optional(),
 });
 
+export const BillIdParamSchema = z.object({
+    id: z.string().min(1).max(120),
+});
+
+export const UpdateBillOrInstallmentSchema = z.object({
+    title: z.string().min(1).max(255).optional(),
+    amount: z.number().int().positive().optional(),
+    due_date: DateSchema.optional(),
+    monthly_amount: z.number().int().positive().optional(),
+    remaining_months: z.number().int().min(1).max(120).optional(),
+    start_period: PeriodKeySchema.optional(),
+    end_period: PeriodKeySchema.optional(),
+    due_day: z.number().int().min(1).max(31).optional(),
+    coa_id: z.string().min(1).max(26).nullable().optional(),
+});
+
 export const PayBillSchema = z.object({
     bill_or_installment_id: z.string().min(1).max(100).optional(),
     bill_id: z.string().min(1).max(100).optional(),

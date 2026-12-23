@@ -5,6 +5,7 @@ import {
     createCategory,
     createExpense,
     createIncome,
+    deleteBill,
     deleteCategory,
     executeCreditCardRollover,
     getBills,
@@ -14,6 +15,7 @@ import {
     payBill,
     payInstallment,
     transferToSavings,
+    updateBill,
     updateCategory,
     upsertSalarySchedule,
 } from "./handler";
@@ -26,6 +28,8 @@ export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
     r.post("/transactions/income", createIncome);
     r.get("/bills", getBills);
     r.post("/bills", createBill);
+    r.patch("/bills/:id", updateBill);
+    r.delete("/bills/:id", deleteBill);
     r.post("/bills/pay", payBill);
     r.post("/debts/borrow-savings", borrowFromSavings);
     r.post("/debts/pay-installment", payInstallment);

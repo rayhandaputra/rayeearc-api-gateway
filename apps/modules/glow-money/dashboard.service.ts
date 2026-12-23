@@ -173,6 +173,10 @@ export const dashboardService = {
             status: "unpaid";
             loan_journal_id?: string;
             coa_id?: string | null;
+            tenor?: number;
+            start_period?: string;
+            end_period?: string;
+            due_day?: number;
         }> = [];
 
         let unpaidBillsTotal = 0;
@@ -194,8 +198,13 @@ export const dashboardService = {
         }
 
         let unpaidInstallmentsTotal = 0;
+        let totalExternalDebt = 0;
         for (const plan of debtGroup?.meta.installments ?? []) {
             const paidSet = new Set(plan.paid_periods ?? []);
+            const unpaidCount = plan.schedule.filter((pk) => !paidSet.has(pk)).length;
+            if (plan.kind === "EXTERNAL_INSTALLMENT") {
+                totalExternalDebt += unpaidCount * plan.per_month;
+            }
             const idx = plan.schedule.indexOf(periodKey);
             if (idx !== -1 && !paidSet.has(periodKey)) {
                 unpaidInstallmentsTotal += plan.per_month;
@@ -212,9 +221,17 @@ export const dashboardService = {
                     status: "unpaid",
                     loan_journal_id: plan.loan_journal_id,
                     coa_id: plan.coa_id ?? null,
+                    tenor: plan.tenor,
+                    start_period: plan.schedule[0],
+                    end_period: plan.schedule[plan.schedule.length - 1],
+                    due_day: plan.due_day ?? 28,
                 });
             }
         }
+
+        const totalExpenseBudget = categoryBudgets
+            .filter((c) => c.type === "EXPENSE" && !c.parent_id)
+            .reduce((sum, c) => sum + c.effective_budget, 0);
 
         const totalBills = unpaidBillsTotal + periodPaidBills;
         const totalInstallments = unpaidInstallmentsTotal + periodPaidInstallments;
@@ -266,6 +283,10 @@ export const dashboardService = {
                 total_savings_transferred: periodSavingsTransferred,
                 total_savings_balance: totalSavingsBalance,
                 total_remaining_debt: totalRemainingDebt,
+                total_external_debt: totalExternalDebt,
+                total_all_debt: totalRemainingDebt + totalExternalDebt,
+                total_expense_budget: totalExpenseBudget,
+                total_monthly_commitment: totalExpenseBudget + totalBills + totalInstallments,
                 net_worth: netWorth,
                 savings_goal: {
                     target_monthly: savingsCoaBudget,

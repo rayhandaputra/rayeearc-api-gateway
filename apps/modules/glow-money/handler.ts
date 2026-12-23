@@ -1,5 +1,6 @@
 import { defineEndpoint, HttpStatusCode } from "../../builder";
 import {
+    BillIdParamSchema,
     BillsQuerySchema,
     BorrowSavingsSchema,
     CategoryIdParamSchema,
@@ -14,6 +15,7 @@ import {
     PayInstallmentSchema,
     SalaryTimelineQuerySchema,
     SavingsTransferSchema,
+    UpdateBillOrInstallmentSchema,
     UpdateCategorySchema,
     UpsertSalaryScheduleSchema,
 } from "./constant";
@@ -66,6 +68,17 @@ export const createBill = defineEndpoint({
 export const payBill = defineEndpoint({
     body: PayBillSchema,
     run: ({ body }) => transactionService.payBill(body),
+});
+
+export const updateBill = defineEndpoint({
+    params: BillIdParamSchema,
+    body: UpdateBillOrInstallmentSchema,
+    run: ({ params, body }) => transactionService.updateBillOrInstallment(params.id, body),
+});
+
+export const deleteBill = defineEndpoint({
+    params: BillIdParamSchema,
+    run: ({ params }) => transactionService.deleteBillOrInstallment(params.id),
 });
 
 export const borrowFromSavings = defineEndpoint({

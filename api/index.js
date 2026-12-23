@@ -1476,6 +1476,20 @@ var CreateBillSchema = z6.object({
   due_day: z6.number().int().min(1).max(31).optional().default(28),
   coa_id: z6.string().min(1).max(26).nullable().optional()
 });
+var BillIdParamSchema = z6.object({
+  id: z6.string().min(1).max(120)
+});
+var UpdateBillOrInstallmentSchema = z6.object({
+  title: z6.string().min(1).max(255).optional(),
+  amount: z6.number().int().positive().optional(),
+  due_date: DateSchema.optional(),
+  monthly_amount: z6.number().int().positive().optional(),
+  remaining_months: z6.number().int().min(1).max(120).optional(),
+  start_period: PeriodKeySchema.optional(),
+  end_period: PeriodKeySchema.optional(),
+  due_day: z6.number().int().min(1).max(31).optional(),
+  coa_id: z6.string().min(1).max(26).nullable().optional()
+});
 var PayBillSchema = z6.object({
   bill_or_installment_id: z6.string().min(1).max(100).optional(),
   bill_id: z6.string().min(1).max(100).optional(),
@@ -2202,8 +2216,13 @@ var dashboardService = {
       }
     }
     let unpaidInstallmentsTotal = 0;
+    let totalExternalDebt = 0;
     for (const plan of debtGroup?.meta.installments ?? []) {
       const paidSet = new Set(plan.paid_periods ?? []);
+      const unpaidCount = plan.schedule.filter((pk) => !paidSet.has(pk)).length;
+      if (plan.kind === "EXTERNAL_INSTALLMENT") {
+        totalExternalDebt += unpaidCount * plan.per_month;
+      }
       const idx = plan.schedule.indexOf(periodKey);
       if (idx !== -1 && !paidSet.has(periodKey)) {
         unpaidInstallmentsTotal += plan.per_month;
@@ -2219,10 +2238,15 @@ var dashboardService = {
           period_key: periodKey,
           status: "unpaid",
           loan_journal_id: plan.loan_journal_id,
-          coa_id: plan.coa_id ?? null
+          coa_id: plan.coa_id ?? null,
+          tenor: plan.tenor,
+          start_period: plan.schedule[0],
+          end_period: plan.schedule[plan.schedule.length - 1],
+          due_day: plan.due_day ?? 28
         });
       }
     }
+    const totalExpenseBudget = categoryBudgets.filter((c) => c.type === "EXPENSE" && !c.parent_id).reduce((sum, c) => sum + c.effective_budget, 0);
     const totalBills = unpaidBillsTotal + periodPaidBills;
     const totalInstallments = unpaidInstallmentsTotal + periodPaidInstallments;
     const safeToSpend = totalIncome - periodSpending - totalBills - totalInstallments - periodSavingsTransferred;
@@ -2258,6 +2282,10 @@ var dashboardService = {
         total_savings_transferred: periodSavingsTransferred,
         total_savings_balance: totalSavingsBalance,
         total_remaining_debt: totalRemainingDebt,
+        total_external_debt: totalExternalDebt,
+        total_all_debt: totalRemainingDebt + totalExternalDebt,
+        total_expense_budget: totalExpenseBudget,
+        total_monthly_commitment: totalExpenseBudget + totalBills + totalInstallments,
         net_worth: netWorth,
         savings_goal: {
           target_monthly: savingsCoaBudget,
@@ -2852,7 +2880,11 @@ var transactionService = {
               year: pk.slice(0, 4),
               status: "unpaid",
               loan_journal_id: plan.loan_journal_id,
-              coa_id: plan.coa_id ?? null
+              coa_id: plan.coa_id ?? null,
+              tenor: plan.tenor,
+              start_period: plan.schedule[0],
+              end_period: plan.schedule[plan.schedule.length - 1],
+              due_day: plan.due_day ?? 28
             });
           }
         });
@@ -2898,6 +2930,109 @@ var transactionService = {
       items: list.sort((a, b) => a.due_date.localeCompare(b.due_date))
     }));
     return { status, grouped };
+  },
+  async updateBillOrInstallment(id, patch) {
+    return accountingDb.transaction(async (tx) => {
+      const groups = await tx.select().from(accountingGroups).where(
+        inArray3(accountingGroups.id, [
+          ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
+          ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
+        ])
+      );
+      const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
+      const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+      const bills = billsGroup?.meta.bills ?? [];
+      const billIdx = bills.findIndex((b) => b.id === id);
+      if (billIdx !== -1) {
+        const current2 = bills[billIdx];
+        const nextDueDate = patch.due_date ?? current2.due_date;
+        const updatedBill = {
+          ...current2,
+          title: patch.title?.trim() ?? current2.title,
+          amount: patch.amount ?? current2.amount,
+          due_date: nextDueDate,
+          period_key: toPeriodKey(nextDueDate),
+          coa_id: patch.coa_id || current2.coa_id
+        };
+        const updatedBills = [...bills];
+        updatedBills[billIdx] = updatedBill;
+        await tx.update(accountingGroups).set({
+          meta: { ...billsGroup.meta, bills: updatedBills },
+          modifiedOn: /* @__PURE__ */ new Date()
+        }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        return updatedBill;
+      }
+      const baseId = id.includes(":") ? id.split(":")[0] : id;
+      const plans = debtGroup?.meta.installments ?? [];
+      const planIdx = plans.findIndex((p) => p.loan_journal_id === baseId);
+      if (planIdx === -1) {
+        throw new NotFoundError("Bill or installment not found");
+      }
+      const current = plans[planIdx];
+      const startPeriod = patch.start_period ?? current.schedule[0] ?? formatPeriodKey((/* @__PURE__ */ new Date()).getFullYear(), (/* @__PURE__ */ new Date()).getMonth() + 1);
+      let months = patch.remaining_months ?? 0;
+      if (months <= 0 && patch.end_period) {
+        months = diffMonthsInclusive(startPeriod, patch.end_period);
+      }
+      if (months <= 0) {
+        months = current.schedule.length;
+      }
+      const nextSchedule = Array.from(
+        { length: months },
+        (_, i) => addMonthsPeriod(startPeriod, i)
+      );
+      const perMonth = patch.monthly_amount ?? patch.amount ?? current.per_month;
+      const updatedPlan = {
+        ...current,
+        title: patch.title?.trim() ?? current.title,
+        per_month: perMonth,
+        tenor: nextSchedule.length,
+        total: perMonth * nextSchedule.length,
+        due_day: patch.due_day ?? current.due_day ?? 28,
+        coa_id: patch.coa_id !== void 0 ? patch.coa_id : current.coa_id,
+        schedule: nextSchedule
+      };
+      const updatedPlans = [...plans];
+      updatedPlans[planIdx] = updatedPlan;
+      await tx.update(accountingGroups).set({
+        meta: { ...debtGroup.meta, installments: updatedPlans },
+        modifiedOn: /* @__PURE__ */ new Date()
+      }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      return updatedPlan;
+    });
+  },
+  async deleteBillOrInstallment(id) {
+    return accountingDb.transaction(async (tx) => {
+      const groups = await tx.select().from(accountingGroups).where(
+        inArray3(accountingGroups.id, [
+          ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
+          ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
+        ])
+      );
+      const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
+      const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+      const bills = billsGroup?.meta.bills ?? [];
+      if (bills.some((b) => b.id === id)) {
+        await tx.update(accountingGroups).set({
+          meta: { ...billsGroup.meta, bills: bills.filter((b) => b.id !== id) },
+          modifiedOn: /* @__PURE__ */ new Date()
+        }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        return { id, deleted: true };
+      }
+      const baseId = id.includes(":") ? id.split(":")[0] : id;
+      const plans = debtGroup?.meta.installments ?? [];
+      if (plans.some((p) => p.loan_journal_id === baseId)) {
+        await tx.update(accountingGroups).set({
+          meta: {
+            ...debtGroup.meta,
+            installments: plans.filter((p) => p.loan_journal_id !== baseId)
+          },
+          modifiedOn: /* @__PURE__ */ new Date()
+        }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+        return { id: baseId, deleted: true };
+      }
+      throw new NotFoundError("Bill or installment not found");
+    });
   }
 };
 
@@ -2937,6 +3072,15 @@ var createBill = defineEndpoint({
 var payBill = defineEndpoint({
   body: PayBillSchema,
   run: ({ body }) => transactionService.payBill(body)
+});
+var updateBill = defineEndpoint({
+  params: BillIdParamSchema,
+  body: UpdateBillOrInstallmentSchema,
+  run: ({ params, body }) => transactionService.updateBillOrInstallment(params.id, body)
+});
+var deleteBill = defineEndpoint({
+  params: BillIdParamSchema,
+  run: ({ params }) => transactionService.deleteBillOrInstallment(params.id)
 });
 var borrowFromSavings = defineEndpoint({
   body: BorrowSavingsSchema,
@@ -2989,6 +3133,8 @@ var glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
   r.post("/transactions/income", createIncome);
   r.get("/bills", getBills);
   r.post("/bills", createBill);
+  r.patch("/bills/:id", updateBill);
+  r.delete("/bills/:id", deleteBill);
   r.post("/bills/pay", payBill);
   r.post("/debts/borrow-savings", borrowFromSavings);
   r.post("/debts/pay-installment", payInstallment);
