@@ -242,14 +242,16 @@ export const dashboardService = {
             totalInstallments -
             periodSavingsTransferred;
 
-        const savingsCoaBudget =
-            categoryBudgets.find((c) => c.id === ACCOUNTING_COA_IDS.SAVINGS_FAMILY)
-                ?.effective_budget ?? 0;
-        const remainingSavingsTarget = Math.max(0, savingsCoaBudget - periodSavingsTransferred);
+        const totalSavingsTarget = categoryBudgets
+            .filter((c) => c.type === "ASSET" && !c.parent_id)
+            .reduce((sum, c) => sum + c.effective_budget, 0);
+        const remainingSavingsTarget = Math.max(0, totalSavingsTarget - periodSavingsTransferred);
         const savingsProgressPercent =
-            savingsCoaBudget > 0
-                ? Math.min(100, Math.round((periodSavingsTransferred / savingsCoaBudget) * 100))
+            totalSavingsTarget > 0
+                ? Math.min(100, Math.round((periodSavingsTransferred / totalSavingsTarget) * 100))
                 : 0;
+        const totalMonthlyCommitment =
+            totalExpenseBudget + totalBills + totalInstallments + totalSavingsTarget;
 
         // Recent expenses / transactions summary
         const journalDebitMap = new Map<string, { amount: number; coaName: string }>();
@@ -286,10 +288,12 @@ export const dashboardService = {
                 total_external_debt: totalExternalDebt,
                 total_all_debt: totalRemainingDebt + totalExternalDebt,
                 total_expense_budget: totalExpenseBudget,
-                total_monthly_commitment: totalExpenseBudget + totalBills + totalInstallments,
+                total_savings_target: totalSavingsTarget,
+                total_monthly_commitment: totalMonthlyCommitment,
+                remaining_after_commitment: totalIncome - totalMonthlyCommitment,
                 net_worth: netWorth,
                 savings_goal: {
-                    target_monthly: savingsCoaBudget,
+                    target_monthly: totalSavingsTarget,
                     transferred_this_month: periodSavingsTransferred,
                     remaining_target: remainingSavingsTarget,
                     progress_percent: savingsProgressPercent,
