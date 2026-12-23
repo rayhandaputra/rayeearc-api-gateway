@@ -7,6 +7,7 @@ import {
     accountingLedgerMutations,
 } from "../../core/database/accounting-db";
 import { ACCOUNTING_COA_IDS, ACCOUNTING_GROUP_IDS } from "./constant";
+import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { formatPeriodKey } from "./ledger.helper";
 import { salaryService } from "./salary.service";
@@ -24,12 +25,13 @@ export const dashboardService = {
         // 2. Hot Money (Credit Card) strictly separated
         const hotMoney = await creditCardService.getHotMoneySummary();
 
-        // 3. Load COAs, Groups, All-time Asset/Debt balances, and Period Ledger
-        const [coas, groups, balanceRows, periodRows, recentJournals] = await Promise.all([
+        // 3. Load COAs (with recursive budget metadata), Groups, All-time Asset/Debt balances, and Period Ledger
+        const [coas, categoryBudgets, groups, balanceRows, periodRows, recentJournals] = await Promise.all([
             accountingDb
                 .select()
                 .from(accountingCoas)
                 .where(eq(accountingCoas.isActive, true)),
+            categoryService.listCategories({ year: targetYear, month: targetMonth }),
             accountingDb.select().from(accountingGroups),
             accountingDb
                 .select({
@@ -252,12 +254,18 @@ export const dashboardService = {
                 (a, b) => b.amount - a.amount,
             ),
             recent_transactions: recentTransactions,
-            coas: coas.map((c) => ({
+            coas: categoryBudgets.map((c) => ({
                 id: c.id,
-                group_id: c.groupId,
+                group_id: c.group_id,
                 code: c.code,
                 name: c.name,
                 type: c.type,
+                color_hex: c.color_hex,
+                parent_id: c.parent_id,
+                parent_name: c.parent_name,
+                is_parent: c.is_parent,
+                monthly_budget: c.monthly_budget,
+                effective_budget: c.effective_budget,
             })),
         };
     },

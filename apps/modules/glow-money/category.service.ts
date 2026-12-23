@@ -1,0 +1,285 @@
+import { asc, eq, sql } from "drizzle-orm";
+import { ulid } from "ulid";
+import { BadRequestError, NotFoundError } from "../../builder";
+import {
+    accountingCoas,
+    accountingDb,
+    accountingLedgerJournals,
+    accountingLedgerMutations,
+    type AccountType,
+} from "../../core/database/accounting-db";
+import { ACCOUNTING_GROUP_IDS } from "./constant";
+import { formatPeriodKey } from "./ledger.helper";
+
+export interface CategoryBudgetItem {
+    id: string;
+    group_id: string;
+    code: string;
+    name: string;
+    type: AccountType;
+    color_hex: string;
+    sort_order: number;
+    parent_id: string | null;
+    parent_name: string | null;
+    monthly_budget: number;
+    effective_budget: number;
+    actual_spent: number;
+    remaining_budget: number;
+    is_parent: boolean;
+}
+
+export const categoryService = {
+    async listCategories(params: {
+        type?: AccountType;
+        year?: number;
+        month?: number;
+    }): Promise<CategoryBudgetItem[]> {
+        const now = new Date();
+        const periodKey = formatPeriodKey(
+            params.year ?? now.getFullYear(),
+            params.month ?? now.getMonth() + 1,
+        );
+
+        const [allActiveCoas, periodSums] = await Promise.all([
+            accountingDb
+                .select()
+                .from(accountingCoas)
+                .where(eq(accountingCoas.isActive, true))
+                .orderBy(asc(accountingCoas.sortOrder), asc(accountingCoas.code)),
+            accountingDb
+                .select({
+                    coaId: accountingLedgerMutations.coaId,
+                    debit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
+                    credit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`,
+                })
+                .from(accountingLedgerMutations)
+                .innerJoin(
+                    accountingLedgerJournals,
+                    eq(accountingLedgerJournals.id, accountingLedgerMutations.journalId),
+                )
+                .where(eq(accountingLedgerJournals.periodKey, periodKey))
+                .groupBy(accountingLedgerMutations.coaId),
+        ]);
+
+        const coaMap = new Map(allActiveCoas.map((c) => [c.id, c]));
+        const childrenMap = new Map<string, typeof allActiveCoas>();
+        for (const c of allActiveCoas) {
+            if (c.parentId && coaMap.has(c.parentId)) {
+                const list = childrenMap.get(c.parentId) ?? [];
+                list.push(c);
+                childrenMap.set(c.parentId, list);
+            }
+        }
+
+        const ownSpentMap = new Map<string, number>();
+        for (const row of periodSums) {
+            const coa = coaMap.get(row.coaId);
+            if (!coa) continue;
+            const amount =
+                coa.type === "INCOME"
+                    ? Number(row.credit) - Number(row.debit)
+                    : Number(row.debit) - Number(row.credit);
+            ownSpentMap.set(row.coaId, Math.max(0, amount));
+        }
+
+        const effectiveBudgetMemo = new Map<string, number>();
+        const computeEffectiveBudget = (id: string, visited = new Set<string>()): number => {
+            if (effectiveBudgetMemo.has(id)) return effectiveBudgetMemo.get(id)!;
+            if (visited.has(id)) return 0;
+            visited.add(id);
+
+            const coa = coaMap.get(id);
+            if (!coa) return 0;
+
+            const children = childrenMap.get(id) ?? [];
+            if (children.length === 0) {
+                effectiveBudgetMemo.set(id, coa.monthlyBudget);
+                return coa.monthlyBudget;
+            }
+
+            const rolledUp = children.reduce(
+                (sum, ch) => sum + computeEffectiveBudget(ch.id, new Set(visited)),
+                0,
+            );
+            effectiveBudgetMemo.set(id, rolledUp);
+            return rolledUp;
+        };
+
+        const effectiveSpentMemo = new Map<string, number>();
+        const computeEffectiveSpent = (id: string, visited = new Set<string>()): number => {
+            if (effectiveSpentMemo.has(id)) return effectiveSpentMemo.get(id)!;
+            if (visited.has(id)) return 0;
+            visited.add(id);
+
+            const own = ownSpentMap.get(id) ?? 0;
+            const children = childrenMap.get(id) ?? [];
+            const childrenSpent = children.reduce(
+                (sum, ch) => sum + computeEffectiveSpent(ch.id, new Set(visited)),
+                0,
+            );
+            const total = own + childrenSpent;
+            effectiveSpentMemo.set(id, total);
+            return total;
+        };
+
+        const filtered = params.type
+            ? allActiveCoas.filter((c) => c.type === params.type)
+            : allActiveCoas;
+
+        return filtered.map((c) => {
+            const parent = c.parentId ? coaMap.get(c.parentId) ?? null : null;
+            const children = childrenMap.get(c.id) ?? [];
+            const effectiveBudget = computeEffectiveBudget(c.id);
+            const actualSpent = computeEffectiveSpent(c.id);
+
+            return {
+                id: c.id,
+                group_id: c.groupId,
+                code: c.code,
+                name: c.name,
+                type: c.type,
+                color_hex: c.colorHex,
+                sort_order: c.sortOrder,
+                parent_id: parent ? parent.id : null,
+                parent_name: parent ? parent.name : null,
+                monthly_budget: c.monthlyBudget,
+                effective_budget: effectiveBudget,
+                actual_spent: actualSpent,
+                remaining_budget: effectiveBudget - actualSpent,
+                is_parent: children.length > 0,
+            };
+        });
+    },
+
+    async createCategory(input: {
+        name: string;
+        type: "EXPENSE" | "INCOME";
+        group_id?: string;
+        parent_id?: string | null;
+        monthly_budget: number;
+        color_hex: string;
+        sort_order: number;
+        code?: string;
+    }) {
+        const defaultGroupId =
+            input.type === "EXPENSE"
+                ? ACCOUNTING_GROUP_IDS.EXPENSE_LIFESTYLE
+                : ACCOUNTING_GROUP_IDS.EXTRA_INCOME;
+        const groupId = input.group_id ?? defaultGroupId;
+
+        if (input.parent_id) {
+            const [parent] = await accountingDb
+                .select()
+                .from(accountingCoas)
+                .where(eq(accountingCoas.id, input.parent_id));
+            if (!parent || !parent.isActive) {
+                throw new NotFoundError("Parent category not found");
+            }
+            if (parent.type !== input.type) {
+                throw new BadRequestError("Parent category must have the same account type");
+            }
+        }
+
+        const prefix = input.type === "EXPENSE" ? "5" : "4";
+        const suffix = String(Math.floor(1000 + Math.random() * 8999));
+        const code = input.code?.trim() || `${prefix}-${suffix}`;
+        const id = ulid();
+
+        const [created] = await accountingDb
+            .insert(accountingCoas)
+            .values({
+                id,
+                groupId,
+                code,
+                name: input.name.trim(),
+                type: input.type,
+                parentId: input.parent_id ?? null,
+                monthlyBudget: input.monthly_budget,
+                colorHex: input.color_hex,
+                sortOrder: input.sort_order,
+                isActive: true,
+            })
+            .returning();
+
+        return created;
+    },
+
+    async updateCategory(
+        id: string,
+        patch: {
+            name?: string;
+            parent_id?: string | null;
+            monthly_budget?: number;
+            color_hex?: string;
+            sort_order?: number;
+            is_active?: boolean;
+        },
+    ) {
+        const allCoas = await accountingDb.select().from(accountingCoas);
+        const coaMap = new Map(allCoas.map((c) => [c.id, c]));
+        const target = coaMap.get(id);
+        if (!target) {
+            throw new NotFoundError("Category not found");
+        }
+
+        if (patch.parent_id !== undefined && patch.parent_id !== null) {
+            if (patch.parent_id === id) {
+                throw new BadRequestError("Category cannot be its own parent");
+            }
+            const parent = coaMap.get(patch.parent_id);
+            if (!parent || !parent.isActive) {
+                throw new NotFoundError("Parent category not found");
+            }
+            if (parent.type !== target.type) {
+                throw new BadRequestError("Parent category must have the same account type");
+            }
+
+            // Walk ancestors from proposed parent_id to detect cycles
+            let cursor: string | null = patch.parent_id;
+            const visited = new Set<string>([id]);
+            while (cursor) {
+                if (visited.has(cursor)) {
+                    throw new BadRequestError("Circular parent_id hierarchy is not allowed");
+                }
+                visited.add(cursor);
+                cursor = coaMap.get(cursor)?.parentId ?? null;
+            }
+        }
+
+        const [updated] = await accountingDb
+            .update(accountingCoas)
+            .set({
+                ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+                ...(patch.parent_id !== undefined ? { parentId: patch.parent_id } : {}),
+                ...(patch.monthly_budget !== undefined
+                    ? { monthlyBudget: patch.monthly_budget }
+                    : {}),
+                ...(patch.color_hex !== undefined ? { colorHex: patch.color_hex } : {}),
+                ...(patch.sort_order !== undefined ? { sortOrder: patch.sort_order } : {}),
+                ...(patch.is_active !== undefined ? { isActive: patch.is_active } : {}),
+                modifiedOn: new Date(),
+            })
+            .where(eq(accountingCoas.id, id))
+            .returning();
+
+        return updated;
+    },
+
+    async deleteCategory(id: string) {
+        const [target] = await accountingDb
+            .select()
+            .from(accountingCoas)
+            .where(eq(accountingCoas.id, id));
+
+        if (!target) {
+            throw new NotFoundError("Category not found");
+        }
+
+        await accountingDb
+            .update(accountingCoas)
+            .set({ isActive: false, modifiedOn: new Date() })
+            .where(eq(accountingCoas.id, id));
+
+        return { id, is_active: false };
+    },
+};

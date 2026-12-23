@@ -2,14 +2,18 @@ import { defineModuleRoutes } from "../../builder";
 import {
     borrowFromSavings,
     createBill,
+    createCategory,
     createExpense,
     createIncome,
+    deleteCategory,
     executeCreditCardRollover,
     getBills,
     getDashboard,
     getSalaryTimeline,
+    listCategories,
     payBill,
     payInstallment,
+    updateCategory,
     upsertSalarySchedule,
 } from "./handler";
 
@@ -25,4 +29,8 @@ export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
     r.post("/debts/borrow-savings", borrowFromSavings);
     r.post("/debts/pay-installment", payInstallment);
     r.post("/credit-cards/rollover", executeCreditCardRollover);
+    r.get("/categories", listCategories);
+    r.post("/categories", createCategory);
+    r.patch("/categories/:id", updateCategory);
+    r.delete("/categories/:id", deleteCategory);
 });

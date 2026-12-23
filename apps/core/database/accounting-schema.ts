@@ -1,10 +1,12 @@
 import { sql } from "drizzle-orm";
 import {
+    type AnyPgColumn,
     bigint,
     boolean,
     char,
     date,
     index,
+    integer,
     jsonb,
     pgTable,
     text,
@@ -84,11 +86,20 @@ export const accountingCoas = pgTable(
         code: varchar("code", { length: 32 }).notNull().unique(),
         name: varchar("name", { length: 255 }).notNull(),
         type: varchar("type", { length: 16 }).$type<AccountType>().notNull(),
+        parentId: varchar("parent_id", { length: 26 }).references((): AnyPgColumn => accountingCoas.id, {
+            onDelete: "set null",
+        }),
+        monthlyBudget: bigint("monthly_budget", { mode: "number" }).default(0).notNull(),
+        colorHex: varchar("color_hex", { length: 16 }).default("#6B7280").notNull(),
+        sortOrder: integer("sort_order").default(0).notNull(),
         isActive: boolean("is_active").default(true).notNull(),
         createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
         modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
     },
-    (t) => [index("idx_accounting_coas_group").on(t.groupId, t.isActive)],
+    (t) => [
+        index("idx_accounting_coas_group").on(t.groupId, t.isActive),
+        index("idx_accounting_coas_parent").on(t.parentId, t.isActive, t.sortOrder),
+    ],
 );
 
 export const accountingLedgerJournals = pgTable(

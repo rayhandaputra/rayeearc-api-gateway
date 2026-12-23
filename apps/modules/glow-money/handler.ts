@@ -2,7 +2,10 @@ import { defineEndpoint, HttpStatusCode } from "../../builder";
 import {
     BillsQuerySchema,
     BorrowSavingsSchema,
+    CategoryIdParamSchema,
+    CategoryListQuerySchema,
     CreateBillSchema,
+    CreateCategorySchema,
     CreateExpenseSchema,
     CreateIncomeSchema,
     CreditCardRolloverSchema,
@@ -10,8 +13,10 @@ import {
     PayBillSchema,
     PayInstallmentSchema,
     SalaryTimelineQuerySchema,
+    UpdateCategorySchema,
     UpsertSalaryScheduleSchema,
 } from "./constant";
+import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
 import { debtService } from "./debt.service";
@@ -77,4 +82,31 @@ export const executeCreditCardRollover = defineEndpoint({
     body: CreditCardRolloverSchema,
     status: HttpStatusCode.CREATED,
     run: ({ body }) => creditCardService.executeRollover(body),
+});
+
+export const listCategories = defineEndpoint({
+    query: CategoryListQuerySchema,
+    run: ({ query }) =>
+        categoryService.listCategories({
+            type: query.type,
+            year: query.year,
+            month: query.month,
+        }),
+});
+
+export const createCategory = defineEndpoint({
+    body: CreateCategorySchema,
+    status: HttpStatusCode.CREATED,
+    run: ({ body }) => categoryService.createCategory(body),
+});
+
+export const updateCategory = defineEndpoint({
+    params: CategoryIdParamSchema,
+    body: UpdateCategorySchema,
+    run: ({ params, body }) => categoryService.updateCategory(params.id, body),
+});
+
+export const deleteCategory = defineEndpoint({
+    params: CategoryIdParamSchema,
+    run: ({ params }) => categoryService.deleteCategory(params.id),
 });

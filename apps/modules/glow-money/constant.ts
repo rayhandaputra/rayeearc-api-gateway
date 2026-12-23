@@ -116,3 +116,34 @@ export const CreditCardRolloverSchema = z.object({
     note: z.string().max(500).optional(),
     recorded_by: RecordedBySchema,
 });
+
+export const CategoryListQuerySchema = z.object({
+    type: z.enum(["EXPENSE", "INCOME", "ASSET", "LIABILITY"]).optional(),
+    year: z.coerce.number().int().min(2020).max(2100).optional(),
+    month: z.coerce.number().int().min(1).max(12).optional(),
+    flat: z.string().optional(),
+});
+
+export const CreateCategorySchema = z.object({
+    name: z.string().min(1).max(255),
+    type: z.enum(["EXPENSE", "INCOME"]),
+    group_id: z.string().min(1).max(26).optional(),
+    parent_id: z.string().min(1).max(26).nullable().optional(),
+    monthly_budget: z.number().int().min(0).default(0),
+    color_hex: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#6B7280"),
+    sort_order: z.number().int().default(0),
+    code: z.string().min(1).max(32).optional(),
+});
+
+export const UpdateCategorySchema = z.object({
+    name: z.string().min(1).max(255).optional(),
+    parent_id: z.string().min(1).max(26).nullable().optional(),
+    monthly_budget: z.number().int().min(0).optional(),
+    color_hex: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
+    sort_order: z.number().int().optional(),
+    is_active: z.boolean().optional(),
+});
+
+export const CategoryIdParamSchema = z.object({
+    id: z.string().min(1).max(26),
+});
