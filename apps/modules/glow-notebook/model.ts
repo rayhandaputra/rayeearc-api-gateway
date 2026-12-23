@@ -9,6 +9,12 @@ GlowNotebookPageModel.init(
         category: { type: DataTypes.STRING(64), allowNull: false, defaultValue: "General" },
         title: { type: DataTypes.STRING(255), allowNull: false },
         content: { type: DataTypes.TEXT, allowNull: false, defaultValue: "" },
+        sortOrder: {
+            type: DataTypes.INTEGER,
+            allowNull: false,
+            defaultValue: 0,
+            field: "sort_order",
+        },
     },
     baseModelOptions(SequelizeConnection.main, "glow_notebook_pages")
 );

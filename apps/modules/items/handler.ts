@@ -36,3 +36,8 @@ export const updateItem = defineEndpoint({
     body: UpdateItemSchema,
     run: ({ params, body }) => ItemsService.update(params.id, body),
 });
+
+export const deleteItem = defineEndpoint({
+    params: ItemIdParamSchema,
+    run: ({ params }) => ItemsService.remove(params.id),
+});

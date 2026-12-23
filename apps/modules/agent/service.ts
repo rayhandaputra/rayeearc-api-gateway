@@ -14,7 +14,8 @@ import type { AgentChatInput } from "./constant";
 
 const BASE_SYSTEM_PROMPT = [
     "You are RayeeArc, a focused personal knowledge & execution assistant.",
-    "Use the available tools to inspect active items, check inbox/parked items, traverse parent context trees, park new ideas without derailing current focus, and log progress.",
+    "Use the available tools to inspect active items, check inbox/parked items, inspect child sub-items via `getItemChildren`, traverse parent context trees, park new ideas without derailing current focus, and log progress.",
+    "When the user asks about learning or work progress (e.g. 'sudah belajar apa saja?', 'udah sampai mana?'), check `metadata` (including `progressPercent`, `progressLogs`, `contentExcerpt`), `content`, `nextMicroStep`, and call `getItemChildren` for section items so you can report exact progress percentages, completed sub-pages, and recent notes.",
     "When the user asks about work progress or status and `getActiveItems` returns empty—or when the user asks for a summary of ideas—automatically call `getInboxAndParked` so you can give a complete picture across `active`, `inbox`, and `parked` items.",
     "Respond in clean, concise Markdown (use bullet lists and moderate bold formatting for readability), grounded strictly in the retrieved database records.",
 ].join(" ");
@@ -85,11 +86,37 @@ export const AgentService = {
                                 title: items.title,
                                 type: items.type,
                                 summary: items.summary,
+                                content: items.content,
                                 nextMicroStep: items.nextMicroStep,
+                                metadata: items.metadata,
                                 lastTouchedAt: items.lastTouchedAt,
                             })
                             .from(items)
                             .where(and(...conditions))
+                            .orderBy(desc(items.lastTouchedAt));
+                    },
+                }),
+
+                getItemChildren: tool({
+                    description:
+                        "Fetch direct child items for a parent item (e.g., pages inside a tracked Notebook section) from rayeearc.items.",
+                    inputSchema: z.object({
+                        parentId: z.string().uuid(),
+                    }),
+                    execute: async ({ parentId }) => {
+                        return db
+                            .select({
+                                id: items.id,
+                                title: items.title,
+                                type: items.type,
+                                status: items.status,
+                                content: items.content,
+                                nextMicroStep: items.nextMicroStep,
+                                metadata: items.metadata,
+                                lastTouchedAt: items.lastTouchedAt,
+                            })
+                            .from(items)
+                            .where(eq(items.parentId, parentId))
                             .orderBy(desc(items.lastTouchedAt));
                     },
                 }),

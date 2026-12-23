@@ -84,6 +84,13 @@ export const ItemsService = {
         return updated;
     },
 
+    remove: async (id: string): Promise<{ id: string; deleted: boolean }> => {
+        await ItemsService.findOrFail(id);
+        await db.delete(items).where(eq(items.parentId, id));
+        await db.delete(items).where(eq(items.id, id));
+        return { id, deleted: true };
+    },
+
     getContextTree: async (
         itemId: string,
         maxDepth = 5,
