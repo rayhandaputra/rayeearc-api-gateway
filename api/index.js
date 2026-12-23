@@ -148,7 +148,29 @@ var fail = (error_message, details) => buildResponse({
   error_message,
   data: details ?? null
 });
-var ErrorCatch = ({
+var escapeHtml = (text2) => text2.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+var formatWibDate = (date = /* @__PURE__ */ new Date()) => {
+  const wib = new Date(date.getTime() + 7 * 60 * 60 * 1e3);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${wib.getUTCFullYear()}-${pad(wib.getUTCMonth() + 1)}-${pad(wib.getUTCDate())} ${pad(wib.getUTCHours())}:${pad(wib.getUTCMinutes())}:${pad(wib.getUTCSeconds())}`;
+};
+var extractErrorDetails = (error) => {
+  if (error instanceof Error) {
+    return {
+      message: error.message || error.name || "Tidak diketahui",
+      stack: error.stack ?? ""
+    };
+  }
+  if (typeof error === "string") {
+    return { message: error || "Tidak diketahui", stack: "" };
+  }
+  try {
+    return { message: JSON.stringify(error) || "Tidak diketahui", stack: "" };
+  } catch {
+    return { message: "Tidak diketahui", stack: "" };
+  }
+};
+var ErrorCatch = async ({
   error,
   code,
   path,
@@ -156,6 +178,53 @@ var ErrorCatch = ({
 }) => {
   const prefix = method && path ? `[${method} ${path}]` : "[API]";
   console.error(`${prefix} Error ${code}:`, error);
+  const envSource2 = typeof Bun !== "undefined" ? Bun.env : process.env;
+  const botToken = envSource2.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = envSource2.TELEGRAM_CHAT_ID?.trim();
+  if (!botToken || !chatId) return;
+  try {
+    const dateLog = formatWibDate();
+    const { message, stack } = extractErrorDetails(error);
+    let telegramMessage = `<b>\u{1F6A8} ERROR ALERT</b>
+`;
+    telegramMessage += `\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501
+`;
+    telegramMessage += `\u{1F4F1} <b>App Name:</b> <code>RAYEEARC API GATEWAY</code>
+`;
+    telegramMessage += `\u{1F310} <b>Env:</b> <code>${escapeHtml(CONFIG.env || "development")}</code>
+`;
+    telegramMessage += `\u{1F552} <b>Time:</b> <code>${dateLog}</code>
+`;
+    telegramMessage += `\u{1F522} <b>Code:</b> <code>${code}</code>
+`;
+    if (method || path) {
+      telegramMessage += `\u{1F517} <b>Endpoint:</b> <code>${escapeHtml(`${method ?? ""} ${path ?? ""}`.trim())}</code>
+`;
+    }
+    telegramMessage += `\u274C <b>Message:</b> <code>${escapeHtml(message)}</code>
+`;
+    if (stack) {
+      const trimmedStack = stack.length > 2500 ? `${stack.slice(0, 2500)}...` : stack;
+      telegramMessage += `\u{1F4E6} <b>Payload Data:</b>
+<pre>${escapeHtml(trimmedStack)}</pre>
+`;
+    }
+    telegramMessage += `\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501`;
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: telegramMessage,
+        parse_mode: "HTML"
+      })
+    });
+    if (!res.ok) {
+      console.error("Telegram send error:", res.status, await res.text().catch(() => ""));
+    }
+  } catch (err) {
+    console.error("Telegram send error:", err instanceof Error ? err.message : err);
+  }
 };
 
 // apps/builder/endpoint.ts
@@ -169,7 +238,7 @@ var checkPermission = (user, required) => {
     throw new ForbiddenError("Insufficient permissions");
   }
 };
-var handleEndpointError = (c, error) => {
+var handleEndpointError = async (c, error) => {
   if (error instanceof ZodError) {
     return c.json(
       fail("Validation error", error.flatten()),
@@ -182,7 +251,7 @@ var handleEndpointError = (c, error) => {
       error.statusCode
     );
   }
-  ErrorCatch({
+  await ErrorCatch({
     error,
     code: http_status_default.INTERNAL_SERVER_ERROR,
     method: c.req.method,
@@ -557,17 +626,24 @@ var AgentChatSchema = z.object({
 // apps/modules/agent/service.ts
 import { createOpenAI } from "@ai-sdk/openai";
 import { stepCountIs, streamText, tool } from "ai";
-import { and, desc, eq, sql as sql3 } from "drizzle-orm";
+import { and, desc, eq, inArray, sql as sql3 } from "drizzle-orm";
 import { z as z2 } from "zod";
 var BASE_SYSTEM_PROMPT = [
   "You are RayeeArc, a focused personal knowledge & execution assistant.",
-  "Use the available tools to inspect active items, traverse parent context trees, park new ideas without derailing current focus, and log progress.",
-  "Keep responses concise, actionable, and grounded in the retrieved database records."
+  "Use the available tools to inspect active items, check inbox/parked items, inspect child sub-items via `getItemChildren`, traverse parent context trees, park new ideas without derailing current focus, and log progress.",
+  "When the user asks about learning or work progress (e.g. 'sudah belajar apa saja?', 'udah sampai mana?'), check `metadata` (including `progressPercent`, `progressLogs`, `contentExcerpt`), `content`, `nextMicroStep`, and call `getItemChildren` for section items so you can report exact progress percentages, completed sub-pages, and recent notes.",
+  "When the user asks about work progress or status and `getActiveItems` returns empty\u2014or when the user asks for a summary of ideas\u2014automatically call `getInboxAndParked` so you can give a complete picture across `active`, `inbox`, and `parked` items.",
+  "Respond in clean, concise Markdown (use bullet lists and moderate bold formatting for readability), grounded strictly in the retrieved database records."
 ].join(" ");
 var openai = createOpenAI({
   apiKey: AI_CONFIG.apiKey,
   baseURL: AI_CONFIG.baseURL
 });
+async function resolveDomainId(slug) {
+  if (!slug) return void 0;
+  const [domain] = await db.select({ id: domains.id }).from(domains).where(eq(domains.slug, slug)).limit(1);
+  return domain?.id ?? null;
+}
 var AgentService = {
   chat: async ({ messages, domainSlug }) => {
     let systemPrompt = BASE_SYSTEM_PROMPT;
@@ -600,17 +676,69 @@ ${domain.systemPromptHint}`;
             if (type) {
               conditions.push(eq(items.type, type));
             }
-            if (filterSlug) {
-              const [domain] = await db.select({ id: domains.id }).from(domains).where(eq(domains.slug, filterSlug)).limit(1);
-              if (!domain) {
-                return [];
-              }
-              conditions.push(eq(items.domainId, domain.id));
+            const domainId = await resolveDomainId(filterSlug);
+            if (domainId === null) return [];
+            if (domainId) {
+              conditions.push(eq(items.domainId, domainId));
             }
             return db.select({
               id: items.id,
               title: items.title,
               type: items.type,
+              summary: items.summary,
+              content: items.content,
+              nextMicroStep: items.nextMicroStep,
+              metadata: items.metadata,
+              lastTouchedAt: items.lastTouchedAt
+            }).from(items).where(and(...conditions)).orderBy(desc(items.lastTouchedAt));
+          }
+        }),
+        getItemChildren: tool({
+          description: "Fetch direct child items for a parent item (e.g., pages inside a tracked Notebook section) from rayeearc.items.",
+          inputSchema: z2.object({
+            parentId: z2.string().uuid()
+          }),
+          execute: async ({ parentId }) => {
+            return db.select({
+              id: items.id,
+              title: items.title,
+              type: items.type,
+              status: items.status,
+              content: items.content,
+              nextMicroStep: items.nextMicroStep,
+              metadata: items.metadata,
+              lastTouchedAt: items.lastTouchedAt
+            }).from(items).where(eq(items.parentId, parentId)).orderBy(desc(items.lastTouchedAt));
+          }
+        }),
+        getInboxAndParked: tool({
+          description: "Fetch items with status 'inbox' or 'parked' from rayeearc.items, optionally filtered by status, domainSlug, or item type.",
+          inputSchema: z2.object({
+            status: z2.enum(["inbox", "parked"]).optional(),
+            domainSlug: z2.string().trim().min(1).optional(),
+            type: z2.enum(itemTypeEnum.enumValues).optional()
+          }),
+          execute: async ({
+            status: filterStatus,
+            domainSlug: filterSlug,
+            type
+          }) => {
+            const conditions = [
+              filterStatus ? eq(items.status, filterStatus) : inArray(items.status, ["inbox", "parked"])
+            ];
+            if (type) {
+              conditions.push(eq(items.type, type));
+            }
+            const domainId = await resolveDomainId(filterSlug);
+            if (domainId === null) return [];
+            if (domainId) {
+              conditions.push(eq(items.domainId, domainId));
+            }
+            return db.select({
+              id: items.id,
+              title: items.title,
+              type: items.type,
+              status: items.status,
               summary: items.summary,
               nextMicroStep: items.nextMicroStep,
               lastTouchedAt: items.lastTouchedAt
@@ -1301,12 +1429,17 @@ var GLOW_NOTEBOOK_PREFIX = "/glow/notebook";
 var CreateNotebookPageSchema = z7.object({
   category: z7.string().trim().min(1).max(64).default("General"),
   title: z7.string().min(1).max(255).default("Untitled"),
-  content: z7.string().default("")
+  content: z7.string().default(""),
+  sortOrder: z7.number().int().min(0).optional()
 });
 var UpdateNotebookPageSchema = z7.object({
   category: z7.string().trim().min(1).max(64).optional(),
   title: z7.string().min(1).max(255).optional(),
-  content: z7.string().optional()
+  content: z7.string().optional(),
+  sortOrder: z7.number().int().min(0).optional()
+});
+var ReorderNotebookPagesSchema = z7.object({
+  orderedIds: z7.array(z7.string().min(1).max(26)).min(1)
 });
 var IdParamSchema5 = z7.object({
   id: z7.string().min(1).max(26)
@@ -1321,7 +1454,13 @@ GlowNotebookPageModel.init(
     ...baseColumns(),
     category: { type: DataTypes6.STRING(64), allowNull: false, defaultValue: "General" },
     title: { type: DataTypes6.STRING(255), allowNull: false },
-    content: { type: DataTypes6.TEXT, allowNull: false, defaultValue: "" }
+    content: { type: DataTypes6.TEXT, allowNull: false, defaultValue: "" },
+    sortOrder: {
+      type: DataTypes6.INTEGER,
+      allowNull: false,
+      defaultValue: 0,
+      field: "sort_order"
+    }
   },
   baseModelOptions(SequelizeConnection.main, "glow_notebook_pages")
 );
@@ -1330,7 +1469,10 @@ GlowNotebookPageModel.init(
 var GlowNotebookService = {
   list: async () => {
     const rows = await GlowNotebookPageModel.findAll({
-      order: [["modified_on", "DESC"]]
+      order: [
+        ["sortOrder", "ASC"],
+        ["modified_on", "DESC"]
+      ]
     });
     return rows.map((r) => r.get({ plain: true }));
   },
@@ -1338,11 +1480,23 @@ var GlowNotebookService = {
     const row = await GlowNotebookPageModel.create({
       category: body.category || "General",
       title: body.title,
-      content: body.content
+      content: body.content,
+      sortOrder: body.sortOrder ?? 0
     });
     return row.get({ plain: true });
   },
   update: (id, patch) => updateRecordById(GlowNotebookPageModel, id, patch, "Notebook page"),
+  reorder: async (orderedIds) => {
+    await Promise.all(
+      orderedIds.map(
+        (id, index2) => GlowNotebookPageModel.update(
+          { sortOrder: index2 },
+          { where: { id } }
+        )
+      )
+    );
+    return { reordered: orderedIds.length };
+  },
   remove: (id) => softDeleteRecordById(GlowNotebookPageModel, id, "Notebook page")
 };
 
@@ -1360,6 +1514,10 @@ var updateNotebookPage = defineEndpoint({
   body: UpdateNotebookPageSchema,
   run: ({ params, body }) => GlowNotebookService.update(params.id, body)
 });
+var reorderNotebookPages = defineEndpoint({
+  body: ReorderNotebookPagesSchema,
+  run: ({ body }) => GlowNotebookService.reorder(body.orderedIds)
+});
 var deleteNotebookPage = defineEndpoint({
   params: IdParamSchema5,
   run: ({ params }) => GlowNotebookService.remove(params.id)
@@ -1369,6 +1527,7 @@ var deleteNotebookPage = defineEndpoint({
 var glowNotebookRoutes = defineModuleRoutes(GLOW_NOTEBOOK_PREFIX, (r) => {
   r.get("/pages", listNotebookPages);
   r.post("/pages", createNotebookPage);
+  r.patch("/pages/reorder", reorderNotebookPages);
   r.patch("/pages/:id", updateNotebookPage);
   r.delete("/pages/:id", deleteNotebookPage);
 });
@@ -1514,7 +1673,8 @@ var GLOW_TABS = [
   { id: "self-care", label: "Self-care" },
   { id: "fitness", label: "Fitness" },
   { id: "notebook", label: "Notebook" },
-  { id: "money", label: "Money" }
+  { id: "money", label: "Money" },
+  { id: "brain", label: "Brain" }
 ];
 var MOOD_OPTIONS = ["Heavy", "Low", "Okay", "Good", "Bright"];
 var WEEK_DAYS = [
@@ -2459,6 +2619,12 @@ var ItemsService = {
     }
     return updated;
   },
+  remove: async (id) => {
+    await ItemsService.findOrFail(id);
+    await db.delete(items).where(eq2(items.parentId, id));
+    await db.delete(items).where(eq2(items.id, id));
+    return { id, deleted: true };
+  },
   getContextTree: async (itemId, maxDepth = 5) => {
     const result = await db.execute(sql4`
             WITH RECURSIVE context_chain AS (
@@ -2534,6 +2700,10 @@ var updateItem = defineEndpoint({
   body: UpdateItemSchema,
   run: ({ params, body }) => ItemsService.update(params.id, body)
 });
+var deleteItem = defineEndpoint({
+  params: ItemIdParamSchema,
+  run: ({ params }) => ItemsService.remove(params.id)
+});
 
 // apps/modules/items/routes.ts
 var itemsRoutes = defineModuleRoutes("/items", (r) => {
@@ -2542,6 +2712,7 @@ var itemsRoutes = defineModuleRoutes("/items", (r) => {
   r.get("/:id/context", getItemContext);
   r.post("/", createItem);
   r.patch("/:id", updateItem);
+  r.delete("/:id", deleteItem);
 });
 
 // apps/modules/system/constant.ts

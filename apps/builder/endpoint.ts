@@ -23,7 +23,7 @@ const checkPermission = (user: EndpointUser | null, required?: string | string[]
     }
 };
 
-export const handleEndpointError = (c: Context, error: unknown) => {
+export const handleEndpointError = async (c: Context, error: unknown) => {
     if (error instanceof ZodError) {
         return c.json(
             fail("Validation error", error.flatten()),
@@ -38,7 +38,7 @@ export const handleEndpointError = (c: Context, error: unknown) => {
         );
     }
 
-    ErrorCatch({
+    await ErrorCatch({
         error,
         code: HttpStatusCode.INTERNAL_SERVER_ERROR,
         method: c.req.method,
