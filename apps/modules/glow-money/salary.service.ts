@@ -248,6 +248,7 @@ export const salaryService = {
             .where(
                 and(
                     eq(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+                    eq(accountingLedgerJournals.isReversed, false),
                     eq(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.SALARY_PKWTT),
                     gte(accountingLedgerJournals.periodKey, from),
                     lte(accountingLedgerJournals.periodKey, to),
@@ -264,7 +265,7 @@ export const salaryService = {
             label: string;
             amount: number;
             source: "JOURNAL" | "SCHEDULE";
-            status_ui: "POSTED" | "PROJECTED";
+            status_ui: "POSTED" | "PROJECTED" | "PRE_RECORDING";
             is_transition: boolean;
             delta_prev: number;
         }> = [];
@@ -277,6 +278,22 @@ export const salaryService = {
             guard += 1;
             const [y, m] = cursor.split("-").map(Number);
             const posted = postedMap.get(cursor);
+            const isPreRecording = cursor < "2026-12" && posted === undefined;
+
+            if (isPreRecording) {
+                items.push({
+                    period_key: cursor,
+                    label: `${MONTH_NAMES_ID[m - 1]} ${y}`,
+                    amount: 0,
+                    source: "SCHEDULE",
+                    status_ui: "PRE_RECORDING",
+                    is_transition: false,
+                    delta_prev: 0,
+                });
+                cursor = nextPeriod(cursor);
+                continue;
+            }
+
             const amount = posted ?? resolveScheduledAmount(schedules, cursor);
             const source = posted !== undefined ? "JOURNAL" : "SCHEDULE";
             const status_ui = posted !== undefined ? "POSTED" : "PROJECTED";

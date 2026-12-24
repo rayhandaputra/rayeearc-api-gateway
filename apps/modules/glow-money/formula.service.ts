@@ -210,6 +210,10 @@ export const formulaService = {
                 if (c.isSpendableCash) spendableCash += bal;
                 else savingsAssets += bal;
             } else if (c.type === "LIABILITY") {
+                if (c.id === ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS) {
+                    // Internal debt (Hutang ke Tabungan) is NOT a family liability
+                    continue;
+                }
                 if (c.id === ACCOUNTING_COA_IDS.CREDIT_CARD) {
                     unpaidCcDebt += Math.max(0, bal);
                 } else {

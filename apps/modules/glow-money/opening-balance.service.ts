@@ -20,6 +20,7 @@ export const openingBalanceService = {
                     and(
                         eq(accountingCoas.isActive, true),
                         inArray(accountingCoas.type, ["ASSET", "LIABILITY"]),
+                        ne(accountingCoas.id, ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS),
                     ),
                 )
                 .orderBy(asc(accountingCoas.type), asc(accountingCoas.code)),

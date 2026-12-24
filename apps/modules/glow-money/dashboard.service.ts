@@ -242,6 +242,7 @@ export const dashboardService = {
 
         let unpaidBillsTotal = 0;
         for (const b of billsGroup?.meta.bills ?? []) {
+            if (isPersonScope && b.holder_user_id !== userId) continue;
             if (b.due_date >= activeCycle.start_date && b.due_date <= activeCycle.end_date) {
                 unpaidBillsTotal += b.amount;
                 activeBills.push({
@@ -261,6 +262,7 @@ export const dashboardService = {
         let unpaidInstallmentsTotal = 0;
         let totalExternalDebt = 0;
         for (const plan of debtGroup?.meta.installments ?? []) {
+            if (isPersonScope && plan.holder_user_id !== userId) continue;
             const paidSet = new Set(plan.paid_periods ?? []);
             const unpaidCount = plan.schedule.filter((pk) => !paidSet.has(pk)).length;
             if (plan.kind === "EXTERNAL_INSTALLMENT") {
@@ -380,46 +382,26 @@ export const dashboardService = {
         if (!isPersonScope && familyMembers.length > 0) {
             memberCards = await Promise.all(
                 familyMembers.map(async (m) => {
-                    const memberCoaIds = new Set(
-                        coas.filter((c) => c.fundHolderUserId === m.id).map((c) => c.id),
-                    );
-                    let mAssets = 0;
-                    for (const cid of memberCoaIds) {
-                        const c = coaMap.get(cid);
-                        if (c?.type === "ASSET") {
-                            const b = balanceMap.get(cid);
-                            mAssets += (b?.debit ?? 0) - (b?.credit ?? 0);
-                        }
-                    }
+                    const mFormulaInput = await formulaService.getCycleAccountBalances({
+                        cycle: activeCycle,
+                        scope: "person",
+                        userId: m.id,
+                    });
+                    const mFormula = computeFormulaMetrics({
+                        ...mFormulaInput,
+                        unreceivedProjectedIncome: 0,
+                    });
                     const mBudget = categoryBudgets
                         .filter((c) => c.type === "EXPENSE" && !c.parent_id && c.fund_holder_user_id === m.id)
                         .reduce((s, c) => s + c.effective_budget, 0);
 
-                    let mIn = 0;
-                    let mOut = 0;
-                    let mSpend = 0;
-                    for (const r of periodRows) {
-                        if (!memberCoaIds.has(r.coaId)) continue;
-                        const c = coaMap.get(r.coaId);
-                        if (!c) continue;
-                        if (r.referenceType === "INTERNAL_ALLOWANCE") {
-                            if (r.debit > 0) mIn += r.debit;
-                            if (r.credit > 0) mOut += r.credit;
-                            continue;
-                        }
-                        if (c.type === "INCOME" && r.credit > 0) mIn += r.credit;
-                        if (c.type === "EXPENSE" && r.debit > 0) mSpend += r.debit;
-                    }
-                    if (payrollHolder === m.id && salary.status === "PROJECTED") {
-                        mIn += salary.amount;
-                    }
                     return {
                         id: m.id,
                         name: m.name,
                         member_label: m.member_label,
-                        total_liquid_assets: mAssets,
+                        total_liquid_assets: mFormula.kas_dan_bank,
                         total_expense_budget: mBudget,
-                        safe_to_spend: mIn - mSpend - mOut,
+                        safe_to_spend: salary.status === "PRE_RECORDING" ? 0 : mFormula.dana_aman,
                     };
                 }),
             );

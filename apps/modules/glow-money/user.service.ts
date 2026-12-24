@@ -3,6 +3,7 @@ import { ulid } from "ulid";
 import { ConflictError, NotFoundError } from "../../builder";
 import { accountingCoas, accountingDb, users } from "../../core/database/accounting-db";
 import { dashboardService } from "./dashboard.service";
+import { resolveActivePaydayCycle } from "./formula.service";
 
 export const userService = {
     async listUsersWithResponsibilities(
@@ -10,9 +11,9 @@ export const userService = {
         year?: number,
         month?: number,
     ) {
-        const now = new Date();
-        const targetYear = year ?? now.getFullYear();
-        const targetMonth = month ?? now.getMonth() + 1;
+        const activeCycle = resolveActivePaydayCycle();
+        const targetYear = year ?? activeCycle.year;
+        const targetMonth = month ?? activeCycle.month;
 
         const [memberRows, allCoas] = await Promise.all([
             accountingDb

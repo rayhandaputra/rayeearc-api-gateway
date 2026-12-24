@@ -1856,6 +1856,9 @@ var formulaService = {
         if (c.isSpendableCash) spendableCash += bal;
         else savingsAssets += bal;
       } else if (c.type === "LIABILITY") {
+        if (c.id === ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS) {
+          continue;
+        }
         if (c.id === ACCOUNTING_COA_IDS.CREDIT_CARD) {
           unpaidCcDebt += Math.max(0, bal);
         } else {
@@ -2094,6 +2097,7 @@ var salaryService = {
     ).where(
       and2(
         eq4(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+        eq4(accountingLedgerJournals.isReversed, false),
         eq4(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.SALARY_PKWTT),
         gte2(accountingLedgerJournals.periodKey, from),
         lte2(accountingLedgerJournals.periodKey, to)
@@ -2111,6 +2115,20 @@ var salaryService = {
       guard += 1;
       const [y, m] = cursor.split("-").map(Number);
       const posted = postedMap.get(cursor);
+      const isPreRecording = cursor < "2026-12" && posted === void 0;
+      if (isPreRecording) {
+        items2.push({
+          period_key: cursor,
+          label: `${MONTH_NAMES_ID[m - 1]} ${y}`,
+          amount: 0,
+          source: "SCHEDULE",
+          status_ui: "PRE_RECORDING",
+          is_transition: false,
+          delta_prev: 0
+        });
+        cursor = nextPeriod(cursor);
+        continue;
+      }
       const amount = posted ?? resolveScheduledAmount(schedules, cursor);
       const source = posted !== void 0 ? "JOURNAL" : "SCHEDULE";
       const status_ui = posted !== void 0 ? "POSTED" : "PROJECTED";
@@ -2294,6 +2312,7 @@ var dashboardService = {
     const activeBills = [];
     let unpaidBillsTotal = 0;
     for (const b of billsGroup?.meta.bills ?? []) {
+      if (isPersonScope && b.holder_user_id !== userId) continue;
       if (b.due_date >= activeCycle.start_date && b.due_date <= activeCycle.end_date) {
         unpaidBillsTotal += b.amount;
         activeBills.push({
@@ -2312,6 +2331,7 @@ var dashboardService = {
     let unpaidInstallmentsTotal = 0;
     let totalExternalDebt = 0;
     for (const plan of debtGroup?.meta.installments ?? []) {
+      if (isPersonScope && plan.holder_user_id !== userId) continue;
       const paidSet = new Set(plan.paid_periods ?? []);
       const unpaidCount = plan.schedule.filter((pk) => !paidSet.has(pk)).length;
       if (plan.kind === "EXTERNAL_INSTALLMENT") {
@@ -2392,43 +2412,23 @@ var dashboardService = {
     if (!isPersonScope && familyMembers.length > 0) {
       memberCards = await Promise.all(
         familyMembers.map(async (m) => {
-          const memberCoaIds = new Set(
-            coas.filter((c) => c.fundHolderUserId === m.id).map((c) => c.id)
-          );
-          let mAssets = 0;
-          for (const cid of memberCoaIds) {
-            const c = coaMap.get(cid);
-            if (c?.type === "ASSET") {
-              const b = balanceMap.get(cid);
-              mAssets += (b?.debit ?? 0) - (b?.credit ?? 0);
-            }
-          }
+          const mFormulaInput = await formulaService.getCycleAccountBalances({
+            cycle: activeCycle,
+            scope: "person",
+            userId: m.id
+          });
+          const mFormula = computeFormulaMetrics({
+            ...mFormulaInput,
+            unreceivedProjectedIncome: 0
+          });
           const mBudget = categoryBudgets.filter((c) => c.type === "EXPENSE" && !c.parent_id && c.fund_holder_user_id === m.id).reduce((s, c) => s + c.effective_budget, 0);
-          let mIn = 0;
-          let mOut = 0;
-          let mSpend = 0;
-          for (const r of periodRows) {
-            if (!memberCoaIds.has(r.coaId)) continue;
-            const c = coaMap.get(r.coaId);
-            if (!c) continue;
-            if (r.referenceType === "INTERNAL_ALLOWANCE") {
-              if (r.debit > 0) mIn += r.debit;
-              if (r.credit > 0) mOut += r.credit;
-              continue;
-            }
-            if (c.type === "INCOME" && r.credit > 0) mIn += r.credit;
-            if (c.type === "EXPENSE" && r.debit > 0) mSpend += r.debit;
-          }
-          if (payrollHolder === m.id && salary.status === "PROJECTED") {
-            mIn += salary.amount;
-          }
           return {
             id: m.id,
             name: m.name,
             member_label: m.member_label,
-            total_liquid_assets: mAssets,
+            total_liquid_assets: mFormula.kas_dan_bank,
             total_expense_budget: mBudget,
-            safe_to_spend: mIn - mSpend - mOut
+            safe_to_spend: salary.status === "PRE_RECORDING" ? 0 : mFormula.dana_aman
           };
         })
       );
@@ -3239,9 +3239,9 @@ import { and as and4, asc as asc3, eq as eq8, inArray as inArray4 } from "drizzl
 import { ulid as ulid5 } from "ulid";
 var userService = {
   async listUsersWithResponsibilities(familyCode = "FAM_RAYHAN", year, month) {
-    const now = /* @__PURE__ */ new Date();
-    const targetYear = year ?? now.getFullYear();
-    const targetMonth = month ?? now.getMonth() + 1;
+    const activeCycle = resolveActivePaydayCycle();
+    const targetYear = year ?? activeCycle.year;
+    const targetMonth = month ?? activeCycle.month;
     const [memberRows, allCoas] = await Promise.all([
       accountingDb.select().from(users).where(and4(eq8(users.familyCode, familyCode), eq8(users.isActive, true))).orderBy(asc3(users.createdOn)),
       accountingDb.select().from(accountingCoas).where(and4(eq8(accountingCoas.familyCode, familyCode), eq8(accountingCoas.isActive, true))).orderBy(asc3(accountingCoas.sortOrder), asc3(accountingCoas.code))
@@ -4351,7 +4351,8 @@ var openingBalanceService = {
       accountingDb.select().from(accountingCoas).where(
         and6(
           eq11(accountingCoas.isActive, true),
-          inArray6(accountingCoas.type, ["ASSET", "LIABILITY"])
+          inArray6(accountingCoas.type, ["ASSET", "LIABILITY"]),
+          ne2(accountingCoas.id, ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS)
         )
       ).orderBy(asc4(accountingCoas.type), asc4(accountingCoas.code)),
       accountingDb.select().from(accountingLedgerJournals).where(
