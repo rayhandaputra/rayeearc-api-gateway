@@ -207,6 +207,8 @@ export const PayBillSchema = z.object({
     type: z.enum(["DEBT_INSTALLMENT", "BILL_PAYMENT", "CC_ROLLOVER"]).default("BILL_PAYMENT"),
     period_key: PeriodKeySchema.optional(),
     amount: z.number().int().positive().optional(),
+    principal_amount: z.number().int().min(0).optional(),
+    interest_amount: z.number().int().min(0).optional(),
     source_coa_id: z.string().min(1).max(26).optional(),
     wallet_coa_id: z.string().min(1).max(26).optional(),
     fee_amount: z.number().int().min(0).optional().default(0),

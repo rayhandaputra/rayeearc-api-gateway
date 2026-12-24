@@ -359,6 +359,8 @@ export const transactionService = {
         type?: "DEBT_INSTALLMENT" | "BILL_PAYMENT" | "CC_ROLLOVER";
         period_key?: string;
         amount?: number;
+        principal_amount?: number;
+        interest_amount?: number;
         source_coa_id?: string;
         wallet_coa_id?: string;
         fee_amount?: number;
@@ -530,19 +532,31 @@ export const transactionService = {
                 } else if (plan.kind === "EXTERNAL_INSTALLMENT") {
                     const targetLiabilityCoa = plan.coa_id || ACCOUNTING_COA_IDS.EXTERNAL_LIABILITY;
                     const feeAmt = input.fee_amount ?? 0;
-                    const hasSplit =
+                    const hasPlanSplit =
                         plan.principal_per_month !== undefined ||
                         plan.interest_per_month !== undefined;
-                    let principalAmt = payAmount;
+                    const hasInputSplit = input.principal_amount !== undefined;
+
+                    if (!hasPlanSplit && !hasInputSplit) {
+                        throw new BadRequestError(
+                            "Rincian pokok dan bunga cicilan wajib diisi terlebih dahulu sebelum membayar.",
+                        );
+                    }
+
+                    let principalAmt = 0;
                     let interestAmt = 0;
-                    if (hasSplit) {
-                        if (input.amount === undefined) {
-                            principalAmt = plan.principal_per_month ?? payAmount;
-                            interestAmt = plan.interest_per_month ?? 0;
-                        } else {
-                            interestAmt = Math.min(plan.interest_per_month ?? 0, payAmount);
-                            principalAmt = payAmount - interestAmt;
+                    if (hasInputSplit) {
+                        principalAmt = input.principal_amount ?? 0;
+                        interestAmt = input.interest_amount ?? 0;
+                        if (principalAmt + interestAmt <= 0) {
+                            throw new BadRequestError("Total pokok + bunga harus lebih dari 0.");
                         }
+                    } else if (input.amount === undefined) {
+                        principalAmt = plan.principal_per_month ?? payAmount;
+                        interestAmt = plan.interest_per_month ?? 0;
+                    } else {
+                        interestAmt = Math.min(plan.interest_per_month ?? 0, payAmount);
+                        principalAmt = payAmount - interestAmt;
                     }
                     const totalExpenseFee = interestAmt + feeAmt;
                     const mutations: MutationInput[] = [];

@@ -274,9 +274,12 @@ export const dashboardService = {
                 activeBills.push({
                     id: `${plan.loan_journal_id}:${periodKey}`,
                     kind: "INSTALLMENT",
+                    installment_kind: plan.kind,
                     payment_type: isExternal ? "BILL_PAYMENT" : "DEBT_INSTALLMENT",
                     title: `${plan.title} (${idx + 1}/${plan.tenor})`,
                     amount: plan.per_month,
+                    principal_per_month: plan.principal_per_month ?? null,
+                    interest_per_month: plan.interest_per_month ?? null,
                     due_date: `${periodKey}-${dueDayStr}`,
                     period_key: periodKey,
                     status: "unpaid",

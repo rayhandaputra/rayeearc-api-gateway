@@ -1197,6 +1197,8 @@ var PayBillSchema = z2.object({
   type: z2.enum(["DEBT_INSTALLMENT", "BILL_PAYMENT", "CC_ROLLOVER"]).default("BILL_PAYMENT"),
   period_key: PeriodKeySchema.optional(),
   amount: z2.number().int().positive().optional(),
+  principal_amount: z2.number().int().min(0).optional(),
+  interest_amount: z2.number().int().min(0).optional(),
   source_coa_id: z2.string().min(1).max(26).optional(),
   wallet_coa_id: z2.string().min(1).max(26).optional(),
   fee_amount: z2.number().int().min(0).optional().default(0),
@@ -1968,6 +1970,17 @@ var salaryService = {
         journal_id: existing.id
       };
     }
+    if (periodKey < "2026-12") {
+      return {
+        period_key: periodKey,
+        status: "PRE_RECORDING",
+        amount: 0,
+        payday,
+        delta_from_prev_year: 0,
+        journal_id: null,
+        label: "Sebelum mulai pencatatan"
+      };
+    }
     return {
       period_key: periodKey,
       status: "PROJECTED",
@@ -1979,6 +1992,11 @@ var salaryService = {
   },
   async confirmSalary(input) {
     const periodKey = formatPeriodKey(input.year, input.month);
+    if (periodKey < "2026-12") {
+      throw new BadRequestError(
+        "Periode sebelum Desember 2026 adalah pra-pencatatan. Konfirmasi gaji ditolak."
+      );
+    }
     const [group] = await accountingDb.select().from(accountingGroups).where(eq4(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
     if (!group) {
       throw new NotFoundError("FIXED_SALARY_PKWTT group not found");
@@ -2291,9 +2309,12 @@ var dashboardService = {
         activeBills.push({
           id: `${plan.loan_journal_id}:${periodKey}`,
           kind: "INSTALLMENT",
+          installment_kind: plan.kind,
           payment_type: isExternal ? "BILL_PAYMENT" : "DEBT_INSTALLMENT",
           title: `${plan.title} (${idx + 1}/${plan.tenor})`,
           amount: plan.per_month,
+          principal_per_month: plan.principal_per_month ?? null,
+          interest_per_month: plan.interest_per_month ?? null,
           due_date: `${periodKey}-${dueDayStr}`,
           period_key: periodKey,
           status: "unpaid",
@@ -2835,17 +2856,27 @@ var transactionService = {
         } else if (plan.kind === "EXTERNAL_INSTALLMENT") {
           const targetLiabilityCoa = plan.coa_id || ACCOUNTING_COA_IDS.EXTERNAL_LIABILITY;
           const feeAmt = input.fee_amount ?? 0;
-          const hasSplit = plan.principal_per_month !== void 0 || plan.interest_per_month !== void 0;
-          let principalAmt = payAmount;
+          const hasPlanSplit = plan.principal_per_month !== void 0 || plan.interest_per_month !== void 0;
+          const hasInputSplit = input.principal_amount !== void 0;
+          if (!hasPlanSplit && !hasInputSplit) {
+            throw new BadRequestError(
+              "Rincian pokok dan bunga cicilan wajib diisi terlebih dahulu sebelum membayar."
+            );
+          }
+          let principalAmt = 0;
           let interestAmt = 0;
-          if (hasSplit) {
-            if (input.amount === void 0) {
-              principalAmt = plan.principal_per_month ?? payAmount;
-              interestAmt = plan.interest_per_month ?? 0;
-            } else {
-              interestAmt = Math.min(plan.interest_per_month ?? 0, payAmount);
-              principalAmt = payAmount - interestAmt;
+          if (hasInputSplit) {
+            principalAmt = input.principal_amount ?? 0;
+            interestAmt = input.interest_amount ?? 0;
+            if (principalAmt + interestAmt <= 0) {
+              throw new BadRequestError("Total pokok + bunga harus lebih dari 0.");
             }
+          } else if (input.amount === void 0) {
+            principalAmt = plan.principal_per_month ?? payAmount;
+            interestAmt = plan.interest_per_month ?? 0;
+          } else {
+            interestAmt = Math.min(plan.interest_per_month ?? 0, payAmount);
+            principalAmt = payAmount - interestAmt;
           }
           const totalExpenseFee = interestAmt + feeAmt;
           const mutations = [];

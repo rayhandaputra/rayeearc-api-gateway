@@ -104,6 +104,19 @@ export const salaryService = {
             };
         }
 
+        // Before 2026-12 is pre-recording: no salary projection and no confirmation allowed.
+        if (periodKey < "2026-12") {
+            return {
+                period_key: periodKey,
+                status: "PRE_RECORDING" as const,
+                amount: 0,
+                payday,
+                delta_from_prev_year: 0,
+                journal_id: null,
+                label: "Sebelum mulai pencatatan",
+            };
+        }
+
         // Never auto-post salary without explicit user confirmation ("Konfirmasi Gaji Masuk").
         return {
             period_key: periodKey,
@@ -124,6 +137,11 @@ export const salaryService = {
         idempotency_key?: string;
     }) {
         const periodKey = formatPeriodKey(input.year, input.month);
+        if (periodKey < "2026-12") {
+            throw new BadRequestError(
+                "Periode sebelum Desember 2026 adalah pra-pencatatan. Konfirmasi gaji ditolak.",
+            );
+        }
         const [group] = await accountingDb
             .select()
             .from(accountingGroups)
