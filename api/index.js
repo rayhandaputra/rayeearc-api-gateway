@@ -573,7 +573,7 @@ __export(accounting_db_exports, {
 });
 import { drizzle as drizzle2 } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-var cfg, pool, accountingDb;
+var cfg, globalForPool, pool, accountingDb;
 var init_accounting_db = __esm({
   "apps/core/database/accounting-db.ts"() {
     "use strict";
@@ -581,17 +581,32 @@ var init_accounting_db = __esm({
     init_accounting_schema();
     init_accounting_schema();
     cfg = databases.main;
-    pool = cfg.url ? new Pool({
+    globalForPool = globalThis;
+    pool = globalForPool.__accountingPgPool ?? (cfg.url ? new Pool({
       connectionString: cfg.url,
-      ssl: cfg.ssl ? cfg.dialectOptions.ssl : void 0
+      ssl: cfg.ssl ? cfg.dialectOptions.ssl : void 0,
+      max: 5,
+      idleTimeoutMillis: 2e4,
+      connectionTimeoutMillis: 1e4,
+      keepAlive: true
     }) : new Pool({
       host: cfg.host,
       port: cfg.port,
       user: cfg.username,
       password: cfg.password,
       database: cfg.database,
-      ssl: cfg.ssl ? cfg.dialectOptions.ssl : void 0
-    });
+      ssl: cfg.ssl ? cfg.dialectOptions.ssl : void 0,
+      max: 5,
+      idleTimeoutMillis: 2e4,
+      connectionTimeoutMillis: 1e4,
+      keepAlive: true
+    }));
+    if (!globalForPool.__accountingPgPool) {
+      pool.on("error", (err) => {
+        console.error("[accounting-db] idle pool client error:", err.message);
+      });
+      globalForPool.__accountingPgPool = pool;
+    }
     accountingDb = drizzle2(pool, { schema: accounting_schema_exports });
   }
 });
