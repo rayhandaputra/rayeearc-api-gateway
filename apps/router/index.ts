@@ -13,6 +13,7 @@ import { glowTodayRoutes } from "../modules/glow-today/routes";
 import { glowWorkRoutes } from "../modules/glow-work/routes";
 import { invitationRoutes } from "../modules/invitations/routes";
 import { itemsRoutes } from "../modules/items/routes";
+import { mcpRoutes } from "../modules/mcp/routes";
 import { systemRoutes } from "../modules/system/routes";
 import { getGlowBootstrap } from "./glow-bootstrap";
 
@@ -29,6 +30,7 @@ const MODULES: ModuleRouteConfig[] = [
     glowFitnessRoutes,
     glowNotebookRoutes,
     glowMoneyRoutes,
+    mcpRoutes,
 ];
 
 export const Router = (app: Hono<BlankEnv, BlankSchema, "/">) => {

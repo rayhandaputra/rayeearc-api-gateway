@@ -345,12 +345,12 @@ var init_router = __esm({
   "apps/builder/router.ts"() {
     "use strict";
     defineModuleRoutes = (prefix, register, middlewares = []) => {
-      const router = new Hono();
+      const router2 = new Hono();
       for (const mw of middlewares) {
-        router.use("*", mw);
+        router2.use("*", mw);
       }
-      register(router);
-      return { prefix, router };
+      register(router2);
+      return { prefix, router: router2 };
     };
   }
 });
@@ -574,9 +574,17 @@ var init_accounting_schema = __esm({
 });
 
 // apps/core/database/accounting-db.ts
+import { AsyncLocalStorage } from "node:async_hooks";
+import { sql as sql4 } from "drizzle-orm";
 import { drizzle as drizzle2 } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-var cfg, targetSchema, globalForPool, pool, accountingDb;
+async function runInReadOnlyTransaction(fn) {
+  return rawAccountingDb.transaction(async (tx) => {
+    await tx.execute(sql4`SET TRANSACTION READ ONLY`);
+    return readOnlyTxStorage.run(tx, fn);
+  });
+}
+var cfg, targetSchema, globalForPool, pool, rawAccountingDb, readOnlyTxStorage, accountingDb;
 var init_accounting_db = __esm({
   "apps/core/database/accounting-db.ts"() {
     "use strict";
@@ -613,7 +621,15 @@ var init_accounting_db = __esm({
       });
       globalForPool.__accountingPgPool = pool;
     }
-    accountingDb = drizzle2(pool, { schema: accounting_schema_exports });
+    rawAccountingDb = drizzle2(pool, { schema: accounting_schema_exports });
+    readOnlyTxStorage = new AsyncLocalStorage();
+    accountingDb = new Proxy(rawAccountingDb, {
+      get(target, prop) {
+        const active = readOnlyTxStorage.getStore() ?? target;
+        const val = Reflect.get(active, prop, active);
+        return typeof val === "function" ? val.bind(active) : val;
+      }
+    });
   }
 });
 
@@ -724,7 +740,7 @@ var init_auth_service = __esm({
 import { handle } from "hono/vercel";
 
 // app.ts
-import { Hono as Hono2 } from "hono";
+import { Hono as Hono3 } from "hono";
 
 // apps/router/index.ts
 init_builder();
@@ -1000,7 +1016,7 @@ var AgentChatSchema = z.object({
 // apps/modules/agent/service.ts
 import { createOpenAI } from "@ai-sdk/openai";
 import { stepCountIs, streamText, tool as tool2 } from "ai";
-import { and as and5, desc as desc3, eq as eq9, inArray as inArray5, sql as sql8 } from "drizzle-orm";
+import { and as and5, desc as desc3, eq as eq9, inArray as inArray5, sql as sql9 } from "drizzle-orm";
 import { z as z4 } from "zod";
 
 // apps/modules/glow-money/money-tools.ts
@@ -1010,7 +1026,7 @@ import { z as z3 } from "zod";
 // apps/modules/glow-money/category.service.ts
 init_builder();
 init_accounting_db();
-import { asc, eq, sql as sql4 } from "drizzle-orm";
+import { asc, eq, sql as sql5 } from "drizzle-orm";
 import { ulid as ulid3 } from "ulid";
 
 // apps/modules/glow-money/constant.ts
@@ -1361,16 +1377,16 @@ var categoryService = {
       accountingDb.select().from(accountingCoas).where(eq(accountingCoas.isActive, true)).orderBy(asc(accountingCoas.sortOrder), asc(accountingCoas.code)),
       accountingDb.select({
         coaId: accountingLedgerMutations.coaId,
-        debit: sql4`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
-        credit: sql4`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
+        debit: sql5`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
+        credit: sql5`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
       }).from(accountingLedgerMutations).innerJoin(
         accountingLedgerJournals,
         eq(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
       ).where(eq(accountingLedgerJournals.periodKey, periodKey)).groupBy(accountingLedgerMutations.coaId),
       accountingDb.select({
         coaId: accountingLedgerMutations.coaId,
-        debit: sql4`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
-        credit: sql4`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
+        debit: sql5`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
+        credit: sql5`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
       }).from(accountingLedgerMutations).groupBy(accountingLedgerMutations.coaId),
       accountingDb.select().from(users).where(eq(users.isActive, true))
     ]);
@@ -1560,12 +1576,12 @@ var categoryService = {
 
 // apps/modules/glow-money/dashboard.service.ts
 init_accounting_db();
-import { desc, eq as eq6, sql as sql6 } from "drizzle-orm";
+import { desc, eq as eq6, sql as sql7 } from "drizzle-orm";
 
 // apps/modules/glow-money/credit-card.service.ts
 init_builder();
 init_accounting_db();
-import { eq as eq2, sql as sql5 } from "drizzle-orm";
+import { eq as eq2, sql as sql6 } from "drizzle-orm";
 var creditCardService = {
   async getHotMoneySummary() {
     const [group] = await accountingDb.select().from(accountingGroups).where(eq2(accountingGroups.id, ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT));
@@ -1573,7 +1589,7 @@ var creditCardService = {
       throw new NotFoundError("CREDIT_CARD_LIMIT group not found");
     }
     const [balanceRow] = await accountingDb.select({
-      used: sql5`COALESCE(SUM(${accountingLedgerMutations.credit} - ${accountingLedgerMutations.debit}), 0)::bigint`
+      used: sql6`COALESCE(SUM(${accountingLedgerMutations.credit} - ${accountingLedgerMutations.debit}), 0)::bigint`
     }).from(accountingLedgerMutations).where(eq2(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.CREDIT_CARD));
     const totalLimit = group.meta.total_credit_limit ?? 1e7;
     const usedBalance = Math.max(0, Number(balanceRow?.used ?? 0));
@@ -2151,8 +2167,8 @@ var dashboardService = {
       accountingDb.select().from(accountingGroups),
       accountingDb.select({
         coaId: accountingLedgerMutations.coaId,
-        debit: sql6`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
-        credit: sql6`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
+        debit: sql7`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
+        credit: sql7`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
       }).from(accountingLedgerMutations).groupBy(accountingLedgerMutations.coaId),
       accountingDb.select({
         journalId: accountingLedgerJournals.id,
@@ -2505,7 +2521,7 @@ var dashboardService = {
 // apps/modules/glow-money/transaction.service.ts
 init_builder();
 init_accounting_db();
-import { desc as desc2, eq as eq7, inArray as inArray3, sql as sql7 } from "drizzle-orm";
+import { desc as desc2, eq as eq7, inArray as inArray3, sql as sql8 } from "drizzle-orm";
 import { ulid as ulid4 } from "ulid";
 function addMonthsPeriod(startPeriod, offset) {
   const [yStr, mStr] = startPeriod.split("-");
@@ -2747,7 +2763,7 @@ var transactionService = {
     try {
       return await accountingDb.transaction(async (tx) => {
         const locked = await tx.execute(
-          sql7`SELECT id, meta FROM accounting_groups WHERE id IN (${ACCOUNTING_GROUP_IDS.EXPENSE_BILLS}, ${ACCOUNTING_GROUP_IDS.INTERNAL_DEBT}) FOR UPDATE`
+          sql8`SELECT id, meta FROM accounting_groups WHERE id IN (${ACCOUNTING_GROUP_IDS.EXPENSE_BILLS}, ${ACCOUNTING_GROUP_IDS.INTERNAL_DEBT}) FOR UPDATE`
         );
         const rows = locked.rows;
         const billsGroup = rows.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
@@ -3656,7 +3672,7 @@ ${domain.systemPromptHint}`;
             maxDepth: z4.number().int().min(1).max(20).optional()
           }),
           execute: async ({ itemId, maxDepth = 5 }) => {
-            const queryResult = await db.execute(sql8`
+            const queryResult = await db.execute(sql9`
                             WITH RECURSIVE context_chain AS (
                                 SELECT
                                     id,
@@ -4185,7 +4201,7 @@ init_auth_service();
 // apps/modules/glow-money/debt.service.ts
 init_builder();
 init_accounting_db();
-import { eq as eq10, sql as sql9 } from "drizzle-orm";
+import { eq as eq10, sql as sql10 } from "drizzle-orm";
 function generateSchedulePeriods(startDate, tenor) {
   const [yStr, mStr] = startDate.slice(0, 7).split("-");
   let year = Number(yStr);
@@ -4259,7 +4275,7 @@ var debtService = {
     try {
       return await accountingDb.transaction(async (tx) => {
         const locked = await tx.execute(
-          sql9`SELECT id, meta FROM accounting_groups WHERE id = ${ACCOUNTING_GROUP_IDS.INTERNAL_DEBT} FOR UPDATE`
+          sql10`SELECT id, meta FROM accounting_groups WHERE id = ${ACCOUNTING_GROUP_IDS.INTERNAL_DEBT} FOR UPDATE`
         );
         const debtGroup = locked.rows[0];
         if (!debtGroup) {
@@ -5955,7 +5971,7 @@ var ItemContextQuerySchema = z13.object({
 
 // apps/modules/items/service.ts
 init_builder();
-import { and as and7, desc as desc4, eq as eq12, sql as sql10 } from "drizzle-orm";
+import { and as and7, desc as desc4, eq as eq12, sql as sql11 } from "drizzle-orm";
 var ItemsService = {
   list: async (filters = {}) => {
     const conditions = [];
@@ -6009,7 +6025,7 @@ var ItemsService = {
     return { id, deleted: true };
   },
   getContextTree: async (itemId, maxDepth = 5) => {
-    const result = await db.execute(sql10`
+    const result = await db.execute(sql11`
             WITH RECURSIVE context_chain AS (
                 SELECT
                     id,
@@ -6097,6 +6113,449 @@ var itemsRoutes = defineModuleRoutes("/items", (r) => {
   r.patch("/:id", updateItem);
   r.delete("/:id", deleteItem);
 });
+
+// apps/modules/mcp/routes.ts
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { Hono as Hono2 } from "hono";
+
+// apps/modules/mcp/auth.middleware.ts
+import { createHash as createHash2, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+function getConfiguredTokens() {
+  const raw = (typeof Bun !== "undefined" ? Bun.env.MCP_READONLY_TOKENS : process.env.MCP_READONLY_TOKENS) ?? (typeof Bun !== "undefined" ? Bun.env.MCP_READONLY_TOKEN : process.env.MCP_READONLY_TOKEN) ?? "";
+  return raw.split(",").map((t) => t.trim()).filter((t) => t.length >= 16);
+}
+function sha256(value) {
+  return createHash2("sha256").update(value, "utf8").digest();
+}
+function getTokenFingerprint(c) {
+  const auth = c.req.header("authorization") ?? "";
+  const apiKey = c.req.header("x-api-key") ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : apiKey.trim();
+  if (!token) return "anon";
+  return createHash2("sha256").update(token, "utf8").digest("hex").slice(0, 12);
+}
+var mcpAuthMiddleware = async (c, next) => {
+  if (c.req.query("token") !== void 0 || c.req.query("api_key") !== void 0) {
+    return c.json({ error: "Token must be sent in Authorization or X-API-Key header, never in URL." }, 401);
+  }
+  const configured = getConfiguredTokens();
+  if (configured.length === 0) {
+    return c.json({ error: "MCP read-only auth is not configured." }, 401);
+  }
+  const authHeader = c.req.header("authorization") ?? "";
+  const xApiKey = c.req.header("x-api-key") ?? "";
+  const presented = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : xApiKey.trim();
+  if (!presented) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  const presentedDigest = sha256(presented);
+  const matched = configured.some((tok) => timingSafeEqual2(presentedDigest, sha256(tok)));
+  if (!matched) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  await next();
+};
+
+// apps/modules/mcp/rate-limit.middleware.ts
+var buckets = /* @__PURE__ */ new Map();
+function getLimitConfig() {
+  const maxRaw = (typeof Bun !== "undefined" ? Bun.env.MCP_RATE_LIMIT_MAX : process.env.MCP_RATE_LIMIT_MAX) ?? "60";
+  const winRaw = (typeof Bun !== "undefined" ? Bun.env.MCP_RATE_LIMIT_WINDOW_MS : process.env.MCP_RATE_LIMIT_WINDOW_MS) ?? "60000";
+  return {
+    max: Math.max(1, Number(maxRaw) || 60),
+    windowMs: Math.max(1e3, Number(winRaw) || 6e4)
+  };
+}
+var mcpRateLimitMiddleware = async (c, next) => {
+  const { max, windowMs } = getLimitConfig();
+  const now = Date.now();
+  const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "unknown";
+  const key = `${getTokenFingerprint(c)}:${ip}`;
+  let bucket = buckets.get(key);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = { count: 0, resetAt: now + windowMs };
+    buckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  if (bucket.count > max) {
+    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1e3));
+    c.header("Retry-After", String(retryAfterSec));
+    return c.json({ error: "Too Many Requests", retry_after_seconds: retryAfterSec }, 429);
+  }
+  await next();
+};
+
+// apps/modules/mcp/tools.ts
+init_accounting_db();
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z as z14 } from "zod";
+
+// apps/modules/mcp/sanitizer.ts
+function sanitizeDashboard(data) {
+  return {
+    period: {
+      year: data.period.year,
+      month: data.period.month,
+      period_key: data.period.period_key,
+      cycle_label: data.period.cycle_label,
+      start_date: data.period.start_date,
+      end_date: data.period.end_date,
+      view: data.period.view
+    },
+    scope: {
+      mode: data.scope.mode,
+      user_id: data.scope.user_id
+    },
+    salary: {
+      period_key: data.salary.period_key,
+      status: data.salary.status,
+      amount: data.salary.amount,
+      payday: data.salary.payday,
+      delta_from_prev_year: data.salary.delta_from_prev_year,
+      label: "label" in data.salary ? data.salary.label : void 0
+    },
+    formula: data.formula ? {
+      kas_dan_bank: data.formula.kas_dan_bank,
+      tabungan_non_belanja: data.formula.tabungan_non_belanja,
+      total_aset: data.formula.total_aset,
+      tagihan_belum_dibayar: data.formula.tagihan_belum_dibayar,
+      utang_cc_belum_dilunasi: data.formula.utang_cc_belum_dilunasi,
+      total_liabilitas: data.formula.total_liabilitas,
+      sisa_anggaran: data.formula.sisa_anggaran,
+      dana_kantong: data.formula.dana_kantong,
+      dana_aman: data.formula.dana_aman,
+      pemasukan_belum_diterima: data.formula.pemasukan_belum_diterima,
+      proyeksi_sisa: data.formula.proyeksi_sisa,
+      kekayaan_bersih: data.formula.kekayaan_bersih
+    } : null,
+    projection: data.projection ? {
+      period_key: data.projection.period_key,
+      projected_fixed_income: data.projection.projected_fixed_income,
+      planned_expense_budget: data.projection.planned_expense_budget,
+      planned_bills_and_installments: data.projection.planned_bills_and_installments,
+      planned_savings_allocation: data.projection.planned_savings_allocation,
+      projected_net_surplus: data.projection.projected_net_surplus
+    } : null,
+    summary: {
+      safe_to_spend: data.summary.safe_to_spend,
+      actual_income: data.summary.actual_income,
+      projected_income: data.summary.projected_income,
+      total_income: data.summary.total_income,
+      total_spending: data.summary.total_spending,
+      total_bills: data.summary.total_bills,
+      total_installments: data.summary.total_installments,
+      total_savings_transferred: data.summary.total_savings_transferred,
+      total_liquid_assets: data.summary.total_liquid_assets,
+      total_savings_balance: data.summary.total_savings_balance,
+      total_remaining_debt: data.summary.total_remaining_debt,
+      total_external_debt: data.summary.total_external_debt,
+      total_all_debt: data.summary.total_all_debt,
+      total_expense_budget: data.summary.total_expense_budget,
+      total_savings_target: data.summary.total_savings_target,
+      total_monthly_commitment: data.summary.total_monthly_commitment,
+      remaining_after_commitment: data.summary.remaining_after_commitment,
+      net_worth: data.summary.net_worth
+    },
+    hot_money: sanitizeHotMoney(data.hot_money),
+    member_cards: (data.member_cards ?? []).map((m) => ({
+      id: m.id,
+      name: m.name,
+      member_label: m.member_label,
+      total_liquid_assets: m.total_liquid_assets,
+      total_expense_budget: m.total_expense_budget,
+      safe_to_spend: m.safe_to_spend
+    })),
+    active_bills_and_installments: (data.active_bills_and_installments ?? []).map((b) => ({
+      id: b.id,
+      kind: b.kind,
+      title: b.title,
+      amount: b.amount,
+      principal_per_month: b.principal_per_month ?? null,
+      interest_per_month: b.interest_per_month ?? null,
+      due_date: b.due_date,
+      period_key: b.period_key,
+      status: b.status,
+      tenor: b.tenor
+    })),
+    category_allocations: (data.category_allocations ?? []).map((c) => ({
+      coa_id: c.coa_id,
+      name: c.name,
+      amount: c.amount
+    }))
+  };
+}
+function sanitizeCategories(rows) {
+  return rows.map((c) => ({
+    id: c.id,
+    code: c.code,
+    name: c.name,
+    type: c.type,
+    parent_id: c.parent_id,
+    parent_name: c.parent_name,
+    is_parent: c.is_parent,
+    monthly_budget: c.monthly_budget,
+    effective_budget: c.effective_budget,
+    actual_spent: c.actual_spent,
+    remaining_budget: c.remaining_budget,
+    fund_holder_user_id: c.fund_holder_user_id,
+    fund_holder_name: c.fund_holder_name,
+    is_family_budget: c.is_family_budget
+  }));
+}
+function sanitizeBills(data) {
+  return {
+    status: data.status,
+    grouped: data.grouped.map((g) => ({
+      year: g.year,
+      total_amount: g.total_amount,
+      items: g.items.map((b) => ({
+        id: b.id,
+        kind: b.kind,
+        title: b.title,
+        amount: b.amount,
+        due_date: b.due_date,
+        period_key: b.period_key,
+        status: b.status,
+        tenor: b.tenor
+      }))
+    }))
+  };
+}
+function sanitizeSalaryTimeline(data) {
+  return {
+    payday: data.payday,
+    schedules: data.schedules.map((s) => ({
+      effective_from: s.effective_from,
+      amount: s.amount
+    })),
+    timeline: data.timeline.map((t) => ({
+      period_key: t.period_key,
+      label: t.label,
+      amount: t.amount,
+      source: t.source,
+      status_ui: t.status_ui,
+      is_transition: t.is_transition,
+      delta_prev: t.delta_prev
+    }))
+  };
+}
+function sanitizeOpeningBalancePreview(data) {
+  return {
+    cutoff_date: data.cutoff_date,
+    note: data.note,
+    active_opening_journal_id: data.active_opening_journal_id,
+    accounts: data.accounts.map((a) => ({
+      id: a.id,
+      code: a.code,
+      name: a.name,
+      type: a.type,
+      is_spendable_cash: a.is_spendable_cash,
+      balance: a.balance
+    }))
+  };
+}
+function sanitizeHotMoney(data) {
+  return {
+    total_limit: data.total_limit,
+    used_balance: data.used_balance,
+    available_limit: data.available_limit,
+    next_due_date: data.next_due_date,
+    billing_date: data.billing_date,
+    due_date: data.due_date
+  };
+}
+function sanitizeFamilyMembers(data) {
+  return {
+    period: data.period,
+    members: data.members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      member_label: m.member_label,
+      is_family_admin: m.is_family_admin,
+      responsibilities: {
+        total_liquid_assets: m.responsibilities.total_liquid_assets,
+        total_expense_budget: m.responsibilities.total_expense_budget,
+        total_savings_target: m.responsibilities.total_savings_target,
+        total_bills_and_installments: m.responsibilities.total_bills_and_installments,
+        total_spending: m.responsibilities.total_spending,
+        internal_allowance_in: m.responsibilities.internal_allowance_in,
+        internal_allowance_out: m.responsibilities.internal_allowance_out,
+        safe_to_spend: m.responsibilities.safe_to_spend
+      },
+      assigned_coas: m.assigned_coas.map((c) => ({
+        id: c.id,
+        code: c.code,
+        name: c.name,
+        type: c.type,
+        monthly_budget: c.monthly_budget,
+        is_family_budget: c.is_family_budget
+      }))
+    }))
+  };
+}
+
+// apps/modules/mcp/tools.ts
+var READ_ONLY_ANNOTATIONS = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false
+};
+function getServerFamilyCode() {
+  const raw = (typeof Bun !== "undefined" ? Bun.env.MCP_FAMILY_CODE : process.env.MCP_FAMILY_CODE) ?? "";
+  return raw.trim() || "FAM_RAYHAN";
+}
+function asJsonText(payload) {
+  return {
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify(payload, null, 2)
+      }
+    ]
+  };
+}
+function createReadOnlyMcpServer() {
+  const server = new McpServer({
+    name: "rayeearc-finance-readonly",
+    version: "1.0.0"
+  });
+  const familyCode = getServerFamilyCode();
+  server.registerTool(
+    "get_dashboard",
+    {
+      description: "Read-only family or per-person finance dashboard for a payday cycle (28th-27th), including Dana Aman, Proyeksi Sisa, Kekayaan Bersih, active bills, and category allocations.",
+      inputSchema: {
+        year: z14.number().int().min(2020).max(2100).optional(),
+        month: z14.number().int().min(1).max(12).optional(),
+        scope: z14.enum(["family", "person"]).default("family"),
+        user_id: z14.string().min(1).max(26).optional()
+      },
+      annotations: READ_ONLY_ANNOTATIONS
+    },
+    async ({ year, month, scope, user_id }) => {
+      const data = await runInReadOnlyTransaction(
+        () => dashboardService.getDashboard(year, month, "month", scope, user_id, familyCode)
+      );
+      return asJsonText(sanitizeDashboard(data));
+    }
+  );
+  server.registerTool(
+    "get_categories",
+    {
+      description: "Read-only list of active categories, wallets, pockets, and recursive monthly budgets with actual spent and remaining budget.",
+      inputSchema: {
+        type: z14.enum(["EXPENSE", "INCOME", "ASSET"]).optional(),
+        year: z14.number().int().min(2020).max(2100).optional(),
+        month: z14.number().int().min(1).max(12).optional()
+      },
+      annotations: READ_ONLY_ANNOTATIONS
+    },
+    async ({ type, year, month }) => {
+      const rows = await runInReadOnlyTransaction(
+        () => categoryService.listCategories({ type, year, month })
+      );
+      return asJsonText(sanitizeCategories(rows));
+    }
+  );
+  server.registerTool(
+    "get_bills",
+    {
+      description: "Read-only list of unpaid or paid bills and debt installments grouped by year.",
+      inputSchema: {
+        status: z14.enum(["unpaid", "paid"]).default("unpaid")
+      },
+      annotations: READ_ONLY_ANNOTATIONS
+    },
+    async ({ status }) => {
+      const data = await runInReadOnlyTransaction(() => transactionService.getBills(status));
+      return asJsonText(sanitizeBills(data));
+    }
+  );
+  server.registerTool(
+    "get_salary_timeline",
+    {
+      description: "Read-only monthly PKWTT salary projection and posted history between two YYYY-MM periods.",
+      inputSchema: {
+        from: z14.string().regex(/^\d{4}-\d{2}$/),
+        to: z14.string().regex(/^\d{4}-\d{2}$/)
+      },
+      annotations: READ_ONLY_ANNOTATIONS
+    },
+    async ({ from, to }) => {
+      const data = await runInReadOnlyTransaction(() => salaryService.getTimeline(from, to));
+      return asJsonText(sanitizeSalaryTimeline(data));
+    }
+  );
+  server.registerTool(
+    "get_opening_balance_preview",
+    {
+      description: "Read-only preview of opening balance accounts (Asset/Liability) for a given cut-off date.",
+      inputSchema: {
+        cutoff_date: z14.string().regex(/^\d{4}-\d{2}-\d{2}$/).default("2026-12-28")
+      },
+      annotations: READ_ONLY_ANNOTATIONS
+    },
+    async ({ cutoff_date }) => {
+      const data = await runInReadOnlyTransaction(
+        () => openingBalanceService.getPreview(cutoff_date)
+      );
+      return asJsonText(sanitizeOpeningBalancePreview(data));
+    }
+  );
+  server.registerTool(
+    "get_hot_money",
+    {
+      description: "Read-only summary of Credit Card (Uang Panas) total limit, used balance, available limit, and due date.",
+      inputSchema: {},
+      annotations: READ_ONLY_ANNOTATIONS
+    },
+    async () => {
+      const data = await runInReadOnlyTransaction(() => creditCardService.getHotMoneySummary());
+      return asJsonText(sanitizeHotMoney(data));
+    }
+  );
+  server.registerTool(
+    "get_family_members",
+    {
+      description: "Read-only list of family members with their managed wallets, budgets, bills, Nafkah in/out, and Safe-to-Spend.",
+      inputSchema: {
+        year: z14.number().int().min(2020).max(2100).optional(),
+        month: z14.number().int().min(1).max(12).optional()
+      },
+      annotations: READ_ONLY_ANNOTATIONS
+    },
+    async ({ year, month }) => {
+      const data = await runInReadOnlyTransaction(
+        () => userService.listUsersWithResponsibilities(familyCode, year, month)
+      );
+      return asJsonText(sanitizeFamilyMembers(data));
+    }
+  );
+  return server;
+}
+
+// apps/modules/mcp/routes.ts
+var router = new Hono2();
+router.use("*", mcpAuthMiddleware, mcpRateLimitMiddleware);
+router.all("/", async (c) => {
+  const server = createReadOnlyMcpServer();
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: void 0,
+    enableJsonResponse: true
+  });
+  await server.connect(transport);
+  try {
+    return await transport.handleRequest(c.req.raw);
+  } finally {
+    await transport.close();
+    await server.close();
+  }
+});
+var mcpRoutes = {
+  prefix: "/mcp",
+  router
+};
 
 // apps/modules/system/routes.ts
 init_builder();
@@ -6302,7 +6761,8 @@ var MODULES = [
   glowSelfCareRoutes,
   glowFitnessRoutes,
   glowNotebookRoutes,
-  glowMoneyRoutes
+  glowMoneyRoutes,
+  mcpRoutes
 ];
 var Router = (app2) => {
   for (const mw of coreMiddlewares()) {
@@ -6318,7 +6778,7 @@ var Router = (app2) => {
 
 // app.ts
 init_config();
-var app = new Hono2();
+var app = new Hono3();
 Router(app);
 var app_default = {
   port: CONFIG.port,

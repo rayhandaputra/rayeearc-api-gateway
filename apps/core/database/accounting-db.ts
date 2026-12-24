@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { databases } from "../../config/databases";
@@ -42,6 +44,22 @@ if (!globalForPool.__accountingPgPool) {
     globalForPool.__accountingPgPool = pool;
 }
 
-export const accountingDb = drizzle(pool, { schema: accountingSchema });
+const rawAccountingDb = drizzle(pool, { schema: accountingSchema });
+const readOnlyTxStorage = new AsyncLocalStorage<typeof rawAccountingDb>();
+
+export const accountingDb: typeof rawAccountingDb = new Proxy(rawAccountingDb, {
+    get(target, prop) {
+        const active = readOnlyTxStorage.getStore() ?? target;
+        const val = Reflect.get(active, prop, active);
+        return typeof val === "function" ? val.bind(active) : val;
+    },
+});
+
+export async function runInReadOnlyTransaction<T>(fn: () => Promise<T>): Promise<T> {
+    return rawAccountingDb.transaction(async (tx) => {
+        await tx.execute(sql`SET TRANSACTION READ ONLY`);
+        return readOnlyTxStorage.run(tx as unknown as typeof rawAccountingDb, fn);
+    });
+}
 
 export * from "./accounting-schema";
