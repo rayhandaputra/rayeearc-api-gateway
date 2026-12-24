@@ -1,6 +1,7 @@
 import { defineEndpoint, HttpStatusCode } from "../../builder";
 import {
     AllowanceTransferSchema,
+    AssignUserCoasSchema,
     BillIdParamSchema,
     BillsQuerySchema,
     BorrowSavingsSchema,
@@ -10,6 +11,7 @@ import {
     CreateCategorySchema,
     CreateExpenseSchema,
     CreateIncomeSchema,
+    CreateUserSchema,
     CreditCardRolloverSchema,
     DashboardQuerySchema,
     LoginSchema,
@@ -20,7 +22,10 @@ import {
     TvFamilyHealthQuerySchema,
     UpdateBillOrInstallmentSchema,
     UpdateCategorySchema,
+    UpdateUserSchema,
     UpsertSalaryScheduleSchema,
+    UserIdParamSchema,
+    UserListQuerySchema,
 } from "./constant";
 import { authService } from "./auth.service";
 import { categoryService } from "./category.service";
@@ -30,6 +35,7 @@ import { debtService } from "./debt.service";
 import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
 import { tvService } from "./tv.service";
+import { userService } from "./user.service";
 
 export const getDashboard = defineEndpoint({
     query: DashboardQuerySchema,
@@ -87,6 +93,35 @@ export const getTvFamilyHealth = defineEndpoint({
             year: query.year,
             month: query.month,
         }),
+});
+
+export const listUsers = defineEndpoint({
+    query: UserListQuerySchema,
+    run: ({ query }) =>
+        userService.listUsersWithResponsibilities(query.family_code, query.year, query.month),
+});
+
+export const createUser = defineEndpoint({
+    body: CreateUserSchema,
+    status: HttpStatusCode.CREATED,
+    run: ({ body }) => userService.createUser(body),
+});
+
+export const updateUser = defineEndpoint({
+    params: UserIdParamSchema,
+    body: UpdateUserSchema,
+    run: ({ params, body }) => userService.updateUser(params.id, body),
+});
+
+export const deleteUser = defineEndpoint({
+    params: UserIdParamSchema,
+    run: ({ params }) => userService.deleteUser(params.id),
+});
+
+export const assignUserCoas = defineEndpoint({
+    params: UserIdParamSchema,
+    body: AssignUserCoasSchema,
+    run: ({ params, body }) => userService.assignCoasToUser(params.id, body.coa_ids),
 });
 
 export const getSalaryTimeline = defineEndpoint({

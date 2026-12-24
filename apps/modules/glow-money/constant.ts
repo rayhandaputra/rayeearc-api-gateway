@@ -65,6 +65,40 @@ export const TvFamilyHealthQuerySchema = z.object({
     month: z.coerce.number().int().min(1).max(12).optional(),
 });
 
+export const UserListQuerySchema = z.object({
+    family_code: z.string().max(32).optional().default("FAM_RAYHAN"),
+    year: z.coerce.number().int().min(2020).max(2100).optional(),
+    month: z.coerce.number().int().min(1).max(12).optional(),
+});
+
+export const UserIdParamSchema = z.object({
+    id: z.string().min(1).max(32),
+});
+
+export const CreateUserSchema = z.object({
+    email: z.string().email(),
+    password: z.string().min(4).max(128),
+    name: z.string().min(1).max(120),
+    member_label: z.string().min(1).max(64),
+    family_code: z.string().min(1).max(32).default("FAM_RAYHAN"),
+    is_family_admin: z.boolean().default(false),
+    tv_pin: z.string().max(16).nullable().optional(),
+});
+
+export const UpdateUserSchema = z.object({
+    name: z.string().min(1).max(120).optional(),
+    member_label: z.string().min(1).max(64).optional(),
+    email: z.string().email().optional(),
+    password: z.string().min(4).max(128).optional(),
+    is_family_admin: z.boolean().optional(),
+    tv_pin: z.string().max(16).nullable().optional(),
+    is_active: z.boolean().optional(),
+});
+
+export const AssignUserCoasSchema = z.object({
+    coa_ids: z.array(z.string().min(1).max(26)),
+});
+
 export const SalaryTimelineQuerySchema = z.object({
     from: PeriodKeySchema,
     to: PeriodKeySchema,

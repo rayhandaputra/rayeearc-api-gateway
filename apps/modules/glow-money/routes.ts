@@ -1,12 +1,15 @@
 import { defineModuleRoutes } from "../../builder";
 import {
+    assignUserCoas,
     borrowFromSavings,
     createBill,
     createCategory,
     createExpense,
     createIncome,
+    createUser,
     deleteBill,
     deleteCategory,
+    deleteUser,
     executeCreditCardRollover,
     getBills,
     getDashboard,
@@ -14,6 +17,7 @@ import {
     getSalaryTimeline,
     getTvFamilyHealth,
     listCategories,
+    listUsers,
     loginUser,
     logoutUser,
     payBill,
@@ -22,6 +26,7 @@ import {
     transferToSavings,
     updateBill,
     updateCategory,
+    updateUser,
     upsertSalarySchedule,
 } from "./handler";
 
@@ -49,4 +54,9 @@ export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
     r.post("/savings/transfer", transferToSavings);
     r.post("/allowances/nafkah", transferInternalAllowance);
     r.get("/tv/family-health", getTvFamilyHealth);
+    r.get("/users", listUsers);
+    r.post("/users", createUser);
+    r.patch("/users/:id", updateUser);
+    r.delete("/users/:id", deleteUser);
+    r.put("/users/:id/coas", assignUserCoas);
 });

@@ -1705,6 +1705,35 @@ var TvFamilyHealthQuerySchema = z6.object({
   year: z6.coerce.number().int().min(2020).max(2100).optional(),
   month: z6.coerce.number().int().min(1).max(12).optional()
 });
+var UserListQuerySchema = z6.object({
+  family_code: z6.string().max(32).optional().default("FAM_RAYHAN"),
+  year: z6.coerce.number().int().min(2020).max(2100).optional(),
+  month: z6.coerce.number().int().min(1).max(12).optional()
+});
+var UserIdParamSchema = z6.object({
+  id: z6.string().min(1).max(32)
+});
+var CreateUserSchema = z6.object({
+  email: z6.string().email(),
+  password: z6.string().min(4).max(128),
+  name: z6.string().min(1).max(120),
+  member_label: z6.string().min(1).max(64),
+  family_code: z6.string().min(1).max(32).default("FAM_RAYHAN"),
+  is_family_admin: z6.boolean().default(false),
+  tv_pin: z6.string().max(16).nullable().optional()
+});
+var UpdateUserSchema = z6.object({
+  name: z6.string().min(1).max(120).optional(),
+  member_label: z6.string().min(1).max(64).optional(),
+  email: z6.string().email().optional(),
+  password: z6.string().min(4).max(128).optional(),
+  is_family_admin: z6.boolean().optional(),
+  tv_pin: z6.string().max(16).nullable().optional(),
+  is_active: z6.boolean().optional()
+});
+var AssignUserCoasSchema = z6.object({
+  coa_ids: z6.array(z6.string().min(1).max(26))
+});
 var SalaryTimelineQuerySchema = z6.object({
   from: PeriodKeySchema,
   to: PeriodKeySchema
@@ -3502,6 +3531,159 @@ var tvService = {
   }
 };
 
+// apps/modules/glow-money/user.service.ts
+init_builder();
+init_accounting_db();
+import { and as and4, asc as asc3, eq as eq9, inArray as inArray4 } from "drizzle-orm";
+import { ulid as ulid7 } from "ulid";
+var userService = {
+  async listUsersWithResponsibilities(familyCode = "FAM_RAYHAN", year, month) {
+    const now = /* @__PURE__ */ new Date();
+    const targetYear = year ?? now.getFullYear();
+    const targetMonth = month ?? now.getMonth() + 1;
+    const [memberRows, allCoas] = await Promise.all([
+      accountingDb.select().from(users).where(and4(eq9(users.familyCode, familyCode), eq9(users.isActive, true))).orderBy(asc3(users.createdOn)),
+      accountingDb.select().from(accountingCoas).where(and4(eq9(accountingCoas.familyCode, familyCode), eq9(accountingCoas.isActive, true))).orderBy(asc3(accountingCoas.sortOrder), asc3(accountingCoas.code))
+    ]);
+    const members = await Promise.all(
+      memberRows.map(async (u) => {
+        const dash = await dashboardService.getDashboard(
+          targetYear,
+          targetMonth,
+          "month",
+          "person",
+          u.id,
+          familyCode
+        );
+        const assignedCoas = allCoas.filter((c) => c.fundHolderUserId === u.id).map((c) => ({
+          id: c.id,
+          code: c.code,
+          name: c.name,
+          type: c.type,
+          monthly_budget: c.monthlyBudget,
+          is_family_budget: c.isFamilyBudget
+        }));
+        return {
+          id: u.id,
+          email: u.email,
+          name: u.name,
+          member_label: u.memberLabel,
+          family_code: u.familyCode,
+          is_family_admin: u.isFamilyAdmin,
+          tv_pin: u.tvPin,
+          responsibilities: {
+            total_liquid_assets: dash.summary.total_liquid_assets,
+            total_expense_budget: dash.summary.total_expense_budget,
+            total_savings_target: dash.summary.total_savings_target,
+            total_bills_and_installments: dash.summary.total_bills + dash.summary.total_installments,
+            total_spending: dash.summary.total_spending,
+            internal_allowance_in: dash.summary.internal_allowance_in,
+            internal_allowance_out: dash.summary.internal_allowance_out,
+            safe_to_spend: dash.summary.safe_to_spend
+          },
+          assigned_coas: assignedCoas
+        };
+      })
+    );
+    return {
+      family_code: familyCode,
+      period: { year: targetYear, month: targetMonth },
+      members,
+      available_coas: allCoas.map((c) => ({
+        id: c.id,
+        code: c.code,
+        name: c.name,
+        type: c.type,
+        monthly_budget: c.monthlyBudget,
+        fund_holder_user_id: c.fundHolderUserId,
+        is_family_budget: c.isFamilyBudget
+      }))
+    };
+  },
+  async createUser(input) {
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const [existing] = await accountingDb.select({ id: users.id }).from(users).where(eq9(users.email, normalizedEmail));
+    if (existing) {
+      throw new ConflictError("Email sudah terdaftar");
+    }
+    const passwordHash = await Bun.password.hash(input.password);
+    const id = `usr_${ulid7()}`;
+    const [created] = await accountingDb.insert(users).values({
+      id,
+      email: normalizedEmail,
+      passwordHash,
+      name: input.name.trim(),
+      memberLabel: input.member_label.trim(),
+      familyCode: input.family_code.trim(),
+      isFamilyAdmin: input.is_family_admin,
+      tvPin: input.tv_pin?.trim() || null,
+      isActive: true
+    }).returning({
+      id: users.id,
+      email: users.email,
+      name: users.name,
+      member_label: users.memberLabel,
+      family_code: users.familyCode,
+      is_family_admin: users.isFamilyAdmin
+    });
+    return created;
+  },
+  async updateUser(id, patch) {
+    const [target] = await accountingDb.select().from(users).where(eq9(users.id, id));
+    if (!target) {
+      throw new NotFoundError("User not found");
+    }
+    const passwordHash = patch.password ? await Bun.password.hash(patch.password) : void 0;
+    const [updated] = await accountingDb.update(users).set({
+      ...patch.name !== void 0 ? { name: patch.name.trim() } : {},
+      ...patch.member_label !== void 0 ? { memberLabel: patch.member_label.trim() } : {},
+      ...patch.email !== void 0 ? { email: patch.email.trim().toLowerCase() } : {},
+      ...passwordHash ? { passwordHash } : {},
+      ...patch.is_family_admin !== void 0 ? { isFamilyAdmin: patch.is_family_admin } : {},
+      ...patch.tv_pin !== void 0 ? { tvPin: patch.tv_pin?.trim() || null } : {},
+      ...patch.is_active !== void 0 ? { isActive: patch.is_active } : {},
+      modifiedOn: /* @__PURE__ */ new Date()
+    }).where(eq9(users.id, id)).returning({
+      id: users.id,
+      email: users.email,
+      name: users.name,
+      member_label: users.memberLabel,
+      family_code: users.familyCode,
+      is_family_admin: users.isFamilyAdmin
+    });
+    return updated;
+  },
+  async deleteUser(id) {
+    const [target] = await accountingDb.select().from(users).where(eq9(users.id, id));
+    if (!target) {
+      throw new NotFoundError("User not found");
+    }
+    await accountingDb.transaction(async (tx) => {
+      await tx.update(accountingCoas).set({ fundHolderUserId: null, modifiedOn: /* @__PURE__ */ new Date() }).where(eq9(accountingCoas.fundHolderUserId, id));
+      await tx.update(users).set({ isActive: false, modifiedOn: /* @__PURE__ */ new Date() }).where(eq9(users.id, id));
+    });
+    return { id, is_active: false };
+  },
+  async assignCoasToUser(userId, coaIds) {
+    const [target] = await accountingDb.select().from(users).where(eq9(users.id, userId));
+    if (!target || !target.isActive) {
+      throw new NotFoundError("User not found");
+    }
+    await accountingDb.transaction(async (tx) => {
+      await tx.update(accountingCoas).set({ fundHolderUserId: null, modifiedOn: /* @__PURE__ */ new Date() }).where(eq9(accountingCoas.fundHolderUserId, userId));
+      if (coaIds.length > 0) {
+        await tx.update(accountingCoas).set({ fundHolderUserId: userId, modifiedOn: /* @__PURE__ */ new Date() }).where(
+          and4(
+            eq9(accountingCoas.familyCode, target.familyCode),
+            inArray4(accountingCoas.id, coaIds)
+          )
+        );
+      }
+    });
+    return { user_id: userId, assigned_coa_ids: coaIds };
+  }
+};
+
 // apps/modules/glow-money/handler.ts
 var getDashboard = defineEndpoint({
   query: DashboardQuerySchema,
@@ -3552,6 +3734,29 @@ var getTvFamilyHealth = defineEndpoint({
     year: query.year,
     month: query.month
   })
+});
+var listUsers = defineEndpoint({
+  query: UserListQuerySchema,
+  run: ({ query }) => userService.listUsersWithResponsibilities(query.family_code, query.year, query.month)
+});
+var createUser = defineEndpoint({
+  body: CreateUserSchema,
+  status: http_status_default.CREATED,
+  run: ({ body }) => userService.createUser(body)
+});
+var updateUser = defineEndpoint({
+  params: UserIdParamSchema,
+  body: UpdateUserSchema,
+  run: ({ params, body }) => userService.updateUser(params.id, body)
+});
+var deleteUser = defineEndpoint({
+  params: UserIdParamSchema,
+  run: ({ params }) => userService.deleteUser(params.id)
+});
+var assignUserCoas = defineEndpoint({
+  params: UserIdParamSchema,
+  body: AssignUserCoasSchema,
+  run: ({ params, body }) => userService.assignCoasToUser(params.id, body.coa_ids)
 });
 var getSalaryTimeline = defineEndpoint({
   query: SalaryTimelineQuerySchema,
@@ -3661,6 +3866,11 @@ var glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
   r.post("/savings/transfer", transferToSavings);
   r.post("/allowances/nafkah", transferInternalAllowance);
   r.get("/tv/family-health", getTvFamilyHealth);
+  r.get("/users", listUsers);
+  r.post("/users", createUser);
+  r.patch("/users/:id", updateUser);
+  r.delete("/users/:id", deleteUser);
+  r.put("/users/:id/coas", assignUserCoas);
 });
 
 // apps/modules/glow-notebook/routes.ts
@@ -4858,20 +5068,20 @@ var ItemContextQuerySchema = z12.object({
 
 // apps/modules/items/service.ts
 init_builder();
-import { and as and4, desc as desc4, eq as eq9, sql as sql8 } from "drizzle-orm";
+import { and as and5, desc as desc4, eq as eq10, sql as sql8 } from "drizzle-orm";
 var ItemsService = {
   list: async (filters = {}) => {
     const conditions = [];
     if (filters.status) {
-      conditions.push(eq9(items.status, filters.status));
+      conditions.push(eq10(items.status, filters.status));
     }
     if (filters.domainId) {
-      conditions.push(eq9(items.domainId, filters.domainId));
+      conditions.push(eq10(items.domainId, filters.domainId));
     }
     if (filters.type) {
-      conditions.push(eq9(items.type, filters.type));
+      conditions.push(eq10(items.type, filters.type));
     }
-    return db.select().from(items).where(conditions.length > 0 ? and4(...conditions) : void 0).orderBy(desc4(items.createdAt));
+    return db.select().from(items).where(conditions.length > 0 ? and5(...conditions) : void 0).orderBy(desc4(items.createdAt));
   },
   create: async (data) => {
     const [created] = await db.insert(items).values({
@@ -4888,7 +5098,7 @@ var ItemsService = {
     return created;
   },
   findOrFail: async (id) => {
-    const [item] = await db.select().from(items).where(eq9(items.id, id)).limit(1);
+    const [item] = await db.select().from(items).where(eq10(items.id, id)).limit(1);
     if (!item) {
       throw new NotFoundError(`Item ${id} not found`);
     }
@@ -4899,7 +5109,7 @@ var ItemsService = {
     const [updated] = await db.update(items).set({
       ...data,
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq9(items.id, id)).returning();
+    }).where(eq10(items.id, id)).returning();
     if (!updated) {
       throw new NotFoundError(`Item ${id} not found`);
     }
@@ -4907,8 +5117,8 @@ var ItemsService = {
   },
   remove: async (id) => {
     await ItemsService.findOrFail(id);
-    await db.delete(items).where(eq9(items.parentId, id));
-    await db.delete(items).where(eq9(items.id, id));
+    await db.delete(items).where(eq10(items.parentId, id));
+    await db.delete(items).where(eq10(items.id, id));
     return { id, deleted: true };
   },
   getContextTree: async (itemId, maxDepth = 5) => {
