@@ -2068,6 +2068,18 @@ var categoryService = {
     return updated;
   },
   async deleteCategory(id) {
+    const PROTECTED_COAS = /* @__PURE__ */ new Set([
+      "coa_01",
+      "coa_02",
+      "coa_04",
+      "coa_06",
+      "coa_07",
+      "coa_08",
+      "coa_09"
+    ]);
+    if (PROTECTED_COAS.has(id)) {
+      throw new BadRequestError("Akun sistem utama tidak dapat dinonaktifkan");
+    }
     const [target] = await accountingDb.select().from(accountingCoas).where(eq3(accountingCoas.id, id));
     if (!target) {
       throw new NotFoundError("Category not found");

@@ -306,6 +306,18 @@ export const categoryService = {
     },
 
     async deleteCategory(id: string) {
+        const PROTECTED_COAS = new Set([
+            "coa_01",
+            "coa_02",
+            "coa_04",
+            "coa_06",
+            "coa_07",
+            "coa_08",
+            "coa_09",
+        ]);
+        if (PROTECTED_COAS.has(id)) {
+            throw new BadRequestError("Akun sistem utama tidak dapat dinonaktifkan");
+        }
         const [target] = await accountingDb
             .select()
             .from(accountingCoas)
