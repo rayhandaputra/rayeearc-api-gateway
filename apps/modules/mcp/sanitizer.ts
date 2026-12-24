@@ -109,6 +109,16 @@ export function sanitizeDashboard(data: DashboardResult) {
             name: c.name,
             amount: c.amount,
         })),
+        planned_transfers: (data.planned_transfers ?? []).map((pt) => ({
+            id: pt.id,
+            title: pt.title,
+            source_coa_id: pt.source_coa_id,
+            target_coa_id: pt.target_coa_id,
+            target_coa_name: pt.target_coa_name,
+            amount: pt.amount,
+            transferred_amount: pt.transferred_amount,
+            status: pt.status,
+        })),
     };
 }
 

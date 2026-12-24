@@ -227,6 +227,14 @@ export const SavingsTransferSchema = z.object({
     recorded_by: RecordedBySchema,
 });
 
+export const ExecutePlannedTransferSchema = z.object({
+    plan_id: z.string().min(1).max(64),
+    period_key: PeriodKeySchema,
+    transfer_date: DateSchema,
+    recorded_by: RecordedBySchema,
+    idempotency_key: z.string().max(64).optional(),
+});
+
 export const BorrowSavingsSchema = z.object({
     title: z.string().min(1).max(255),
     amount: z.number().int().positive(),

@@ -96,6 +96,14 @@ export interface AccountingGroupMeta {
     billing_date?: number;
     due_date?: number;
     bills?: ScheduledBillEntry[];
+    planned_transfers?: Array<{
+        id: string;
+        title: string;
+        source_coa_id: string;
+        target_coa_id: string;
+        amount: number;
+        legacy_coa_id?: string;
+    }>;
     [key: string]: unknown;
 }
 

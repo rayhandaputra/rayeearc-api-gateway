@@ -1,4 +1,4 @@
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { ulid } from "ulid";
 import { BadRequestError, ConflictError, NotFoundError } from "../../builder";
 import {
@@ -38,6 +38,9 @@ export const transactionService = {
         note?: string;
         recorded_by?: "Suami" | "Istri";
     }) {
+        if (input.coa_id === "coa_12") {
+            throw new BadRequestError("Nafkah Istri adalah rencana transfer internal, bukan pengeluaran.");
+        }
         if (input.discount_amount > input.gross_amount) {
             throw new BadRequestError("discount_amount cannot exceed gross_amount");
         }
@@ -214,6 +217,85 @@ export const transactionService = {
         );
 
         return { journal_id: journalId, amount: input.amount };
+    },
+
+    async executePlannedTransfer(input: {
+        plan_id: string;
+        period_key: string;
+        transfer_date: string;
+        recorded_by?: "Suami" | "Istri";
+        idempotency_key?: string;
+    }) {
+        const idemKey = input.idempotency_key || `planned_transfer:${input.plan_id}:${input.period_key}`;
+
+        try {
+            return await accountingDb.transaction(async (tx) => {
+                const locked = await tx.execute(
+                    sql`SELECT id, meta FROM accounting_groups WHERE id = ${ACCOUNTING_GROUP_IDS.LIQUID_ASSETS} FOR UPDATE`,
+                );
+                const liquidGroup = locked.rows[0] as
+                    | { id: string; meta: typeof accountingGroups.$inferSelect.meta }
+                    | undefined;
+
+                const plans = liquidGroup?.meta?.planned_transfers ?? [];
+                const plan = plans.find((p) => p.id === input.plan_id);
+                if (!plan) {
+                    throw new NotFoundError("Planned transfer not found");
+                }
+
+                const refId = `${plan.id}:${input.period_key}`;
+                const existing = await tx
+                    .select({ id: accountingLedgerJournals.id })
+                    .from(accountingLedgerJournals)
+                    .where(
+                        and(
+                            eq(accountingLedgerJournals.referenceType, "INTERNAL_ALLOWANCE"),
+                            eq(accountingLedgerJournals.referenceId, refId),
+                            eq(accountingLedgerJournals.isReversed, false),
+                        ),
+                    );
+                if (existing.length > 0) {
+                    throw new ConflictError("Rencana transfer untuk periode ini sudah ditransfer");
+                }
+
+                const journalId = await insertBalancedJournal(tx, {
+                    journalDate: input.transfer_date,
+                    referenceType: "INTERNAL_ALLOWANCE",
+                    referenceId: refId,
+                    periodKey: input.period_key,
+                    description: `Transfer ${plan.title} (${input.period_key})`,
+                    recordedBy: input.recorded_by ?? "Suami",
+                    idempotencyKey: idemKey,
+                    mutations: [
+                        {
+                            coaId: plan.target_coa_id,
+                            debit: plan.amount,
+                            credit: 0,
+                            note: `Transfer masuk ${plan.title}`,
+                        },
+                        {
+                            coaId: plan.source_coa_id,
+                            debit: 0,
+                            credit: plan.amount,
+                            note: `Transfer keluar ${plan.title}`,
+                        },
+                    ],
+                });
+
+                return {
+                    journal_id: journalId,
+                    plan_id: plan.id,
+                    period_key: input.period_key,
+                    amount: plan.amount,
+                };
+            });
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : "";
+            if (msg.includes("uq_journal_idempotency") || msg.includes("duplicate key")) {
+                throw new ConflictError("Transfer duplikat terdeteksi (idempotency)");
+            }
+            throw err;
+        }
     },
 
     async createBill(input: {

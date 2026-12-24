@@ -1,4 +1,4 @@
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import {
     accountingCoas,
     accountingDb,
@@ -35,7 +35,7 @@ export const dashboardService = {
         const hotMoney = await creditCardService.getHotMoneySummary();
 
         // 3. Load COAs (with recursive budget metadata), Family Members, Groups, All-time Asset/Debt balances, and Period Ledger
-        const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals] =
+        const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals, allowanceCycleRows] =
             await Promise.all([
                 accountingDb
                     .select()
@@ -82,6 +82,24 @@ export const dashboardService = {
                     .where(eq(accountingLedgerJournals.periodKey, periodKey))
                     .orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn))
                     .limit(20),
+                accountingDb
+                    .select({
+                        coaId: accountingLedgerMutations.coaId,
+                        debit: accountingLedgerMutations.debit,
+                    })
+                    .from(accountingLedgerJournals)
+                    .innerJoin(
+                        accountingLedgerMutations,
+                        eq(accountingLedgerMutations.journalId, accountingLedgerJournals.id),
+                    )
+                    .where(
+                        and(
+                            eq(accountingLedgerJournals.referenceType, "INTERNAL_ALLOWANCE"),
+                            eq(accountingLedgerJournals.isReversed, false),
+                            gte(accountingLedgerJournals.journalDate, activeCycle.start_date),
+                            lte(accountingLedgerJournals.journalDate, activeCycle.end_date),
+                        ),
+                    ),
             ]);
 
         const isPersonScope = scope === "person" && Boolean(userId);
@@ -407,6 +425,30 @@ export const dashboardService = {
             );
         }
 
+        const allowanceByTarget = new Map<string, number>();
+        for (const row of allowanceCycleRows) {
+            if (row.debit > 0) {
+                allowanceByTarget.set(row.coaId, (allowanceByTarget.get(row.coaId) ?? 0) + row.debit);
+            }
+        }
+        const liquidGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.LIQUID_ASSETS);
+        const plannedTransfers = (liquidGroup?.meta?.planned_transfers ?? []).map((pt) => {
+            const transferredAmount = allowanceByTarget.get(pt.target_coa_id) ?? 0;
+            return {
+                id: pt.id,
+                title: pt.title,
+                source_coa_id: pt.source_coa_id,
+                target_coa_id: pt.target_coa_id,
+                target_coa_name: coaMap.get(pt.target_coa_id)?.name ?? pt.target_coa_id,
+                amount: pt.amount,
+                transferred_amount: transferredAmount,
+                status:
+                    transferredAmount >= pt.amount
+                        ? ("sudah ditransfer" as const)
+                        : ("belum ditransfer" as const),
+            };
+        });
+
         return {
             period: {
                 year: targetYear,
@@ -473,6 +515,7 @@ export const dashboardService = {
                 (a, b) => b.amount - a.amount,
             ),
             recent_transactions: recentTransactions,
+            planned_transfers: plannedTransfers,
             coas: categoryBudgets.map((c) => ({
                 id: c.id,
                 group_id: c.group_id,

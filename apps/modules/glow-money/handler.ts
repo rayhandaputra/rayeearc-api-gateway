@@ -15,6 +15,7 @@ import {
     CreateUserSchema,
     CreditCardRolloverSchema,
     DashboardQuerySchema,
+    ExecutePlannedTransferSchema,
     LoginSchema,
     OpeningBalancePreviewQuerySchema,
     PayBillSchema,
@@ -243,4 +244,10 @@ export const transferToSavings = defineEndpoint({
     body: SavingsTransferSchema,
     status: HttpStatusCode.CREATED,
     run: ({ body }) => transactionService.transferToSavings(body),
+});
+
+export const executePlannedTransfer = defineEndpoint({
+    body: ExecutePlannedTransferSchema,
+    status: HttpStatusCode.CREATED,
+    run: ({ body }) => transactionService.executePlannedTransfer(body),
 });

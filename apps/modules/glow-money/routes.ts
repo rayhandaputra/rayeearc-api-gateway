@@ -12,6 +12,7 @@ import {
     deleteCategory,
     deleteUser,
     executeCreditCardRollover,
+    executePlannedTransfer,
     getBills,
     getDashboard,
     getMe,
@@ -56,6 +57,7 @@ export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
     r.patch("/categories/:id", updateCategory);
     r.delete("/categories/:id", deleteCategory);
     r.post("/savings/transfer", transferToSavings);
+    r.post("/transfers/execute", executePlannedTransfer);
     r.post("/allowances/nafkah", transferInternalAllowance);
     r.get("/tv/family-health", getTvFamilyHealth);
     r.get("/users", listUsers);
