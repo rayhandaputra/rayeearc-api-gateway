@@ -9,6 +9,7 @@ import {
 import { ACCOUNTING_COA_IDS, ACCOUNTING_GROUP_IDS } from "./constant";
 import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
+import { computeFormulaMetrics, formulaService, resolveActivePaydayCycle, resolvePaydayCycle } from "./formula.service";
 import { formatPeriodKey } from "./ledger.helper";
 import { salaryService } from "./salary.service";
 
@@ -21,10 +22,11 @@ export const dashboardService = {
         userId?: string,
         familyCode = "FAM_RAYHAN",
     ) {
-        const now = new Date();
-        const targetYear = year ?? now.getFullYear();
-        const targetMonth = month ?? now.getMonth() + 1;
-        const periodKey = formatPeriodKey(targetYear, targetMonth);
+        const activeCycle =
+            year && month ? resolvePaydayCycle(year, month) : resolveActivePaydayCycle();
+        const targetYear = activeCycle.year;
+        const targetMonth = activeCycle.month;
+        const periodKey = activeCycle.cycle_key;
 
         // 1. Lazy auto-post or project PKWTT salary
         const salary = await salaryService.ensureSalaryPosted(targetYear, targetMonth);
@@ -343,6 +345,22 @@ export const dashboardService = {
             category_name: journalDebitMap.get(j.id)?.coaName ?? j.referenceType,
         }));
 
+        // Single-source-of-truth formula calculation (Phase 2)
+        const formulaInput = await formulaService.getCycleAccountBalances({
+            cycle: activeCycle,
+            scope,
+            userId,
+        });
+        const unreceivedProjected =
+            includeSalaryProjection && salary.status === "PROJECTED" ? salary.amount : 0;
+        const formula = computeFormulaMetrics({
+            ...formulaInput,
+            unreceivedProjectedIncome: unreceivedProjected,
+        });
+
+        // Override legacy safeToSpend / netWorth with single-source formula
+        const formulaSafeToSpend = formula.dana_aman;
+        const formulaNetWorth = formula.kekayaan_bersih;
         // Member responsibility cards for Family Overview
         let memberCards: Array<{
             id: string;
@@ -401,23 +419,30 @@ export const dashboardService = {
         }
 
         return {
-            period: { year: targetYear, month: targetMonth, period_key: periodKey, view },
+            period: {
+                year: targetYear,
+                month: targetMonth,
+                period_key: periodKey,
+                cycle_label: activeCycle.label,
+                start_date: activeCycle.start_date,
+                end_date: activeCycle.end_date,
+                view,
+            },
             scope: { mode: scope, user_id: userId ?? null, family_code: familyCode },
             family_members: familyMembers,
             member_cards: memberCards,
             salary,
+            formula,
             projection: {
                 period_key: periodKey,
                 projected_fixed_income: includeSalaryProjection ? salary.amount : 0,
                 planned_expense_budget: totalExpenseBudget,
-                planned_bills_and_installments: totalBills + totalInstallments,
-                planned_savings_allocation: totalSavingsTarget,
-                projected_net_surplus:
-                    (includeSalaryProjection ? salary.amount : 0) -
-                    (totalExpenseBudget + totalBills + totalInstallments + totalSavingsTarget),
+                planned_bills_and_installments: formula.tagihan_belum_dibayar,
+                planned_savings_allocation: formula.dana_kantong,
+                projected_net_surplus: formula.proyeksi_sisa,
             },
             summary: {
-                safe_to_spend: safeToSpend,
+                safe_to_spend: formulaSafeToSpend,
                 actual_income: actualIncome,
                 projected_income: projectedFixedIncome,
                 total_income: totalIncome,
@@ -427,16 +452,16 @@ export const dashboardService = {
                 total_savings_transferred: periodSavingsTransferred,
                 internal_allowance_in: internalAllowanceIn,
                 internal_allowance_out: internalAllowanceOut,
-                total_liquid_assets: totalAssetBalance,
-                total_savings_balance: totalSavingsBalance,
+                total_liquid_assets: formula.kas_dan_bank,
+                total_savings_balance: formula.tabungan_non_belanja,
                 total_remaining_debt: totalRemainingDebt,
                 total_external_debt: totalExternalDebt,
-                total_all_debt: totalRemainingDebt + totalExternalDebt,
+                total_all_debt: formula.total_liabilitas,
                 total_expense_budget: totalExpenseBudget,
                 total_savings_target: totalSavingsTarget,
                 total_monthly_commitment: totalMonthlyCommitment,
                 remaining_after_commitment: totalIncome - totalMonthlyCommitment,
-                net_worth: netWorth,
+                net_worth: formulaNetWorth,
                 savings_goal: {
                     target_monthly: totalSavingsTarget,
                     transferred_this_month: periodSavingsTransferred,

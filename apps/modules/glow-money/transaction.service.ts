@@ -223,6 +223,8 @@ export const transactionService = {
         due_date?: string;
         input_mode?: "PER_MONTH" | "TOTAL";
         monthly_amount?: number;
+        principal_per_month?: number;
+        interest_per_month?: number;
         total_amount?: number;
         remaining_months?: number;
         start_period?: string;
@@ -286,9 +288,21 @@ export const transactionService = {
 
         let perMonth = 0;
         let totalAmount = 0;
+        let principalPerMonth = input.principal_per_month;
+        let interestPerMonth = input.interest_per_month;
+
         if (inputMode === "PER_MONTH") {
-            perMonth = input.monthly_amount ?? input.amount ?? 0;
+            perMonth =
+                input.monthly_amount ??
+                input.amount ??
+                ((principalPerMonth ?? 0) + (interestPerMonth ?? 0));
             if (perMonth <= 0) throw new BadRequestError("monthly_amount must be > 0");
+            if (principalPerMonth !== undefined || interestPerMonth !== undefined) {
+                principalPerMonth =
+                    principalPerMonth ?? Math.max(0, perMonth - (interestPerMonth ?? 0));
+                interestPerMonth =
+                    interestPerMonth ?? Math.max(0, perMonth - principalPerMonth);
+            }
             totalAmount = perMonth * months;
         } else {
             totalAmount = input.total_amount ?? input.amount ?? 0;
@@ -318,6 +332,8 @@ export const transactionService = {
                 total: totalAmount,
                 tenor: months,
                 per_month: perMonth,
+                ...(principalPerMonth !== undefined ? { principal_per_month: principalPerMonth } : {}),
+                ...(interestPerMonth !== undefined ? { interest_per_month: interestPerMonth } : {}),
                 due_day: dueDay,
                 coa_id: coaId,
                 schedule,
@@ -514,13 +530,44 @@ export const transactionService = {
                 } else if (plan.kind === "EXTERNAL_INSTALLMENT") {
                     const targetLiabilityCoa = plan.coa_id || ACCOUNTING_COA_IDS.EXTERNAL_LIABILITY;
                     const feeAmt = input.fee_amount ?? 0;
-                    const mutations: MutationInput[] = [
-                        { coaId: targetLiabilityCoa, debit: payAmount, credit: 0, note: `Pokok ${desc}` },
-                        ...(feeAmt > 0
-                            ? [{ coaId: ACCOUNTING_COA_IDS.FINANCE_FEE, debit: feeAmt, credit: 0, note: `Admin ${desc}` }]
-                            : []),
-                        { coaId: sourceCoaId, debit: 0, credit: payAmount + feeAmt, note: "Pembayaran cicilan bank" },
-                    ];
+                    const hasSplit =
+                        plan.principal_per_month !== undefined ||
+                        plan.interest_per_month !== undefined;
+                    let principalAmt = payAmount;
+                    let interestAmt = 0;
+                    if (hasSplit) {
+                        if (input.amount === undefined) {
+                            principalAmt = plan.principal_per_month ?? payAmount;
+                            interestAmt = plan.interest_per_month ?? 0;
+                        } else {
+                            interestAmt = Math.min(plan.interest_per_month ?? 0, payAmount);
+                            principalAmt = payAmount - interestAmt;
+                        }
+                    }
+                    const totalExpenseFee = interestAmt + feeAmt;
+                    const mutations: MutationInput[] = [];
+                    if (principalAmt > 0) {
+                        mutations.push({
+                            coaId: targetLiabilityCoa,
+                            debit: principalAmt,
+                            credit: 0,
+                            note: `Pokok ${desc}`,
+                        });
+                    }
+                    if (totalExpenseFee > 0) {
+                        mutations.push({
+                            coaId: ACCOUNTING_COA_IDS.FINANCE_FEE,
+                            debit: totalExpenseFee,
+                            credit: 0,
+                            note: interestAmt > 0 ? `Bunga/Admin ${desc}` : `Admin ${desc}`,
+                        });
+                    }
+                    mutations.push({
+                        coaId: sourceCoaId,
+                        debit: 0,
+                        credit: principalAmt + totalExpenseFee,
+                        note: "Pembayaran cicilan bank",
+                    });
                     journalId = await insertBalancedJournal(tx, {
                         journalDate: input.paid_date,
                         referenceType: "BILL_PAYMENT",
@@ -808,6 +855,8 @@ export const transactionService = {
             amount?: number;
             due_date?: string;
             monthly_amount?: number;
+            principal_per_month?: number;
+            interest_per_month?: number;
             remaining_months?: number;
             start_period?: string;
             end_period?: string;
@@ -878,11 +927,20 @@ export const transactionService = {
             const nextSchedule = Array.from({ length: months }, (_, i) =>
                 addMonthsPeriod(startPeriod, i),
             );
-            const perMonth = patch.monthly_amount ?? patch.amount ?? current.per_month;
+            const nextPrincipal = patch.principal_per_month ?? current.principal_per_month;
+            const nextInterest = patch.interest_per_month ?? current.interest_per_month;
+            const perMonth =
+                patch.monthly_amount ??
+                patch.amount ??
+                (patch.principal_per_month !== undefined || patch.interest_per_month !== undefined
+                    ? (nextPrincipal ?? 0) + (nextInterest ?? 0)
+                    : current.per_month);
             const updatedPlan: InstallmentPlanEntry = {
                 ...current,
                 title: patch.title?.trim() ?? current.title,
                 per_month: perMonth,
+                ...(nextPrincipal !== undefined ? { principal_per_month: nextPrincipal } : {}),
+                ...(nextInterest !== undefined ? { interest_per_month: nextInterest } : {}),
                 tenor: nextSchedule.length,
                 total: perMonth * nextSchedule.length,
                 due_day: patch.due_day ?? current.due_day ?? 28,

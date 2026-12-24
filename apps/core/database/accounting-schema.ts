@@ -49,6 +49,8 @@ export interface InstallmentPlanEntry {
     due_day?: number;
     coa_id?: string | null;
     holder_user_id?: string | null;
+    principal_per_month?: number;
+    interest_per_month?: number;
     schedule: string[]; // YYYY-MM[]
     paid_periods?: string[]; // YYYY-MM[]
     wallet_coa_id?: string;
@@ -129,6 +131,7 @@ export const accountingCoas = pgTable(
             { onDelete: "set null" },
         ),
         isFamilyBudget: boolean("is_family_budget").default(false).notNull(),
+        isSpendableCash: boolean("is_spendable_cash").default(true).notNull(),
         isActive: boolean("is_active").default(true).notNull(),
         createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
         modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
@@ -170,6 +173,9 @@ export const accountingLedgerJournals = pgTable(
         uniqueIndex("uq_journal_idempotency")
             .on(t.idempotencyKey)
             .where(sql`idempotency_key IS NOT NULL AND is_reversed = FALSE`),
+        uniqueIndex("uq_active_opening_balance")
+            .on(t.referenceType)
+            .where(sql`reference_type = 'OPENING_BALANCE' AND is_reversed = FALSE`),
         index("idx_accounting_journals_period").on(t.periodKey, t.journalDate),
         index("idx_accounting_journals_family_period").on(t.familyCode, t.periodKey, t.journalDate),
     ],

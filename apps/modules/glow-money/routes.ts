@@ -15,6 +15,7 @@ import {
     getBills,
     getDashboard,
     getMe,
+    getOpeningBalancePreview,
     getSalaryTimeline,
     getTvFamilyHealth,
     listCategories,
@@ -23,6 +24,7 @@ import {
     logoutUser,
     payBill,
     payInstallment,
+    postOpeningBalance,
     transferInternalAllowance,
     transferToSavings,
     updateBill,
@@ -61,4 +63,6 @@ export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
     r.patch("/users/:id", updateUser);
     r.delete("/users/:id", deleteUser);
     r.put("/users/:id/coas", assignUserCoas);
+    r.get("/opening-balance/preview", getOpeningBalancePreview);
+    r.post("/opening-balance/post", postOpeningBalance);
 });

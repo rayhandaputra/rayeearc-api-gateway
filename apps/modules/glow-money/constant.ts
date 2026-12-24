@@ -10,6 +10,7 @@ export const ACCOUNTING_GROUP_IDS = {
     EXPENSE_FINANCE_FEES: "grp_07",
     EXPENSE_BILLS: "grp_08",
     EXPENSE_LIFESTYLE: "grp_09",
+    FAMILY_EQUITY: "grp_10",
 } as const;
 
 export const ACCOUNTING_COA_IDS = {
@@ -101,6 +102,21 @@ export const AssignUserCoasSchema = z.object({
     coa_ids: z.array(z.string().min(1).max(26)),
 });
 
+export const OpeningBalancePreviewQuerySchema = z.object({
+    cutoff_date: DateSchema.optional().default("2026-12-28"),
+});
+
+export const PostOpeningBalanceSchema = z.object({
+    cutoff_date: DateSchema,
+    repost: z.boolean().optional().default(false),
+    items: z.array(
+        z.object({
+            coa_id: z.string().min(1).max(26),
+            balance: z.number().int().min(0),
+        }),
+    ),
+});
+
 export const SalaryTimelineQuerySchema = z.object({
     from: PeriodKeySchema,
     to: PeriodKeySchema,
@@ -157,6 +173,8 @@ export const CreateBillSchema = z.object({
     // INSTALLMENT fields
     input_mode: z.enum(["PER_MONTH", "TOTAL"]).optional().default("PER_MONTH"),
     monthly_amount: z.number().int().positive().optional(),
+    principal_per_month: z.number().int().min(0).optional(),
+    interest_per_month: z.number().int().min(0).optional(),
     total_amount: z.number().int().positive().optional(),
     remaining_months: z.number().int().min(1).max(120).optional(),
     start_period: PeriodKeySchema.optional(),
@@ -174,6 +192,8 @@ export const UpdateBillOrInstallmentSchema = z.object({
     amount: z.number().int().positive().optional(),
     due_date: DateSchema.optional(),
     monthly_amount: z.number().int().positive().optional(),
+    principal_per_month: z.number().int().min(0).optional(),
+    interest_per_month: z.number().int().min(0).optional(),
     remaining_months: z.number().int().min(1).max(120).optional(),
     start_period: PeriodKeySchema.optional(),
     end_period: PeriodKeySchema.optional(),
@@ -250,6 +270,7 @@ export const CreateCategorySchema = z.object({
     code: z.string().min(1).max(32).optional(),
     fund_holder_user_id: z.string().min(1).max(26).nullable().optional(),
     is_family_budget: z.boolean().optional().default(false),
+    is_spendable_cash: z.boolean().optional(),
 });
 
 export const UpdateCategorySchema = z.object({
@@ -261,6 +282,7 @@ export const UpdateCategorySchema = z.object({
     is_active: z.boolean().optional(),
     fund_holder_user_id: z.string().min(1).max(26).nullable().optional(),
     is_family_budget: z.boolean().optional(),
+    is_spendable_cash: z.boolean().optional(),
 });
 
 export const CategoryIdParamSchema = z.object({

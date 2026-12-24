@@ -188,6 +188,7 @@ export const categoryService = {
         code?: string;
         fund_holder_user_id?: string | null;
         is_family_budget?: boolean;
+        is_spendable_cash?: boolean;
     }) {
         const defaultGroupId =
             input.type === "EXPENSE"
@@ -214,6 +215,13 @@ export const categoryService = {
         const suffix = String(Math.floor(1000 + Math.random() * 8999));
         const code = input.code?.trim() || `${prefix}-${suffix}`;
         const id = ulid();
+        const isPocketName = /kantong|tabungan/i.test(input.name);
+        const isSpendableCash =
+            input.is_spendable_cash !== undefined
+                ? input.is_spendable_cash
+                : input.type === "ASSET" && (input.monthly_budget > 0 || isPocketName)
+                  ? false
+                  : true;
 
         const [created] = await accountingDb
             .insert(accountingCoas)
@@ -229,6 +237,7 @@ export const categoryService = {
                 sortOrder: input.sort_order,
                 fundHolderUserId: input.fund_holder_user_id ?? null,
                 isFamilyBudget: input.is_family_budget ?? false,
+                isSpendableCash,
                 isActive: true,
             })
             .returning();
@@ -247,6 +256,7 @@ export const categoryService = {
             is_active?: boolean;
             fund_holder_user_id?: string | null;
             is_family_budget?: boolean;
+            is_spendable_cash?: boolean;
         },
     ) {
         const allCoas = await accountingDb.select().from(accountingCoas);
@@ -296,6 +306,9 @@ export const categoryService = {
                     : {}),
                 ...(patch.is_family_budget !== undefined
                     ? { isFamilyBudget: patch.is_family_budget }
+                    : {}),
+                ...(patch.is_spendable_cash !== undefined
+                    ? { isSpendableCash: patch.is_spendable_cash }
                     : {}),
                 modifiedOn: new Date(),
             })

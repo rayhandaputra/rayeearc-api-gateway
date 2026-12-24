@@ -16,8 +16,10 @@ import {
     CreditCardRolloverSchema,
     DashboardQuerySchema,
     LoginSchema,
+    OpeningBalancePreviewQuerySchema,
     PayBillSchema,
     PayInstallmentSchema,
+    PostOpeningBalanceSchema,
     SalaryTimelineQuerySchema,
     SavingsTransferSchema,
     TvFamilyHealthQuerySchema,
@@ -33,6 +35,7 @@ import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
 import { debtService } from "./debt.service";
+import { openingBalanceService } from "./opening-balance.service";
 import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
 import { tvService } from "./tv.service";
@@ -123,6 +126,17 @@ export const assignUserCoas = defineEndpoint({
     params: UserIdParamSchema,
     body: AssignUserCoasSchema,
     run: ({ params, body }) => userService.assignCoasToUser(params.id, body.coa_ids),
+});
+
+export const getOpeningBalancePreview = defineEndpoint({
+    query: OpeningBalancePreviewQuerySchema,
+    run: ({ query }) => openingBalanceService.getPreview(query.cutoff_date),
+});
+
+export const postOpeningBalance = defineEndpoint({
+    body: PostOpeningBalanceSchema,
+    status: HttpStatusCode.CREATED,
+    run: ({ body }) => openingBalanceService.postOpeningBalance(body),
 });
 
 export const getSalaryTimeline = defineEndpoint({
