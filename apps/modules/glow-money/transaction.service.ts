@@ -165,8 +165,50 @@ export const transactionService = {
                 description: input.description?.trim() || `Transfer ke ${toCoa.name}`,
                 recordedBy: input.recorded_by ?? "Suami",
                 mutations: [
-                    { coaId: toCoa.id, debit: input.amount, credit: 0, note: "Tabungan bertambah" },
+                    { coaId: toCoa.id, debit: input.amount, credit: 0, note: "Saldo bertambah" },
                     { coaId: fromCoa.id, debit: 0, credit: input.amount, note: `Dari ${fromCoa.name}` },
+                ],
+            }),
+        );
+
+        return { journal_id: journalId, amount: input.amount };
+    },
+
+    async transferInternalAllowance(input: {
+        from_coa_id: string;
+        to_coa_id: string;
+        amount: number;
+        journal_date: string;
+        description?: string;
+        recorded_by_user_id?: string;
+    }) {
+        if (input.from_coa_id === input.to_coa_id) {
+            throw new BadRequestError("Source and destination wallet must differ");
+        }
+
+        const coas = await accountingDb
+            .select()
+            .from(accountingCoas)
+            .where(inArray(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
+
+        const fromCoa = coas.find((c) => c.id === input.from_coa_id);
+        const toCoa = coas.find((c) => c.id === input.to_coa_id);
+
+        if (!fromCoa || fromCoa.type !== "ASSET" || !toCoa || toCoa.type !== "ASSET") {
+            throw new BadRequestError("Allowance transfer must be between ASSET wallets");
+        }
+
+        const periodKey = toPeriodKey(input.journal_date);
+        const journalId = await accountingDb.transaction((tx) =>
+            insertBalancedJournal(tx, {
+                journalDate: input.journal_date,
+                referenceType: "INTERNAL_ALLOWANCE",
+                periodKey,
+                description: input.description?.trim() || `Nafkah / Tunjangan ke ${toCoa.name}`,
+                recordedBy: null,
+                mutations: [
+                    { coaId: toCoa.id, debit: input.amount, credit: 0, note: "Internal allowance received" },
+                    { coaId: fromCoa.id, debit: 0, credit: input.amount, note: `Allowance sent from ${fromCoa.name}` },
                 ],
             }),
         );

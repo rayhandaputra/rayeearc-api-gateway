@@ -13,7 +13,14 @@ import { formatPeriodKey } from "./ledger.helper";
 import { salaryService } from "./salary.service";
 
 export const dashboardService = {
-    async getDashboard(year?: number, month?: number, view: "month" | "week" = "month") {
+    async getDashboard(
+        year?: number,
+        month?: number,
+        view: "month" | "week" = "month",
+        scope: "family" | "person" = "family",
+        userId?: string,
+        familyCode = "FAM_RAYHAN",
+    ) {
         const now = new Date();
         const targetYear = year ?? now.getFullYear();
         const targetMonth = month ?? now.getMonth() + 1;
@@ -25,55 +32,64 @@ export const dashboardService = {
         // 2. Hot Money (Credit Card) strictly separated
         const hotMoney = await creditCardService.getHotMoneySummary();
 
-        // 3. Load COAs (with recursive budget metadata), Groups, All-time Asset/Debt balances, and Period Ledger
-        const [coas, categoryBudgets, groups, balanceRows, periodRows, recentJournals] = await Promise.all([
-            accountingDb
-                .select()
-                .from(accountingCoas)
-                .where(eq(accountingCoas.isActive, true)),
-            categoryService.listCategories({ year: targetYear, month: targetMonth }),
-            accountingDb.select().from(accountingGroups),
-            accountingDb
-                .select({
-                    coaId: accountingLedgerMutations.coaId,
-                    debit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
-                    credit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`,
-                })
-                .from(accountingLedgerMutations)
-                .groupBy(accountingLedgerMutations.coaId),
-            accountingDb
-                .select({
-                    journalId: accountingLedgerJournals.id,
-                    journalDate: accountingLedgerJournals.journalDate,
-                    referenceType: accountingLedgerJournals.referenceType,
-                    description: accountingLedgerJournals.description,
-                    recordedBy: accountingLedgerJournals.recordedBy,
-                    coaId: accountingLedgerMutations.coaId,
-                    debit: accountingLedgerMutations.debit,
-                    credit: accountingLedgerMutations.credit,
-                })
-                .from(accountingLedgerJournals)
-                .innerJoin(
-                    accountingLedgerMutations,
-                    eq(accountingLedgerMutations.journalId, accountingLedgerJournals.id),
-                )
-                .where(eq(accountingLedgerJournals.periodKey, periodKey))
-                .orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn)),
-            accountingDb
-                .select({
-                    id: accountingLedgerJournals.id,
-                    journalDate: accountingLedgerJournals.journalDate,
-                    referenceType: accountingLedgerJournals.referenceType,
-                    description: accountingLedgerJournals.description,
-                    recordedBy: accountingLedgerJournals.recordedBy,
-                })
-                .from(accountingLedgerJournals)
-                .where(eq(accountingLedgerJournals.periodKey, periodKey))
-                .orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn))
-                .limit(20),
-        ]);
+        // 3. Load COAs (with recursive budget metadata), Family Members, Groups, All-time Asset/Debt balances, and Period Ledger
+        const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals] =
+            await Promise.all([
+                accountingDb
+                    .select()
+                    .from(accountingCoas)
+                    .where(eq(accountingCoas.isActive, true)),
+                categoryService.listCategories({ year: targetYear, month: targetMonth }),
+                import("./auth.service").then((m) => m.authService.listFamilyMembers(familyCode)),
+                accountingDb.select().from(accountingGroups),
+                accountingDb
+                    .select({
+                        coaId: accountingLedgerMutations.coaId,
+                        debit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
+                        credit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`,
+                    })
+                    .from(accountingLedgerMutations)
+                    .groupBy(accountingLedgerMutations.coaId),
+                accountingDb
+                    .select({
+                        journalId: accountingLedgerJournals.id,
+                        journalDate: accountingLedgerJournals.journalDate,
+                        referenceType: accountingLedgerJournals.referenceType,
+                        description: accountingLedgerJournals.description,
+                        recordedBy: accountingLedgerJournals.recordedBy,
+                        coaId: accountingLedgerMutations.coaId,
+                        debit: accountingLedgerMutations.debit,
+                        credit: accountingLedgerMutations.credit,
+                    })
+                    .from(accountingLedgerJournals)
+                    .innerJoin(
+                        accountingLedgerMutations,
+                        eq(accountingLedgerMutations.journalId, accountingLedgerJournals.id),
+                    )
+                    .where(eq(accountingLedgerJournals.periodKey, periodKey))
+                    .orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn)),
+                accountingDb
+                    .select({
+                        id: accountingLedgerJournals.id,
+                        journalDate: accountingLedgerJournals.journalDate,
+                        referenceType: accountingLedgerJournals.referenceType,
+                        description: accountingLedgerJournals.description,
+                        recordedBy: accountingLedgerJournals.recordedBy,
+                    })
+                    .from(accountingLedgerJournals)
+                    .where(eq(accountingLedgerJournals.periodKey, periodKey))
+                    .orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn))
+                    .limit(20),
+            ]);
 
+        const isPersonScope = scope === "person" && Boolean(userId);
         const coaMap = new Map(coas.map((c) => [c.id, c]));
+        const isCoaInScope = (coaId: string) => {
+            if (!isPersonScope) return true;
+            const c = coaMap.get(coaId);
+            if (!c) return false;
+            return c.fundHolderUserId === userId;
+        };
         const allocatedPocketIds = new Set(
             categoryBudgets
                 .filter(
@@ -91,7 +107,7 @@ export const dashboardService = {
         // All-time Net Worth & Savings & Internal Debt
         let totalAssetBalance = 0;
         for (const c of coas) {
-            if (c.type === "ASSET") {
+            if (c.type === "ASSET" && (!isPersonScope || c.fundHolderUserId === userId)) {
                 const bal = balanceMap.get(c.id);
                 totalAssetBalance += (bal?.debit ?? 0) - (bal?.credit ?? 0);
             }
@@ -107,7 +123,11 @@ export const dashboardService = {
 
         // Net Worth = SUM(ASSET) - SUM(LIABILITY used: internal debt + CC used_balance)
         // Hot Money available_credit_limit is NEVER included.
-        const netWorth = totalAssetBalance - (totalRemainingDebt + hotMoney.used_balance);
+        const includeCcInNetWorth = !isPersonScope || isCoaInScope(ACCOUNTING_COA_IDS.CREDIT_CARD);
+        const netWorth =
+            totalAssetBalance -
+            ((isPersonScope ? 0 : totalRemainingDebt) +
+                (includeCcInNetWorth ? hotMoney.used_balance : 0));
 
         // Period Income & Spending & Category Breakdown
         const incomeBreakdownMap = new Map<string, number>();
@@ -118,10 +138,31 @@ export const dashboardService = {
         let periodPaidBills = 0;
         let periodPaidInstallments = 0;
         let periodSavingsTransferred = 0;
+        let internalAllowanceIn = 0;
+        let internalAllowanceOut = 0;
 
         for (const row of periodRows) {
             const coa = coaMap.get(row.coaId);
             if (!coa) continue;
+
+            // Internal Allowance (Nafkah): cancels out at family level, affects personal Safe-to-Spend
+            if (row.referenceType === "INTERNAL_ALLOWANCE") {
+                if (isPersonScope && coa.fundHolderUserId === userId) {
+                    if (row.debit > 0) {
+                        internalAllowanceIn += row.debit;
+                        incomeBreakdownMap.set(
+                            "Dana Masuk Internal (Nafkah)",
+                            (incomeBreakdownMap.get("Dana Masuk Internal (Nafkah)") ?? 0) + row.debit,
+                        );
+                    }
+                    if (row.credit > 0) {
+                        internalAllowanceOut += row.credit;
+                    }
+                }
+                continue;
+            }
+
+            if (isPersonScope && !isCoaInScope(row.coaId)) continue;
 
             if (coa.type === "INCOME" && row.credit > 0) {
                 periodPostedIncome += row.credit;
@@ -163,11 +204,14 @@ export const dashboardService = {
             }
         }
 
-        // If PKWTT salary is PROJECTED (before 28th), include in projected income breakdown
-        let totalIncome = periodPostedIncome;
-        if (salary.status === "PROJECTED" && salary.amount > 0) {
+        // If PKWTT salary is PROJECTED (before 28th), include for family or payroll holder
+        const payrollHolder = coaMap.get(ACCOUNTING_COA_IDS.BANK_PAYROLL)?.fundHolderUserId;
+        const includeSalaryProjection = !isPersonScope || payrollHolder === userId;
+        let totalIncome = periodPostedIncome + internalAllowanceIn;
+        if (includeSalaryProjection && salary.status === "PROJECTED" && salary.amount > 0) {
             totalIncome += salary.amount;
-            const salaryCoaName = coaMap.get(ACCOUNTING_COA_IDS.SALARY_PKWTT)?.name ?? "Gaji Tetap (PKWTT)";
+            const salaryCoaName =
+                coaMap.get(ACCOUNTING_COA_IDS.SALARY_PKWTT)?.name ?? "Gaji Tetap (PKWTT)";
             incomeBreakdownMap.set(salaryCoaName, salary.amount);
         }
 
@@ -243,7 +287,12 @@ export const dashboardService = {
         }
 
         const totalExpenseBudget = categoryBudgets
-            .filter((c) => c.type === "EXPENSE" && !c.parent_id)
+            .filter(
+                (c) =>
+                    c.type === "EXPENSE" &&
+                    !c.parent_id &&
+                    (!isPersonScope || c.fund_holder_user_id === userId),
+            )
             .reduce((sum, c) => sum + c.effective_budget, 0);
 
         const totalBills = unpaidBillsTotal + periodPaidBills;
@@ -253,10 +302,16 @@ export const dashboardService = {
             periodSpending -
             totalBills -
             totalInstallments -
-            periodSavingsTransferred;
+            periodSavingsTransferred -
+            internalAllowanceOut;
 
         const totalSavingsTarget = categoryBudgets
-            .filter((c) => c.type === "ASSET" && !c.parent_id)
+            .filter(
+                (c) =>
+                    c.type === "ASSET" &&
+                    !c.parent_id &&
+                    (!isPersonScope || c.fund_holder_user_id === userId),
+            )
             .reduce((sum, c) => sum + c.effective_budget, 0);
         const remainingSavingsTarget = Math.max(0, totalSavingsTarget - periodSavingsTransferred);
         const savingsProgressPercent =
@@ -288,6 +343,8 @@ export const dashboardService = {
 
         return {
             period: { year: targetYear, month: targetMonth, period_key: periodKey, view },
+            scope: { mode: scope, user_id: userId ?? null, family_code: familyCode },
+            family_members: familyMembers,
             salary,
             summary: {
                 safe_to_spend: safeToSpend,
@@ -296,6 +353,9 @@ export const dashboardService = {
                 total_bills: totalBills,
                 total_installments: totalInstallments,
                 total_savings_transferred: periodSavingsTransferred,
+                internal_allowance_in: internalAllowanceIn,
+                internal_allowance_out: internalAllowanceOut,
+                total_liquid_assets: totalAssetBalance,
                 total_savings_balance: totalSavingsBalance,
                 total_remaining_debt: totalRemainingDebt,
                 total_external_debt: totalExternalDebt,
@@ -336,6 +396,11 @@ export const dashboardService = {
                 is_parent: c.is_parent,
                 monthly_budget: c.monthly_budget,
                 effective_budget: c.effective_budget,
+                actual_spent: c.actual_spent,
+                fund_holder_user_id: c.fund_holder_user_id,
+                fund_holder_name: c.fund_holder_name,
+                fund_holder_label: c.fund_holder_label,
+                is_family_budget: c.is_family_budget,
             })),
         };
     },

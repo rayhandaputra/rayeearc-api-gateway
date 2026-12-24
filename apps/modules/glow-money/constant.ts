@@ -37,6 +37,32 @@ export const DashboardQuerySchema = z.object({
     year: z.coerce.number().int().min(2020).max(2100).optional(),
     month: z.coerce.number().int().min(1).max(12).optional(),
     view: z.enum(["month", "week"]).optional().default("month"),
+    scope: z.enum(["family", "person"]).optional().default("family"),
+    user_id: z.string().max(26).optional(),
+    family_code: z.string().max(32).optional().default("FAM_RAYHAN"),
+});
+
+export const LoginSchema = z.object({
+    email: z.string().email(),
+    password: z.string().min(1),
+});
+
+export const AllowanceTransferSchema = z.object({
+    from_coa_id: z.string().min(1).max(26),
+    to_coa_id: z.string().min(1).max(26),
+    amount: z.number().int().positive(),
+    journal_date: DateSchema,
+    description: z.string().max(500).optional(),
+    recorded_by_user_id: z.string().max(26).optional(),
+});
+
+export const TvFamilyHealthQuerySchema = z.object({
+    family_code: z.string().max(32).optional().default("FAM_RAYHAN"),
+    pin: z.string().max(16).optional(),
+    mode: z.enum(["family", "person"]).optional().default("family"),
+    user_id: z.string().max(26).optional(),
+    year: z.coerce.number().int().min(2020).max(2100).optional(),
+    month: z.coerce.number().int().min(1).max(12).optional(),
 });
 
 export const SalaryTimelineQuerySchema = z.object({
@@ -177,6 +203,8 @@ export const CreateCategorySchema = z.object({
     color_hex: z.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#6B7280"),
     sort_order: z.number().int().default(0),
     code: z.string().min(1).max(32).optional(),
+    fund_holder_user_id: z.string().min(1).max(26).nullable().optional(),
+    is_family_budget: z.boolean().optional().default(false),
 });
 
 export const UpdateCategorySchema = z.object({
@@ -186,6 +214,8 @@ export const UpdateCategorySchema = z.object({
     color_hex: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
     sort_order: z.number().int().optional(),
     is_active: z.boolean().optional(),
+    fund_holder_user_id: z.string().min(1).max(26).nullable().optional(),
+    is_family_budget: z.boolean().optional(),
 });
 
 export const CategoryIdParamSchema = z.object({

@@ -10,10 +10,15 @@ import {
     executeCreditCardRollover,
     getBills,
     getDashboard,
+    getMe,
     getSalaryTimeline,
+    getTvFamilyHealth,
     listCategories,
+    loginUser,
+    logoutUser,
     payBill,
     payInstallment,
+    transferInternalAllowance,
     transferToSavings,
     updateBill,
     updateCategory,
@@ -21,6 +26,9 @@ import {
 } from "./handler";
 
 export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
+    r.post("/auth/login", loginUser);
+    r.post("/auth/logout", logoutUser);
+    r.get("/auth/me", getMe);
     r.get("/dashboard", getDashboard);
     r.get("/salary/timeline", getSalaryTimeline);
     r.post("/salary/schedules", upsertSalarySchedule);
@@ -39,4 +47,6 @@ export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
     r.patch("/categories/:id", updateCategory);
     r.delete("/categories/:id", deleteCategory);
     r.post("/savings/transfer", transferToSavings);
+    r.post("/allowances/nafkah", transferInternalAllowance);
+    r.get("/tv/family-health", getTvFamilyHealth);
 });

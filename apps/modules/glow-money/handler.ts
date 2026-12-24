@@ -1,5 +1,6 @@
 import { defineEndpoint, HttpStatusCode } from "../../builder";
 import {
+    AllowanceTransferSchema,
     BillIdParamSchema,
     BillsQuerySchema,
     BorrowSavingsSchema,
@@ -11,24 +12,81 @@ import {
     CreateIncomeSchema,
     CreditCardRolloverSchema,
     DashboardQuerySchema,
+    LoginSchema,
     PayBillSchema,
     PayInstallmentSchema,
     SalaryTimelineQuerySchema,
     SavingsTransferSchema,
+    TvFamilyHealthQuerySchema,
     UpdateBillOrInstallmentSchema,
     UpdateCategorySchema,
     UpsertSalaryScheduleSchema,
 } from "./constant";
+import { authService } from "./auth.service";
 import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
 import { debtService } from "./debt.service";
 import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
+import { tvService } from "./tv.service";
 
 export const getDashboard = defineEndpoint({
     query: DashboardQuerySchema,
-    run: ({ query }) => dashboardService.getDashboard(query.year, query.month, query.view),
+    run: ({ query }) =>
+        dashboardService.getDashboard(
+            query.year,
+            query.month,
+            query.view,
+            query.scope,
+            query.user_id,
+            query.family_code,
+        ),
+});
+
+export const loginUser = defineEndpoint({
+    body: LoginSchema,
+    run: async ({ c, body }) => {
+        const result = await authService.login(body.email, body.password);
+        c.header(
+            "Set-Cookie",
+            `rayeearc_session=${result.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`,
+        );
+        return result;
+    },
+});
+
+export const logoutUser = defineEndpoint({
+    run: async ({ c }) => {
+        c.header("Set-Cookie", "rayeearc_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+        return { logged_out: true };
+    },
+});
+
+export const getMe = defineEndpoint({
+    run: ({ c }) => {
+        const cookie = c.req.header("cookie") ?? "";
+        const match = cookie.match(/rayeearc_session=([^;]+)/);
+        return authService.me(match?.[1] ?? null);
+    },
+});
+
+export const transferInternalAllowance = defineEndpoint({
+    body: AllowanceTransferSchema,
+    status: HttpStatusCode.CREATED,
+    run: ({ body }) => transactionService.transferInternalAllowance(body),
+});
+
+export const getTvFamilyHealth = defineEndpoint({
+    query: TvFamilyHealthQuerySchema,
+    run: ({ query }) =>
+        tvService.getFamilyHealth({
+            familyCode: query.family_code,
+            mode: query.mode,
+            userId: query.user_id,
+            year: query.year,
+            month: query.month,
+        }),
 });
 
 export const getSalaryTimeline = defineEndpoint({

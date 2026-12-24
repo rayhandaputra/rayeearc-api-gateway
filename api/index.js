@@ -13,6 +13,368 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
+// apps/builder/http-status.ts
+var HttpStatusCode, http_status_default;
+var init_http_status = __esm({
+  "apps/builder/http-status.ts"() {
+    "use strict";
+    HttpStatusCode = /* @__PURE__ */ ((HttpStatusCode2) => {
+      HttpStatusCode2[HttpStatusCode2["CONTINUE"] = 100] = "CONTINUE";
+      HttpStatusCode2[HttpStatusCode2["SWITCHING_PROTOCOLS"] = 101] = "SWITCHING_PROTOCOLS";
+      HttpStatusCode2[HttpStatusCode2["PROCESSING"] = 102] = "PROCESSING";
+      HttpStatusCode2[HttpStatusCode2["OK"] = 200] = "OK";
+      HttpStatusCode2[HttpStatusCode2["CREATED"] = 201] = "CREATED";
+      HttpStatusCode2[HttpStatusCode2["ACCEPTED"] = 202] = "ACCEPTED";
+      HttpStatusCode2[HttpStatusCode2["NON_AUTHORITATIVE_INFORMATION"] = 203] = "NON_AUTHORITATIVE_INFORMATION";
+      HttpStatusCode2[HttpStatusCode2["NO_CONTENT"] = 204] = "NO_CONTENT";
+      HttpStatusCode2[HttpStatusCode2["RESET_CONTENT"] = 205] = "RESET_CONTENT";
+      HttpStatusCode2[HttpStatusCode2["PARTIAL_CONTENT"] = 206] = "PARTIAL_CONTENT";
+      HttpStatusCode2[HttpStatusCode2["MULTI_STATUS"] = 207] = "MULTI_STATUS";
+      HttpStatusCode2[HttpStatusCode2["ALREADY_REPORTED"] = 208] = "ALREADY_REPORTED";
+      HttpStatusCode2[HttpStatusCode2["IM_USED"] = 226] = "IM_USED";
+      HttpStatusCode2[HttpStatusCode2["MULTIPLE_CHOICES"] = 300] = "MULTIPLE_CHOICES";
+      HttpStatusCode2[HttpStatusCode2["MOVED_PERMANENTLY"] = 301] = "MOVED_PERMANENTLY";
+      HttpStatusCode2[HttpStatusCode2["FOUND"] = 302] = "FOUND";
+      HttpStatusCode2[HttpStatusCode2["SEE_OTHER"] = 303] = "SEE_OTHER";
+      HttpStatusCode2[HttpStatusCode2["NOT_MODIFIED"] = 304] = "NOT_MODIFIED";
+      HttpStatusCode2[HttpStatusCode2["USE_PROXY"] = 305] = "USE_PROXY";
+      HttpStatusCode2[HttpStatusCode2["SWITCH_PROXY"] = 306] = "SWITCH_PROXY";
+      HttpStatusCode2[HttpStatusCode2["TEMPORARY_REDIRECT"] = 307] = "TEMPORARY_REDIRECT";
+      HttpStatusCode2[HttpStatusCode2["PERMANENT_REDIRECT"] = 308] = "PERMANENT_REDIRECT";
+      HttpStatusCode2[HttpStatusCode2["BAD_REQUEST"] = 400] = "BAD_REQUEST";
+      HttpStatusCode2[HttpStatusCode2["UNAUTHORIZED"] = 401] = "UNAUTHORIZED";
+      HttpStatusCode2[HttpStatusCode2["PAYMENT_REQUIRED"] = 402] = "PAYMENT_REQUIRED";
+      HttpStatusCode2[HttpStatusCode2["FORBIDDEN"] = 403] = "FORBIDDEN";
+      HttpStatusCode2[HttpStatusCode2["NOT_FOUND"] = 404] = "NOT_FOUND";
+      HttpStatusCode2[HttpStatusCode2["METHOD_NOT_ALLOWED"] = 405] = "METHOD_NOT_ALLOWED";
+      HttpStatusCode2[HttpStatusCode2["NOT_ACCEPTABLE"] = 406] = "NOT_ACCEPTABLE";
+      HttpStatusCode2[HttpStatusCode2["PROXY_AUTHENTICATION_REQUIRED"] = 407] = "PROXY_AUTHENTICATION_REQUIRED";
+      HttpStatusCode2[HttpStatusCode2["REQUEST_TIMEOUT"] = 408] = "REQUEST_TIMEOUT";
+      HttpStatusCode2[HttpStatusCode2["CONFLICT"] = 409] = "CONFLICT";
+      HttpStatusCode2[HttpStatusCode2["GONE"] = 410] = "GONE";
+      HttpStatusCode2[HttpStatusCode2["LENGTH_REQUIRED"] = 411] = "LENGTH_REQUIRED";
+      HttpStatusCode2[HttpStatusCode2["PRECONDITION_FAILED"] = 412] = "PRECONDITION_FAILED";
+      HttpStatusCode2[HttpStatusCode2["PAYLOAD_TOO_LARGE"] = 413] = "PAYLOAD_TOO_LARGE";
+      HttpStatusCode2[HttpStatusCode2["URI_TOO_LONG"] = 414] = "URI_TOO_LONG";
+      HttpStatusCode2[HttpStatusCode2["UNSUPPORTED_MEDIA_TYPE"] = 415] = "UNSUPPORTED_MEDIA_TYPE";
+      HttpStatusCode2[HttpStatusCode2["RANGE_NOT_SATISFIABLE"] = 416] = "RANGE_NOT_SATISFIABLE";
+      HttpStatusCode2[HttpStatusCode2["EXPECTATION_FAILED"] = 417] = "EXPECTATION_FAILED";
+      HttpStatusCode2[HttpStatusCode2["I_AM_A_TEAPOT"] = 418] = "I_AM_A_TEAPOT";
+      HttpStatusCode2[HttpStatusCode2["MISDIRECTED_REQUEST"] = 421] = "MISDIRECTED_REQUEST";
+      HttpStatusCode2[HttpStatusCode2["UNPROCESSABLE_ENTITY"] = 422] = "UNPROCESSABLE_ENTITY";
+      HttpStatusCode2[HttpStatusCode2["LOCKED"] = 423] = "LOCKED";
+      HttpStatusCode2[HttpStatusCode2["FAILED_DEPENDENCY"] = 424] = "FAILED_DEPENDENCY";
+      HttpStatusCode2[HttpStatusCode2["UPGRADE_REQUIRED"] = 426] = "UPGRADE_REQUIRED";
+      HttpStatusCode2[HttpStatusCode2["PRECONDITION_REQUIRED"] = 428] = "PRECONDITION_REQUIRED";
+      HttpStatusCode2[HttpStatusCode2["TOO_MANY_REQUESTS"] = 429] = "TOO_MANY_REQUESTS";
+      HttpStatusCode2[HttpStatusCode2["REQUEST_HEADER_FIELDS_TOO_LARGE"] = 431] = "REQUEST_HEADER_FIELDS_TOO_LARGE";
+      HttpStatusCode2[HttpStatusCode2["UNAVAILABLE_FOR_LEGAL_REASONS"] = 451] = "UNAVAILABLE_FOR_LEGAL_REASONS";
+      HttpStatusCode2[HttpStatusCode2["INTERNAL_SERVER_ERROR"] = 500] = "INTERNAL_SERVER_ERROR";
+      HttpStatusCode2[HttpStatusCode2["NOT_IMPLEMENTED"] = 501] = "NOT_IMPLEMENTED";
+      HttpStatusCode2[HttpStatusCode2["BAD_GATEWAY"] = 502] = "BAD_GATEWAY";
+      HttpStatusCode2[HttpStatusCode2["SERVICE_UNAVAILABLE"] = 503] = "SERVICE_UNAVAILABLE";
+      HttpStatusCode2[HttpStatusCode2["GATEWAY_TIMEOUT"] = 504] = "GATEWAY_TIMEOUT";
+      HttpStatusCode2[HttpStatusCode2["HTTP_VERSION_NOT_SUPPORTED"] = 505] = "HTTP_VERSION_NOT_SUPPORTED";
+      HttpStatusCode2[HttpStatusCode2["VARIANT_ALSO_NEGOTIATES"] = 506] = "VARIANT_ALSO_NEGOTIATES";
+      HttpStatusCode2[HttpStatusCode2["INSUFFICIENT_STORAGE"] = 507] = "INSUFFICIENT_STORAGE";
+      HttpStatusCode2[HttpStatusCode2["LOOP_DETECTED"] = 508] = "LOOP_DETECTED";
+      HttpStatusCode2[HttpStatusCode2["NOT_EXTENDED"] = 510] = "NOT_EXTENDED";
+      HttpStatusCode2[HttpStatusCode2["NETWORK_AUTHENTICATION_REQUIRED"] = 511] = "NETWORK_AUTHENTICATION_REQUIRED";
+      return HttpStatusCode2;
+    })(HttpStatusCode || {});
+    http_status_default = HttpStatusCode;
+  }
+});
+
+// apps/builder/errors.ts
+var AppError, BadRequestError, UnauthorizedError, ForbiddenError, NotFoundError, ConflictError;
+var init_errors = __esm({
+  "apps/builder/errors.ts"() {
+    "use strict";
+    init_http_status();
+    AppError = class extends Error {
+      statusCode;
+      details;
+      constructor(message, statusCode = http_status_default.BAD_REQUEST, details) {
+        super(message);
+        this.name = this.constructor.name;
+        this.statusCode = statusCode;
+        this.details = details;
+      }
+    };
+    BadRequestError = class extends AppError {
+      constructor(message = "Bad request", details) {
+        super(message, http_status_default.BAD_REQUEST, details);
+      }
+    };
+    UnauthorizedError = class extends AppError {
+      constructor(message = "Unauthorized", details) {
+        super(message, http_status_default.UNAUTHORIZED, details);
+      }
+    };
+    ForbiddenError = class extends AppError {
+      constructor(message = "Forbidden", details) {
+        super(message, http_status_default.FORBIDDEN, details);
+      }
+    };
+    NotFoundError = class extends AppError {
+      constructor(message = "Resource not found", details) {
+        super(message, http_status_default.NOT_FOUND, details);
+      }
+    };
+    ConflictError = class extends AppError {
+      constructor(message = "Conflict", details) {
+        super(message, http_status_default.CONFLICT, details);
+      }
+    };
+  }
+});
+
+// apps/config/index.ts
+var envSource, env, CONFIG;
+var init_config = __esm({
+  "apps/config/index.ts"() {
+    "use strict";
+    envSource = typeof Bun !== "undefined" ? Bun.env : process.env;
+    env = envSource.ENV || envSource.NODE_ENV || "development";
+    CONFIG = {
+      port: Number(envSource.PORT || 3109),
+      env,
+      isProduction: env === "production",
+      corsOrigin: envSource.CORS_ORIGIN?.trim() || "*",
+      version: {
+        code: envSource.VERSION_CODE || "1",
+        name: envSource.VERSION_NAME || "0.0.1"
+      }
+    };
+  }
+});
+
+// apps/builder/response.ts
+var buildResponse, ok, fail, escapeHtml, formatWibDate, extractErrorDetails, ErrorCatch;
+var init_response = __esm({
+  "apps/builder/response.ts"() {
+    "use strict";
+    init_config();
+    buildResponse = ({
+      status = "success",
+      error_message = null,
+      data = null,
+      meta
+    }) => {
+      const payload = {
+        status,
+        error_message,
+        data,
+        version: CONFIG.version
+      };
+      if (meta) payload.meta = meta;
+      return payload;
+    };
+    ok = (data, meta) => buildResponse({ status: "success", data, meta });
+    fail = (error_message, details) => buildResponse({
+      status: "error",
+      error_message,
+      data: details ?? null
+    });
+    escapeHtml = (text3) => text3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    formatWibDate = (date2 = /* @__PURE__ */ new Date()) => {
+      const wib = new Date(date2.getTime() + 7 * 60 * 60 * 1e3);
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${wib.getUTCFullYear()}-${pad(wib.getUTCMonth() + 1)}-${pad(wib.getUTCDate())} ${pad(wib.getUTCHours())}:${pad(wib.getUTCMinutes())}:${pad(wib.getUTCSeconds())}`;
+    };
+    extractErrorDetails = (error) => {
+      if (error instanceof Error) {
+        return {
+          message: error.message || error.name || "Tidak diketahui",
+          stack: error.stack ?? ""
+        };
+      }
+      if (typeof error === "string") {
+        return { message: error || "Tidak diketahui", stack: "" };
+      }
+      try {
+        return { message: JSON.stringify(error) || "Tidak diketahui", stack: "" };
+      } catch {
+        return { message: "Tidak diketahui", stack: "" };
+      }
+    };
+    ErrorCatch = async ({
+      error,
+      code,
+      path,
+      method
+    }) => {
+      const prefix = method && path ? `[${method} ${path}]` : "[API]";
+      console.error(`${prefix} Error ${code}:`, error);
+      const envSource2 = typeof Bun !== "undefined" ? Bun.env : process.env;
+      const botToken = envSource2.TELEGRAM_BOT_TOKEN?.trim();
+      const chatId = envSource2.TELEGRAM_CHAT_ID?.trim();
+      if (!botToken || !chatId) return;
+      try {
+        const dateLog = formatWibDate();
+        const { message, stack } = extractErrorDetails(error);
+        let telegramMessage = `<b>\u{1F6A8} ERROR ALERT</b>
+`;
+        telegramMessage += `\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501
+`;
+        telegramMessage += `\u{1F4F1} <b>App Name:</b> <code>RAYEEARC API GATEWAY</code>
+`;
+        telegramMessage += `\u{1F310} <b>Env:</b> <code>${escapeHtml(CONFIG.env || "development")}</code>
+`;
+        telegramMessage += `\u{1F552} <b>Time:</b> <code>${dateLog}</code>
+`;
+        telegramMessage += `\u{1F522} <b>Code:</b> <code>${code}</code>
+`;
+        if (method || path) {
+          telegramMessage += `\u{1F517} <b>Endpoint:</b> <code>${escapeHtml(`${method ?? ""} ${path ?? ""}`.trim())}</code>
+`;
+        }
+        telegramMessage += `\u274C <b>Message:</b> <code>${escapeHtml(message)}</code>
+`;
+        if (stack) {
+          const trimmedStack = stack.length > 2500 ? `${stack.slice(0, 2500)}...` : stack;
+          telegramMessage += `\u{1F4E6} <b>Payload Data:</b>
+<pre>${escapeHtml(trimmedStack)}</pre>
+`;
+        }
+        telegramMessage += `\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501`;
+        const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: chatId,
+            text: telegramMessage,
+            parse_mode: "HTML"
+          })
+        });
+        if (!res.ok) {
+          console.error("Telegram send error:", res.status, await res.text().catch(() => ""));
+        }
+      } catch (err) {
+        console.error("Telegram send error:", err instanceof Error ? err.message : err);
+      }
+    };
+  }
+});
+
+// apps/builder/endpoint.ts
+import { ZodError } from "zod";
+var isApiEnvelope, checkPermission, handleEndpointError, defineEndpoint;
+var init_endpoint = __esm({
+  "apps/builder/endpoint.ts"() {
+    "use strict";
+    init_errors();
+    init_http_status();
+    init_response();
+    isApiEnvelope = (val) => typeof val === "object" && val !== null && "status" in val && "version" in val && "data" in val;
+    checkPermission = (user, required) => {
+      if (!required) return;
+      const needed = Array.isArray(required) ? required : [required];
+      const owned = user?.permissions ?? [];
+      const allowed = needed.some((perm) => owned.includes(perm));
+      if (!allowed) {
+        throw new ForbiddenError("Insufficient permissions");
+      }
+    };
+    handleEndpointError = async (c, error) => {
+      if (error instanceof ZodError) {
+        return c.json(
+          fail("Validation error", error.flatten()),
+          http_status_default.BAD_REQUEST
+        );
+      }
+      if (error instanceof AppError) {
+        return c.json(
+          fail(error.message, error.details),
+          error.statusCode
+        );
+      }
+      await ErrorCatch({
+        error,
+        code: http_status_default.INTERNAL_SERVER_ERROR,
+        method: c.req.method,
+        path: c.req.path
+      });
+      return c.json(
+        fail("Internal server error"),
+        http_status_default.INTERNAL_SERVER_ERROR
+      );
+    };
+    defineEndpoint = (config2) => {
+      return async (c) => {
+        try {
+          const user = c.get("user") ?? null;
+          checkPermission(user, config2.can);
+          let parsedBody = void 0;
+          if (config2.body) {
+            let rawBody;
+            try {
+              rawBody = await c.req.json();
+            } catch {
+              throw new BadRequestError("Invalid JSON request body");
+            }
+            parsedBody = config2.body.parse(rawBody);
+          }
+          const rawQuery = c.req.query();
+          const parsedQuery = config2.query ? config2.query.parse(rawQuery) : rawQuery;
+          const rawParams = c.req.param();
+          const parsedParams = config2.params ? config2.params.parse(rawParams) : rawParams;
+          const result = await config2.run({
+            c,
+            body: parsedBody,
+            query: parsedQuery,
+            params: parsedParams,
+            user
+          });
+          const status = config2.status ?? http_status_default.OK;
+          const payload = isApiEnvelope(result) ? result : ok(result);
+          return c.json(payload, status);
+        } catch (error) {
+          return handleEndpointError(c, error);
+        }
+      };
+    };
+  }
+});
+
+// apps/builder/router.ts
+import { Hono } from "hono";
+var defineModuleRoutes;
+var init_router = __esm({
+  "apps/builder/router.ts"() {
+    "use strict";
+    defineModuleRoutes = (prefix, register, middlewares = []) => {
+      const router = new Hono();
+      for (const mw of middlewares) {
+        router.use("*", mw);
+      }
+      register(router);
+      return { prefix, router };
+    };
+  }
+});
+
+// apps/builder/query.ts
+var init_query = __esm({
+  "apps/builder/query.ts"() {
+    "use strict";
+  }
+});
+
+// apps/builder/index.ts
+var init_builder = __esm({
+  "apps/builder/index.ts"() {
+    "use strict";
+    init_endpoint();
+    init_router();
+    init_response();
+    init_query();
+    init_errors();
+    init_http_status();
+  }
+});
+
 // apps/config/databases.ts
 function resolveMainDatabaseConfig(envVars = getEnvSource()) {
   const env3 = envVars.ENV || envVars.NODE_ENV || "development";
@@ -80,7 +442,8 @@ __export(accounting_schema_exports, {
   accountingCoas: () => accountingCoas,
   accountingGroups: () => accountingGroups,
   accountingLedgerJournals: () => accountingLedgerJournals,
-  accountingLedgerMutations: () => accountingLedgerMutations
+  accountingLedgerMutations: () => accountingLedgerMutations,
+  users: () => users
 });
 import { sql as sql4 } from "drizzle-orm";
 import {
@@ -97,10 +460,27 @@ import {
   uniqueIndex,
   varchar
 } from "drizzle-orm/pg-core";
-var accountingGroups, accountingCoas, accountingLedgerJournals, accountingLedgerMutations;
+var users, accountingGroups, accountingCoas, accountingLedgerJournals, accountingLedgerMutations;
 var init_accounting_schema = __esm({
   "apps/core/database/accounting-schema.ts"() {
     "use strict";
+    users = pgTable(
+      "users",
+      {
+        id: varchar("id", { length: 26 }).primaryKey(),
+        email: varchar("email", { length: 255 }).notNull().unique(),
+        passwordHash: text2("password_hash").notNull(),
+        name: varchar("name", { length: 120 }).notNull(),
+        memberLabel: varchar("member_label", { length: 64 }).default("Member").notNull(),
+        familyCode: varchar("family_code", { length: 32 }).notNull(),
+        isFamilyAdmin: boolean("is_family_admin").default(false).notNull(),
+        tvPin: varchar("tv_pin", { length: 16 }),
+        isActive: boolean("is_active").default(true).notNull(),
+        createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull(),
+        modifiedOn: timestamp2("modified_on", { withTimezone: true }).defaultNow().notNull()
+      },
+      (t) => [index2("idx_users_family_code").on(t.familyCode, t.isActive)]
+    );
     accountingGroups = pgTable("accounting_groups", {
       id: varchar("id", { length: 26 }).primaryKey(),
       code: varchar("code", { length: 64 }).notNull().unique(),
@@ -124,13 +504,20 @@ var init_accounting_schema = __esm({
         monthlyBudget: bigint("monthly_budget", { mode: "number" }).default(0).notNull(),
         colorHex: varchar("color_hex", { length: 16 }).default("#6B7280").notNull(),
         sortOrder: integer("sort_order").default(0).notNull(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        fundHolderUserId: varchar("fund_holder_user_id", { length: 26 }).references(
+          () => users.id,
+          { onDelete: "set null" }
+        ),
+        isFamilyBudget: boolean("is_family_budget").default(false).notNull(),
         isActive: boolean("is_active").default(true).notNull(),
         createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull(),
         modifiedOn: timestamp2("modified_on", { withTimezone: true }).defaultNow().notNull()
       },
       (t) => [
         index2("idx_accounting_coas_group").on(t.groupId, t.isActive),
-        index2("idx_accounting_coas_parent").on(t.parentId, t.isActive, t.sortOrder)
+        index2("idx_accounting_coas_parent").on(t.parentId, t.isActive, t.sortOrder),
+        index2("idx_accounting_coas_holder").on(t.familyCode, t.fundHolderUserId, t.isActive)
       ]
     );
     accountingLedgerJournals = pgTable(
@@ -143,11 +530,17 @@ var init_accounting_schema = __esm({
         periodKey: char("period_key", { length: 7 }).notNull(),
         description: text2("description").default("").notNull(),
         recordedBy: varchar("recorded_by", { length: 32 }),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        recordedByUserId: varchar("recorded_by_user_id", { length: 26 }).references(
+          () => users.id,
+          { onDelete: "set null" }
+        ),
         createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull()
       },
       (t) => [
         uniqueIndex("uq_auto_salary_period").on(t.referenceType, t.periodKey).where(sql4`reference_type = 'AUTO_SALARY'`),
-        index2("idx_accounting_journals_period").on(t.periodKey, t.journalDate)
+        index2("idx_accounting_journals_period").on(t.periodKey, t.journalDate),
+        index2("idx_accounting_journals_family_period").on(t.familyCode, t.periodKey, t.journalDate)
       ]
     );
     accountingLedgerMutations = pgTable(
@@ -175,7 +568,8 @@ __export(accounting_db_exports, {
   accountingDb: () => accountingDb,
   accountingGroups: () => accountingGroups,
   accountingLedgerJournals: () => accountingLedgerJournals,
-  accountingLedgerMutations: () => accountingLedgerMutations
+  accountingLedgerMutations: () => accountingLedgerMutations,
+  users: () => users
 });
 import { drizzle as drizzle2 } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
@@ -202,309 +596,117 @@ var init_accounting_db = __esm({
   }
 });
 
+// apps/modules/glow-money/auth.service.ts
+var auth_service_exports = {};
+__export(auth_service_exports, {
+  authService: () => authService,
+  verifySessionToken: () => verifySessionToken
+});
+import { createHmac, timingSafeEqual } from "crypto";
+import { and as and2, asc, eq as eq2 } from "drizzle-orm";
+function signToken(payload) {
+  const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = createHmac("sha256", SESSION_SECRET).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+function verifySessionToken(token) {
+  if (!token || !token.includes(".")) return null;
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+  const expected = createHmac("sha256", SESSION_SECRET).update(body).digest("base64url");
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+    if (parsed.exp < Date.now()) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+var SESSION_SECRET, authService;
+var init_auth_service = __esm({
+  "apps/modules/glow-money/auth.service.ts"() {
+    "use strict";
+    init_builder();
+    init_accounting_db();
+    SESSION_SECRET = (typeof Bun !== "undefined" ? Bun.env.AUTH_SECRET : process.env.AUTH_SECRET) || "rayeearc-family-finance-dev-secret";
+    authService = {
+      async login(email, password) {
+        const [user] = await accountingDb.select().from(users).where(and2(eq2(users.email, email.trim().toLowerCase()), eq2(users.isActive, true)));
+        if (!user) {
+          throw new UnauthorizedError("Invalid email or password");
+        }
+        const valid = await Bun.password.verify(password, user.passwordHash);
+        if (!valid) {
+          throw new UnauthorizedError("Invalid email or password");
+        }
+        const payload = {
+          user_id: user.id,
+          family_code: user.familyCode,
+          name: user.name,
+          member_label: user.memberLabel,
+          is_family_admin: user.isFamilyAdmin,
+          exp: Date.now() + 1e3 * 60 * 60 * 24 * 30
+          // 30 days
+        };
+        const token = signToken(payload);
+        const members = await this.listFamilyMembers(user.familyCode);
+        return {
+          token,
+          user: {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            member_label: user.memberLabel,
+            family_code: user.familyCode,
+            is_family_admin: user.isFamilyAdmin
+          },
+          family_members: members
+        };
+      },
+      async listFamilyMembers(familyCode) {
+        const rows = await accountingDb.select({
+          id: users.id,
+          name: users.name,
+          member_label: users.memberLabel,
+          is_family_admin: users.isFamilyAdmin
+        }).from(users).where(and2(eq2(users.familyCode, familyCode), eq2(users.isActive, true))).orderBy(asc(users.createdOn));
+        return rows;
+      },
+      async me(token) {
+        const session = verifySessionToken(token);
+        if (!session) {
+          return { authenticated: false, user: null, family_members: [] };
+        }
+        const members = await this.listFamilyMembers(session.family_code);
+        return {
+          authenticated: true,
+          user: {
+            id: session.user_id,
+            name: session.name,
+            member_label: session.member_label,
+            family_code: session.family_code,
+            is_family_admin: session.is_family_admin
+          },
+          family_members: members
+        };
+      }
+    };
+  }
+});
+
 // apps/vercel.ts
 import { handle } from "hono/vercel";
 
 // app.ts
 import { Hono as Hono2 } from "hono";
 
-// apps/builder/endpoint.ts
-import { ZodError } from "zod";
-
-// apps/builder/http-status.ts
-var HttpStatusCode = /* @__PURE__ */ ((HttpStatusCode2) => {
-  HttpStatusCode2[HttpStatusCode2["CONTINUE"] = 100] = "CONTINUE";
-  HttpStatusCode2[HttpStatusCode2["SWITCHING_PROTOCOLS"] = 101] = "SWITCHING_PROTOCOLS";
-  HttpStatusCode2[HttpStatusCode2["PROCESSING"] = 102] = "PROCESSING";
-  HttpStatusCode2[HttpStatusCode2["OK"] = 200] = "OK";
-  HttpStatusCode2[HttpStatusCode2["CREATED"] = 201] = "CREATED";
-  HttpStatusCode2[HttpStatusCode2["ACCEPTED"] = 202] = "ACCEPTED";
-  HttpStatusCode2[HttpStatusCode2["NON_AUTHORITATIVE_INFORMATION"] = 203] = "NON_AUTHORITATIVE_INFORMATION";
-  HttpStatusCode2[HttpStatusCode2["NO_CONTENT"] = 204] = "NO_CONTENT";
-  HttpStatusCode2[HttpStatusCode2["RESET_CONTENT"] = 205] = "RESET_CONTENT";
-  HttpStatusCode2[HttpStatusCode2["PARTIAL_CONTENT"] = 206] = "PARTIAL_CONTENT";
-  HttpStatusCode2[HttpStatusCode2["MULTI_STATUS"] = 207] = "MULTI_STATUS";
-  HttpStatusCode2[HttpStatusCode2["ALREADY_REPORTED"] = 208] = "ALREADY_REPORTED";
-  HttpStatusCode2[HttpStatusCode2["IM_USED"] = 226] = "IM_USED";
-  HttpStatusCode2[HttpStatusCode2["MULTIPLE_CHOICES"] = 300] = "MULTIPLE_CHOICES";
-  HttpStatusCode2[HttpStatusCode2["MOVED_PERMANENTLY"] = 301] = "MOVED_PERMANENTLY";
-  HttpStatusCode2[HttpStatusCode2["FOUND"] = 302] = "FOUND";
-  HttpStatusCode2[HttpStatusCode2["SEE_OTHER"] = 303] = "SEE_OTHER";
-  HttpStatusCode2[HttpStatusCode2["NOT_MODIFIED"] = 304] = "NOT_MODIFIED";
-  HttpStatusCode2[HttpStatusCode2["USE_PROXY"] = 305] = "USE_PROXY";
-  HttpStatusCode2[HttpStatusCode2["SWITCH_PROXY"] = 306] = "SWITCH_PROXY";
-  HttpStatusCode2[HttpStatusCode2["TEMPORARY_REDIRECT"] = 307] = "TEMPORARY_REDIRECT";
-  HttpStatusCode2[HttpStatusCode2["PERMANENT_REDIRECT"] = 308] = "PERMANENT_REDIRECT";
-  HttpStatusCode2[HttpStatusCode2["BAD_REQUEST"] = 400] = "BAD_REQUEST";
-  HttpStatusCode2[HttpStatusCode2["UNAUTHORIZED"] = 401] = "UNAUTHORIZED";
-  HttpStatusCode2[HttpStatusCode2["PAYMENT_REQUIRED"] = 402] = "PAYMENT_REQUIRED";
-  HttpStatusCode2[HttpStatusCode2["FORBIDDEN"] = 403] = "FORBIDDEN";
-  HttpStatusCode2[HttpStatusCode2["NOT_FOUND"] = 404] = "NOT_FOUND";
-  HttpStatusCode2[HttpStatusCode2["METHOD_NOT_ALLOWED"] = 405] = "METHOD_NOT_ALLOWED";
-  HttpStatusCode2[HttpStatusCode2["NOT_ACCEPTABLE"] = 406] = "NOT_ACCEPTABLE";
-  HttpStatusCode2[HttpStatusCode2["PROXY_AUTHENTICATION_REQUIRED"] = 407] = "PROXY_AUTHENTICATION_REQUIRED";
-  HttpStatusCode2[HttpStatusCode2["REQUEST_TIMEOUT"] = 408] = "REQUEST_TIMEOUT";
-  HttpStatusCode2[HttpStatusCode2["CONFLICT"] = 409] = "CONFLICT";
-  HttpStatusCode2[HttpStatusCode2["GONE"] = 410] = "GONE";
-  HttpStatusCode2[HttpStatusCode2["LENGTH_REQUIRED"] = 411] = "LENGTH_REQUIRED";
-  HttpStatusCode2[HttpStatusCode2["PRECONDITION_FAILED"] = 412] = "PRECONDITION_FAILED";
-  HttpStatusCode2[HttpStatusCode2["PAYLOAD_TOO_LARGE"] = 413] = "PAYLOAD_TOO_LARGE";
-  HttpStatusCode2[HttpStatusCode2["URI_TOO_LONG"] = 414] = "URI_TOO_LONG";
-  HttpStatusCode2[HttpStatusCode2["UNSUPPORTED_MEDIA_TYPE"] = 415] = "UNSUPPORTED_MEDIA_TYPE";
-  HttpStatusCode2[HttpStatusCode2["RANGE_NOT_SATISFIABLE"] = 416] = "RANGE_NOT_SATISFIABLE";
-  HttpStatusCode2[HttpStatusCode2["EXPECTATION_FAILED"] = 417] = "EXPECTATION_FAILED";
-  HttpStatusCode2[HttpStatusCode2["I_AM_A_TEAPOT"] = 418] = "I_AM_A_TEAPOT";
-  HttpStatusCode2[HttpStatusCode2["MISDIRECTED_REQUEST"] = 421] = "MISDIRECTED_REQUEST";
-  HttpStatusCode2[HttpStatusCode2["UNPROCESSABLE_ENTITY"] = 422] = "UNPROCESSABLE_ENTITY";
-  HttpStatusCode2[HttpStatusCode2["LOCKED"] = 423] = "LOCKED";
-  HttpStatusCode2[HttpStatusCode2["FAILED_DEPENDENCY"] = 424] = "FAILED_DEPENDENCY";
-  HttpStatusCode2[HttpStatusCode2["UPGRADE_REQUIRED"] = 426] = "UPGRADE_REQUIRED";
-  HttpStatusCode2[HttpStatusCode2["PRECONDITION_REQUIRED"] = 428] = "PRECONDITION_REQUIRED";
-  HttpStatusCode2[HttpStatusCode2["TOO_MANY_REQUESTS"] = 429] = "TOO_MANY_REQUESTS";
-  HttpStatusCode2[HttpStatusCode2["REQUEST_HEADER_FIELDS_TOO_LARGE"] = 431] = "REQUEST_HEADER_FIELDS_TOO_LARGE";
-  HttpStatusCode2[HttpStatusCode2["UNAVAILABLE_FOR_LEGAL_REASONS"] = 451] = "UNAVAILABLE_FOR_LEGAL_REASONS";
-  HttpStatusCode2[HttpStatusCode2["INTERNAL_SERVER_ERROR"] = 500] = "INTERNAL_SERVER_ERROR";
-  HttpStatusCode2[HttpStatusCode2["NOT_IMPLEMENTED"] = 501] = "NOT_IMPLEMENTED";
-  HttpStatusCode2[HttpStatusCode2["BAD_GATEWAY"] = 502] = "BAD_GATEWAY";
-  HttpStatusCode2[HttpStatusCode2["SERVICE_UNAVAILABLE"] = 503] = "SERVICE_UNAVAILABLE";
-  HttpStatusCode2[HttpStatusCode2["GATEWAY_TIMEOUT"] = 504] = "GATEWAY_TIMEOUT";
-  HttpStatusCode2[HttpStatusCode2["HTTP_VERSION_NOT_SUPPORTED"] = 505] = "HTTP_VERSION_NOT_SUPPORTED";
-  HttpStatusCode2[HttpStatusCode2["VARIANT_ALSO_NEGOTIATES"] = 506] = "VARIANT_ALSO_NEGOTIATES";
-  HttpStatusCode2[HttpStatusCode2["INSUFFICIENT_STORAGE"] = 507] = "INSUFFICIENT_STORAGE";
-  HttpStatusCode2[HttpStatusCode2["LOOP_DETECTED"] = 508] = "LOOP_DETECTED";
-  HttpStatusCode2[HttpStatusCode2["NOT_EXTENDED"] = 510] = "NOT_EXTENDED";
-  HttpStatusCode2[HttpStatusCode2["NETWORK_AUTHENTICATION_REQUIRED"] = 511] = "NETWORK_AUTHENTICATION_REQUIRED";
-  return HttpStatusCode2;
-})(HttpStatusCode || {});
-var http_status_default = HttpStatusCode;
-
-// apps/builder/errors.ts
-var AppError = class extends Error {
-  statusCode;
-  details;
-  constructor(message, statusCode = http_status_default.BAD_REQUEST, details) {
-    super(message);
-    this.name = this.constructor.name;
-    this.statusCode = statusCode;
-    this.details = details;
-  }
-};
-var BadRequestError = class extends AppError {
-  constructor(message = "Bad request", details) {
-    super(message, http_status_default.BAD_REQUEST, details);
-  }
-};
-var ForbiddenError = class extends AppError {
-  constructor(message = "Forbidden", details) {
-    super(message, http_status_default.FORBIDDEN, details);
-  }
-};
-var NotFoundError = class extends AppError {
-  constructor(message = "Resource not found", details) {
-    super(message, http_status_default.NOT_FOUND, details);
-  }
-};
-var ConflictError = class extends AppError {
-  constructor(message = "Conflict", details) {
-    super(message, http_status_default.CONFLICT, details);
-  }
-};
-
-// apps/config/index.ts
-var envSource = typeof Bun !== "undefined" ? Bun.env : process.env;
-var env = envSource.ENV || envSource.NODE_ENV || "development";
-var CONFIG = {
-  port: Number(envSource.PORT || 3109),
-  env,
-  isProduction: env === "production",
-  corsOrigin: envSource.CORS_ORIGIN?.trim() || "*",
-  version: {
-    code: envSource.VERSION_CODE || "1",
-    name: envSource.VERSION_NAME || "0.0.1"
-  }
-};
-
-// apps/builder/response.ts
-var buildResponse = ({
-  status = "success",
-  error_message = null,
-  data = null,
-  meta
-}) => {
-  const payload = {
-    status,
-    error_message,
-    data,
-    version: CONFIG.version
-  };
-  if (meta) payload.meta = meta;
-  return payload;
-};
-var ok = (data, meta) => buildResponse({ status: "success", data, meta });
-var fail = (error_message, details) => buildResponse({
-  status: "error",
-  error_message,
-  data: details ?? null
-});
-var escapeHtml = (text3) => text3.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-var formatWibDate = (date2 = /* @__PURE__ */ new Date()) => {
-  const wib = new Date(date2.getTime() + 7 * 60 * 60 * 1e3);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${wib.getUTCFullYear()}-${pad(wib.getUTCMonth() + 1)}-${pad(wib.getUTCDate())} ${pad(wib.getUTCHours())}:${pad(wib.getUTCMinutes())}:${pad(wib.getUTCSeconds())}`;
-};
-var extractErrorDetails = (error) => {
-  if (error instanceof Error) {
-    return {
-      message: error.message || error.name || "Tidak diketahui",
-      stack: error.stack ?? ""
-    };
-  }
-  if (typeof error === "string") {
-    return { message: error || "Tidak diketahui", stack: "" };
-  }
-  try {
-    return { message: JSON.stringify(error) || "Tidak diketahui", stack: "" };
-  } catch {
-    return { message: "Tidak diketahui", stack: "" };
-  }
-};
-var ErrorCatch = async ({
-  error,
-  code,
-  path,
-  method
-}) => {
-  const prefix = method && path ? `[${method} ${path}]` : "[API]";
-  console.error(`${prefix} Error ${code}:`, error);
-  const envSource2 = typeof Bun !== "undefined" ? Bun.env : process.env;
-  const botToken = envSource2.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = envSource2.TELEGRAM_CHAT_ID?.trim();
-  if (!botToken || !chatId) return;
-  try {
-    const dateLog = formatWibDate();
-    const { message, stack } = extractErrorDetails(error);
-    let telegramMessage = `<b>\u{1F6A8} ERROR ALERT</b>
-`;
-    telegramMessage += `\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501
-`;
-    telegramMessage += `\u{1F4F1} <b>App Name:</b> <code>RAYEEARC API GATEWAY</code>
-`;
-    telegramMessage += `\u{1F310} <b>Env:</b> <code>${escapeHtml(CONFIG.env || "development")}</code>
-`;
-    telegramMessage += `\u{1F552} <b>Time:</b> <code>${dateLog}</code>
-`;
-    telegramMessage += `\u{1F522} <b>Code:</b> <code>${code}</code>
-`;
-    if (method || path) {
-      telegramMessage += `\u{1F517} <b>Endpoint:</b> <code>${escapeHtml(`${method ?? ""} ${path ?? ""}`.trim())}</code>
-`;
-    }
-    telegramMessage += `\u274C <b>Message:</b> <code>${escapeHtml(message)}</code>
-`;
-    if (stack) {
-      const trimmedStack = stack.length > 2500 ? `${stack.slice(0, 2500)}...` : stack;
-      telegramMessage += `\u{1F4E6} <b>Payload Data:</b>
-<pre>${escapeHtml(trimmedStack)}</pre>
-`;
-    }
-    telegramMessage += `\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501`;
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: telegramMessage,
-        parse_mode: "HTML"
-      })
-    });
-    if (!res.ok) {
-      console.error("Telegram send error:", res.status, await res.text().catch(() => ""));
-    }
-  } catch (err) {
-    console.error("Telegram send error:", err instanceof Error ? err.message : err);
-  }
-};
-
-// apps/builder/endpoint.ts
-var isApiEnvelope = (val) => typeof val === "object" && val !== null && "status" in val && "version" in val && "data" in val;
-var checkPermission = (user, required) => {
-  if (!required) return;
-  const needed = Array.isArray(required) ? required : [required];
-  const owned = user?.permissions ?? [];
-  const allowed = needed.some((perm) => owned.includes(perm));
-  if (!allowed) {
-    throw new ForbiddenError("Insufficient permissions");
-  }
-};
-var handleEndpointError = async (c, error) => {
-  if (error instanceof ZodError) {
-    return c.json(
-      fail("Validation error", error.flatten()),
-      http_status_default.BAD_REQUEST
-    );
-  }
-  if (error instanceof AppError) {
-    return c.json(
-      fail(error.message, error.details),
-      error.statusCode
-    );
-  }
-  await ErrorCatch({
-    error,
-    code: http_status_default.INTERNAL_SERVER_ERROR,
-    method: c.req.method,
-    path: c.req.path
-  });
-  return c.json(
-    fail("Internal server error"),
-    http_status_default.INTERNAL_SERVER_ERROR
-  );
-};
-var defineEndpoint = (config2) => {
-  return async (c) => {
-    try {
-      const user = c.get("user") ?? null;
-      checkPermission(user, config2.can);
-      let parsedBody = void 0;
-      if (config2.body) {
-        let rawBody;
-        try {
-          rawBody = await c.req.json();
-        } catch {
-          throw new BadRequestError("Invalid JSON request body");
-        }
-        parsedBody = config2.body.parse(rawBody);
-      }
-      const rawQuery = c.req.query();
-      const parsedQuery = config2.query ? config2.query.parse(rawQuery) : rawQuery;
-      const rawParams = c.req.param();
-      const parsedParams = config2.params ? config2.params.parse(rawParams) : rawParams;
-      const result = await config2.run({
-        c,
-        body: parsedBody,
-        query: parsedQuery,
-        params: parsedParams,
-        user
-      });
-      const status = config2.status ?? http_status_default.OK;
-      const payload = isApiEnvelope(result) ? result : ok(result);
-      return c.json(payload, status);
-    } catch (error) {
-      return handleEndpointError(c, error);
-    }
-  };
-};
-
-// apps/builder/router.ts
-import { Hono } from "hono";
-var defineModuleRoutes = (prefix, register, middlewares = []) => {
-  const router = new Hono();
-  for (const mw of middlewares) {
-    router.use("*", mw);
-  }
-  register(router);
-  return { prefix, router };
-};
+// apps/router/index.ts
+init_builder();
 
 // apps/config/ai.ts
 var env2 = typeof Bun !== "undefined" ? Bun.env : process.env;
@@ -516,6 +718,7 @@ var AI_CONFIG = {
 
 // apps/core/database/connection.ts
 init_databases();
+init_config();
 import { Sequelize } from "sequelize";
 import * as pg from "pg";
 var dbOptions = {
@@ -723,6 +926,7 @@ var baseModelOptions = (sequelize, tableName) => ({
 });
 
 // apps/core/middlewares/index.ts
+init_config();
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 var allowedOrigins = CONFIG.corsOrigin.split(",").map((o) => o.trim()).filter(Boolean);
@@ -754,6 +958,12 @@ var coreMiddlewares = () => [
     maxAge: 600
   })
 ];
+
+// apps/modules/agent/routes.ts
+init_builder();
+
+// apps/modules/agent/handler.ts
+init_builder();
 
 // apps/modules/agent/constant.ts
 import { z } from "zod";
@@ -1035,6 +1245,9 @@ var agentRoutes = defineModuleRoutes("/agent", (r) => {
   r.post("/chat", chatWithAgent);
 });
 
+// apps/modules/glow-calendar/routes.ts
+init_builder();
+
 // apps/modules/glow-calendar/constant.ts
 import { z as z3 } from "zod";
 var GLOW_CALENDAR_PREFIX = "/glow/calendar";
@@ -1052,7 +1265,11 @@ var IdParamSchema = z3.object({
   id: z3.string().min(1).max(26)
 });
 
+// apps/modules/glow-calendar/handler.ts
+init_builder();
+
 // apps/shared/crud.ts
+init_builder();
 var updateRecordById = async (model, id, patch, label) => {
   const row = await model.findByPk(id);
   if (!row) throw new NotFoundError(`${label} not found`);
@@ -1127,6 +1344,9 @@ var glowCalendarRoutes = defineModuleRoutes(GLOW_CALENDAR_PREFIX, (r) => {
   r.delete("/events/:id", deleteCalendarEvent);
 });
 
+// apps/modules/glow-fitness/routes.ts
+init_builder();
+
 // apps/modules/glow-fitness/constant.ts
 import { z as z4 } from "zod";
 var GLOW_FITNESS_PREFIX = "/glow/fitness";
@@ -1147,6 +1367,9 @@ var UpdateWorkoutSchema = z4.object({
 var IdParamSchema2 = z4.object({
   id: z4.string().min(1).max(26)
 });
+
+// apps/modules/glow-fitness/handler.ts
+init_builder();
 
 // apps/modules/glow-fitness/model.ts
 import { DataTypes as DataTypes3, Model as Model3 } from "sequelize";
@@ -1215,6 +1438,9 @@ var glowFitnessRoutes = defineModuleRoutes(GLOW_FITNESS_PREFIX, (r) => {
   r.delete("/workouts/:id", deleteWorkout);
 });
 
+// apps/modules/glow-groceries/routes.ts
+init_builder();
+
 // apps/modules/glow-groceries/constant.ts
 import { z as z5 } from "zod";
 var GLOW_GROCERIES_PREFIX = "/glow/groceries";
@@ -1242,6 +1468,12 @@ var UpsertMealPlanSchema = z5.object({
 var IdParamSchema3 = z5.object({
   id: z5.string().min(1).max(26)
 });
+
+// apps/modules/glow-groceries/handler.ts
+init_builder();
+
+// apps/modules/glow-groceries/service.ts
+init_builder();
 
 // apps/modules/glow-groceries/model.ts
 import { DataTypes as DataTypes4, Model as Model4 } from "sequelize";
@@ -1392,6 +1624,12 @@ var glowGroceriesRoutes = defineModuleRoutes(GLOW_GROCERIES_PREFIX, (r) => {
   r.put("/meals", upsertMealPlan);
 });
 
+// apps/modules/glow-money/routes.ts
+init_builder();
+
+// apps/modules/glow-money/handler.ts
+init_builder();
+
 // apps/modules/glow-money/constant.ts
 import { z as z6 } from "zod";
 var ACCOUNTING_GROUP_IDS = {
@@ -1427,7 +1665,30 @@ var RecordedBySchema = z6.enum(["Suami", "Istri"]).optional();
 var DashboardQuerySchema = z6.object({
   year: z6.coerce.number().int().min(2020).max(2100).optional(),
   month: z6.coerce.number().int().min(1).max(12).optional(),
-  view: z6.enum(["month", "week"]).optional().default("month")
+  view: z6.enum(["month", "week"]).optional().default("month"),
+  scope: z6.enum(["family", "person"]).optional().default("family"),
+  user_id: z6.string().max(26).optional(),
+  family_code: z6.string().max(32).optional().default("FAM_RAYHAN")
+});
+var LoginSchema = z6.object({
+  email: z6.string().email(),
+  password: z6.string().min(1)
+});
+var AllowanceTransferSchema = z6.object({
+  from_coa_id: z6.string().min(1).max(26),
+  to_coa_id: z6.string().min(1).max(26),
+  amount: z6.number().int().positive(),
+  journal_date: DateSchema,
+  description: z6.string().max(500).optional(),
+  recorded_by_user_id: z6.string().max(26).optional()
+});
+var TvFamilyHealthQuerySchema = z6.object({
+  family_code: z6.string().max(32).optional().default("FAM_RAYHAN"),
+  pin: z6.string().max(16).optional(),
+  mode: z6.enum(["family", "person"]).optional().default("family"),
+  user_id: z6.string().max(26).optional(),
+  year: z6.coerce.number().int().min(2020).max(2100).optional(),
+  month: z6.coerce.number().int().min(1).max(12).optional()
 });
 var SalaryTimelineQuerySchema = z6.object({
   from: PeriodKeySchema,
@@ -1550,7 +1811,9 @@ var CreateCategorySchema = z6.object({
   monthly_budget: z6.number().int().min(0).default(0),
   color_hex: z6.string().regex(/^#[0-9A-Fa-f]{6}$/).default("#6B7280"),
   sort_order: z6.number().int().default(0),
-  code: z6.string().min(1).max(32).optional()
+  code: z6.string().min(1).max(32).optional(),
+  fund_holder_user_id: z6.string().min(1).max(26).nullable().optional(),
+  is_family_budget: z6.boolean().optional().default(false)
 });
 var UpdateCategorySchema = z6.object({
   name: z6.string().min(1).max(255).optional(),
@@ -1558,20 +1821,27 @@ var UpdateCategorySchema = z6.object({
   monthly_budget: z6.number().int().min(0).optional(),
   color_hex: z6.string().regex(/^#[0-9A-Fa-f]{6}$/).optional(),
   sort_order: z6.number().int().optional(),
-  is_active: z6.boolean().optional()
+  is_active: z6.boolean().optional(),
+  fund_holder_user_id: z6.string().min(1).max(26).nullable().optional(),
+  is_family_budget: z6.boolean().optional()
 });
 var CategoryIdParamSchema = z6.object({
   id: z6.string().min(1).max(26)
 });
 
+// apps/modules/glow-money/handler.ts
+init_auth_service();
+
 // apps/modules/glow-money/category.service.ts
-import { asc, eq as eq2, sql as sql5 } from "drizzle-orm";
-import { ulid as ulid3 } from "ulid";
+init_builder();
 init_accounting_db();
+import { asc as asc2, eq as eq3, sql as sql5 } from "drizzle-orm";
+import { ulid as ulid3 } from "ulid";
 
 // apps/modules/glow-money/ledger.helper.ts
-import { ulid as ulid2 } from "ulid";
+init_builder();
 init_accounting_db();
+import { ulid as ulid2 } from "ulid";
 var toPeriodKey = (dateStr) => dateStr.slice(0, 7);
 var formatPeriodKey = (year, month) => `${year}-${String(month).padStart(2, "0")}`;
 async function insertBalancedJournal(tx, input) {
@@ -1622,22 +1892,24 @@ var categoryService = {
       params.year ?? now.getFullYear(),
       params.month ?? now.getMonth() + 1
     );
-    const [allActiveCoas, periodSums, allTimeAssetSums] = await Promise.all([
-      accountingDb.select().from(accountingCoas).where(eq2(accountingCoas.isActive, true)).orderBy(asc(accountingCoas.sortOrder), asc(accountingCoas.code)),
+    const [allActiveCoas, periodSums, allTimeAssetSums, familyUsers] = await Promise.all([
+      accountingDb.select().from(accountingCoas).where(eq3(accountingCoas.isActive, true)).orderBy(asc2(accountingCoas.sortOrder), asc2(accountingCoas.code)),
       accountingDb.select({
         coaId: accountingLedgerMutations.coaId,
         debit: sql5`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
         credit: sql5`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
       }).from(accountingLedgerMutations).innerJoin(
         accountingLedgerJournals,
-        eq2(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
-      ).where(eq2(accountingLedgerJournals.periodKey, periodKey)).groupBy(accountingLedgerMutations.coaId),
+        eq3(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
+      ).where(eq3(accountingLedgerJournals.periodKey, periodKey)).groupBy(accountingLedgerMutations.coaId),
       accountingDb.select({
         coaId: accountingLedgerMutations.coaId,
         debit: sql5`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
         credit: sql5`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
-      }).from(accountingLedgerMutations).groupBy(accountingLedgerMutations.coaId)
+      }).from(accountingLedgerMutations).groupBy(accountingLedgerMutations.coaId),
+      accountingDb.select().from(users).where(eq3(users.isActive, true))
     ]);
+    const userMap = new Map(familyUsers.map((u) => [u.id, u]));
     const coaMap = new Map(allActiveCoas.map((c) => [c.id, c]));
     const childrenMap = /* @__PURE__ */ new Map();
     for (const c of allActiveCoas) {
@@ -1699,6 +1971,7 @@ var categoryService = {
       const children = childrenMap.get(c.id) ?? [];
       const effectiveBudget = computeEffectiveBudget(c.id);
       const actualSpent = computeEffectiveSpent(c.id);
+      const holder = c.fundHolderUserId ? userMap.get(c.fundHolderUserId) ?? null : null;
       return {
         id: c.id,
         group_id: c.groupId,
@@ -1713,7 +1986,11 @@ var categoryService = {
         effective_budget: effectiveBudget,
         actual_spent: actualSpent,
         remaining_budget: effectiveBudget - actualSpent,
-        is_parent: children.length > 0
+        is_parent: children.length > 0,
+        fund_holder_user_id: c.fundHolderUserId ?? null,
+        fund_holder_name: holder ? holder.name : null,
+        fund_holder_label: holder ? holder.memberLabel : null,
+        is_family_budget: c.isFamilyBudget
       };
     });
   },
@@ -1721,7 +1998,7 @@ var categoryService = {
     const defaultGroupId = input.type === "EXPENSE" ? ACCOUNTING_GROUP_IDS.EXPENSE_LIFESTYLE : input.type === "ASSET" ? ACCOUNTING_GROUP_IDS.LIQUID_ASSETS : ACCOUNTING_GROUP_IDS.EXTRA_INCOME;
     const groupId = input.group_id ?? defaultGroupId;
     if (input.parent_id) {
-      const [parent] = await accountingDb.select().from(accountingCoas).where(eq2(accountingCoas.id, input.parent_id));
+      const [parent] = await accountingDb.select().from(accountingCoas).where(eq3(accountingCoas.id, input.parent_id));
       if (!parent || !parent.isActive) {
         throw new NotFoundError("Parent category not found");
       }
@@ -1743,6 +2020,8 @@ var categoryService = {
       monthlyBudget: input.monthly_budget,
       colorHex: input.color_hex,
       sortOrder: input.sort_order,
+      fundHolderUserId: input.fund_holder_user_id ?? null,
+      isFamilyBudget: input.is_family_budget ?? false,
       isActive: true
     }).returning();
     return created;
@@ -1782,32 +2061,35 @@ var categoryService = {
       ...patch.color_hex !== void 0 ? { colorHex: patch.color_hex } : {},
       ...patch.sort_order !== void 0 ? { sortOrder: patch.sort_order } : {},
       ...patch.is_active !== void 0 ? { isActive: patch.is_active } : {},
+      ...patch.fund_holder_user_id !== void 0 ? { fundHolderUserId: patch.fund_holder_user_id } : {},
+      ...patch.is_family_budget !== void 0 ? { isFamilyBudget: patch.is_family_budget } : {},
       modifiedOn: /* @__PURE__ */ new Date()
-    }).where(eq2(accountingCoas.id, id)).returning();
+    }).where(eq3(accountingCoas.id, id)).returning();
     return updated;
   },
   async deleteCategory(id) {
-    const [target] = await accountingDb.select().from(accountingCoas).where(eq2(accountingCoas.id, id));
+    const [target] = await accountingDb.select().from(accountingCoas).where(eq3(accountingCoas.id, id));
     if (!target) {
       throw new NotFoundError("Category not found");
     }
-    await accountingDb.update(accountingCoas).set({ isActive: false, modifiedOn: /* @__PURE__ */ new Date() }).where(eq2(accountingCoas.id, id));
+    await accountingDb.update(accountingCoas).set({ isActive: false, modifiedOn: /* @__PURE__ */ new Date() }).where(eq3(accountingCoas.id, id));
     return { id, is_active: false };
   }
 };
 
 // apps/modules/glow-money/credit-card.service.ts
-import { eq as eq3, sql as sql6 } from "drizzle-orm";
+init_builder();
 init_accounting_db();
+import { eq as eq4, sql as sql6 } from "drizzle-orm";
 var creditCardService = {
   async getHotMoneySummary() {
-    const [group] = await accountingDb.select().from(accountingGroups).where(eq3(accountingGroups.id, ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT));
+    const [group] = await accountingDb.select().from(accountingGroups).where(eq4(accountingGroups.id, ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT));
     if (!group) {
       throw new NotFoundError("CREDIT_CARD_LIMIT group not found");
     }
     const [balanceRow] = await accountingDb.select({
       used: sql6`COALESCE(SUM(${accountingLedgerMutations.credit} - ${accountingLedgerMutations.debit}), 0)::bigint`
-    }).from(accountingLedgerMutations).where(eq3(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.CREDIT_CARD));
+    }).from(accountingLedgerMutations).where(eq4(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.CREDIT_CARD));
     const totalLimit = group.meta.total_credit_limit ?? 1e7;
     const usedBalance = Math.max(0, Number(balanceRow?.used ?? 0));
     const availableLimit = Math.max(0, totalLimit - usedBalance);
@@ -1882,12 +2164,13 @@ var creditCardService = {
 
 // apps/modules/glow-money/dashboard.service.ts
 init_accounting_db();
-import { desc as desc2, eq as eq5, sql as sql7 } from "drizzle-orm";
+import { desc as desc2, eq as eq6, sql as sql7 } from "drizzle-orm";
 
 // apps/modules/glow-money/salary.service.ts
-import { and as and2, eq as eq4, gte, lte } from "drizzle-orm";
-import { ulid as ulid4 } from "ulid";
+init_builder();
 init_accounting_db();
+import { and as and3, eq as eq5, gte, lte } from "drizzle-orm";
+import { ulid as ulid4 } from "ulid";
 var MONTH_NAMES_ID = [
   "Jan",
   "Feb",
@@ -1941,7 +2224,7 @@ var salaryService = {
   async ensureSalaryPosted(year, month) {
     const periodKey = formatPeriodKey(year, month);
     const prevYearKey = formatPeriodKey(year - 1, month);
-    const [group] = await accountingDb.select().from(accountingGroups).where(eq4(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+    const [group] = await accountingDb.select().from(accountingGroups).where(eq5(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
     if (!group) {
       throw new NotFoundError("FIXED_SALARY_PKWTT group not found");
     }
@@ -1951,13 +2234,13 @@ var salaryService = {
     const prevYearAmount = resolveScheduledAmount(schedules, prevYearKey);
     const deltaFromPrevYear = prevYearAmount > 0 ? scheduledAmount - prevYearAmount : 0;
     const [existing] = await accountingDb.select().from(accountingLedgerJournals).where(
-      and2(
-        eq4(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
-        eq4(accountingLedgerJournals.periodKey, periodKey)
+      and3(
+        eq5(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+        eq5(accountingLedgerJournals.periodKey, periodKey)
       )
     );
     if (existing) {
-      const muts = await accountingDb.select().from(accountingLedgerMutations).where(eq4(accountingLedgerMutations.journalId, existing.id));
+      const muts = await accountingDb.select().from(accountingLedgerMutations).where(eq5(accountingLedgerMutations.journalId, existing.id));
       const postedAmount = muts.find((m) => m.coaId === ACCOUNTING_COA_IDS.SALARY_PKWTT)?.credit ?? scheduledAmount;
       return {
         period_key: periodKey,
@@ -2013,9 +2296,9 @@ var salaryService = {
         return newId;
       }
       const [raceWinner] = await tx.select({ id: accountingLedgerJournals.id }).from(accountingLedgerJournals).where(
-        and2(
-          eq4(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
-          eq4(accountingLedgerJournals.periodKey, periodKey)
+        and3(
+          eq5(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+          eq5(accountingLedgerJournals.periodKey, periodKey)
         )
       );
       return raceWinner?.id ?? null;
@@ -2033,7 +2316,7 @@ var salaryService = {
     if (from > to) {
       throw new BadRequestError("`from` period must be <= `to` period");
     }
-    const [group] = await accountingDb.select().from(accountingGroups).where(eq4(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+    const [group] = await accountingDb.select().from(accountingGroups).where(eq5(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
     const schedules = group?.meta.schedules ?? [];
     const payday = group?.meta.payday ?? 28;
     const journals = await accountingDb.select({
@@ -2041,11 +2324,11 @@ var salaryService = {
       credit: accountingLedgerMutations.credit
     }).from(accountingLedgerJournals).innerJoin(
       accountingLedgerMutations,
-      eq4(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+      eq5(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
     ).where(
-      and2(
-        eq4(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
-        eq4(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.SALARY_PKWTT),
+      and3(
+        eq5(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+        eq5(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.SALARY_PKWTT),
         gte(accountingLedgerJournals.periodKey, from),
         lte(accountingLedgerJournals.periodKey, to)
       )
@@ -2083,7 +2366,7 @@ var salaryService = {
   },
   async upsertSchedule(effectiveFrom, amount) {
     return accountingDb.transaction(async (tx) => {
-      const [group] = await tx.select().from(accountingGroups).where(eq4(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+      const [group] = await tx.select().from(accountingGroups).where(eq5(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
       if (!group) {
         throw new NotFoundError("FIXED_SALARY_PKWTT group not found");
       }
@@ -2096,7 +2379,7 @@ var salaryService = {
       await tx.update(accountingGroups).set({
         meta: { ...group.meta, schedules: updatedSchedules },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq4(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+      }).where(eq5(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
       return { schedules: updatedSchedules };
     });
   }
@@ -2104,16 +2387,17 @@ var salaryService = {
 
 // apps/modules/glow-money/dashboard.service.ts
 var dashboardService = {
-  async getDashboard(year, month, view = "month") {
+  async getDashboard(year, month, view = "month", scope = "family", userId, familyCode = "FAM_RAYHAN") {
     const now = /* @__PURE__ */ new Date();
     const targetYear = year ?? now.getFullYear();
     const targetMonth = month ?? now.getMonth() + 1;
     const periodKey = formatPeriodKey(targetYear, targetMonth);
     const salary = await salaryService.ensureSalaryPosted(targetYear, targetMonth);
     const hotMoney = await creditCardService.getHotMoneySummary();
-    const [coas, categoryBudgets, groups, balanceRows, periodRows, recentJournals] = await Promise.all([
-      accountingDb.select().from(accountingCoas).where(eq5(accountingCoas.isActive, true)),
+    const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals] = await Promise.all([
+      accountingDb.select().from(accountingCoas).where(eq6(accountingCoas.isActive, true)),
       categoryService.listCategories({ year: targetYear, month: targetMonth }),
+      Promise.resolve().then(() => (init_auth_service(), auth_service_exports)).then((m) => m.authService.listFamilyMembers(familyCode)),
       accountingDb.select().from(accountingGroups),
       accountingDb.select({
         coaId: accountingLedgerMutations.coaId,
@@ -2131,17 +2415,24 @@ var dashboardService = {
         credit: accountingLedgerMutations.credit
       }).from(accountingLedgerJournals).innerJoin(
         accountingLedgerMutations,
-        eq5(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
-      ).where(eq5(accountingLedgerJournals.periodKey, periodKey)).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)),
+        eq6(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+      ).where(eq6(accountingLedgerJournals.periodKey, periodKey)).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)),
       accountingDb.select({
         id: accountingLedgerJournals.id,
         journalDate: accountingLedgerJournals.journalDate,
         referenceType: accountingLedgerJournals.referenceType,
         description: accountingLedgerJournals.description,
         recordedBy: accountingLedgerJournals.recordedBy
-      }).from(accountingLedgerJournals).where(eq5(accountingLedgerJournals.periodKey, periodKey)).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)).limit(20)
+      }).from(accountingLedgerJournals).where(eq6(accountingLedgerJournals.periodKey, periodKey)).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)).limit(20)
     ]);
+    const isPersonScope = scope === "person" && Boolean(userId);
     const coaMap = new Map(coas.map((c) => [c.id, c]));
+    const isCoaInScope = (coaId) => {
+      if (!isPersonScope) return true;
+      const c = coaMap.get(coaId);
+      if (!c) return false;
+      return c.fundHolderUserId === userId;
+    };
     const allocatedPocketIds = new Set(
       categoryBudgets.filter(
         (c) => c.type === "ASSET" && (c.effective_budget > 0 || c.id === ACCOUNTING_COA_IDS.SAVINGS_FAMILY)
@@ -2153,7 +2444,7 @@ var dashboardService = {
     }
     let totalAssetBalance = 0;
     for (const c of coas) {
-      if (c.type === "ASSET") {
+      if (c.type === "ASSET" && (!isPersonScope || c.fundHolderUserId === userId)) {
         const bal = balanceMap.get(c.id);
         totalAssetBalance += (bal?.debit ?? 0) - (bal?.credit ?? 0);
       }
@@ -2165,7 +2456,8 @@ var dashboardService = {
       0,
       (debtBalRow?.credit ?? 0) - (debtBalRow?.debit ?? 0)
     );
-    const netWorth = totalAssetBalance - (totalRemainingDebt + hotMoney.used_balance);
+    const includeCcInNetWorth = !isPersonScope || isCoaInScope(ACCOUNTING_COA_IDS.CREDIT_CARD);
+    const netWorth = totalAssetBalance - ((isPersonScope ? 0 : totalRemainingDebt) + (includeCcInNetWorth ? hotMoney.used_balance : 0));
     const incomeBreakdownMap = /* @__PURE__ */ new Map();
     const categoryAllocMap = /* @__PURE__ */ new Map();
     let periodPostedIncome = 0;
@@ -2173,9 +2465,27 @@ var dashboardService = {
     let periodPaidBills = 0;
     let periodPaidInstallments = 0;
     let periodSavingsTransferred = 0;
+    let internalAllowanceIn = 0;
+    let internalAllowanceOut = 0;
     for (const row of periodRows) {
       const coa = coaMap.get(row.coaId);
       if (!coa) continue;
+      if (row.referenceType === "INTERNAL_ALLOWANCE") {
+        if (isPersonScope && coa.fundHolderUserId === userId) {
+          if (row.debit > 0) {
+            internalAllowanceIn += row.debit;
+            incomeBreakdownMap.set(
+              "Dana Masuk Internal (Nafkah)",
+              (incomeBreakdownMap.get("Dana Masuk Internal (Nafkah)") ?? 0) + row.debit
+            );
+          }
+          if (row.credit > 0) {
+            internalAllowanceOut += row.credit;
+          }
+        }
+        continue;
+      }
+      if (isPersonScope && !isCoaInScope(row.coaId)) continue;
       if (coa.type === "INCOME" && row.credit > 0) {
         periodPostedIncome += row.credit;
         incomeBreakdownMap.set(
@@ -2204,8 +2514,10 @@ var dashboardService = {
         periodSavingsTransferred += row.debit;
       }
     }
-    let totalIncome = periodPostedIncome;
-    if (salary.status === "PROJECTED" && salary.amount > 0) {
+    const payrollHolder = coaMap.get(ACCOUNTING_COA_IDS.BANK_PAYROLL)?.fundHolderUserId;
+    const includeSalaryProjection = !isPersonScope || payrollHolder === userId;
+    let totalIncome = periodPostedIncome + internalAllowanceIn;
+    if (includeSalaryProjection && salary.status === "PROJECTED" && salary.amount > 0) {
       totalIncome += salary.amount;
       const salaryCoaName = coaMap.get(ACCOUNTING_COA_IDS.SALARY_PKWTT)?.name ?? "Gaji Tetap (PKWTT)";
       incomeBreakdownMap.set(salaryCoaName, salary.amount);
@@ -2261,11 +2573,15 @@ var dashboardService = {
         });
       }
     }
-    const totalExpenseBudget = categoryBudgets.filter((c) => c.type === "EXPENSE" && !c.parent_id).reduce((sum, c) => sum + c.effective_budget, 0);
+    const totalExpenseBudget = categoryBudgets.filter(
+      (c) => c.type === "EXPENSE" && !c.parent_id && (!isPersonScope || c.fund_holder_user_id === userId)
+    ).reduce((sum, c) => sum + c.effective_budget, 0);
     const totalBills = unpaidBillsTotal + periodPaidBills;
     const totalInstallments = unpaidInstallmentsTotal + periodPaidInstallments;
-    const safeToSpend = totalIncome - periodSpending - totalBills - totalInstallments - periodSavingsTransferred;
-    const totalSavingsTarget = categoryBudgets.filter((c) => c.type === "ASSET" && !c.parent_id).reduce((sum, c) => sum + c.effective_budget, 0);
+    const safeToSpend = totalIncome - periodSpending - totalBills - totalInstallments - periodSavingsTransferred - internalAllowanceOut;
+    const totalSavingsTarget = categoryBudgets.filter(
+      (c) => c.type === "ASSET" && !c.parent_id && (!isPersonScope || c.fund_holder_user_id === userId)
+    ).reduce((sum, c) => sum + c.effective_budget, 0);
     const remainingSavingsTarget = Math.max(0, totalSavingsTarget - periodSavingsTransferred);
     const savingsProgressPercent = totalSavingsTarget > 0 ? Math.min(100, Math.round(periodSavingsTransferred / totalSavingsTarget * 100)) : 0;
     const totalMonthlyCommitment = totalExpenseBudget + totalBills + totalInstallments + totalSavingsTarget;
@@ -2288,6 +2604,8 @@ var dashboardService = {
     }));
     return {
       period: { year: targetYear, month: targetMonth, period_key: periodKey, view },
+      scope: { mode: scope, user_id: userId ?? null, family_code: familyCode },
+      family_members: familyMembers,
       salary,
       summary: {
         safe_to_spend: safeToSpend,
@@ -2296,6 +2614,9 @@ var dashboardService = {
         total_bills: totalBills,
         total_installments: totalInstallments,
         total_savings_transferred: periodSavingsTransferred,
+        internal_allowance_in: internalAllowanceIn,
+        internal_allowance_out: internalAllowanceOut,
+        total_liquid_assets: totalAssetBalance,
         total_savings_balance: totalSavingsBalance,
         total_remaining_debt: totalRemainingDebt,
         total_external_debt: totalExternalDebt,
@@ -2335,16 +2656,22 @@ var dashboardService = {
         parent_name: c.parent_name,
         is_parent: c.is_parent,
         monthly_budget: c.monthly_budget,
-        effective_budget: c.effective_budget
+        effective_budget: c.effective_budget,
+        actual_spent: c.actual_spent,
+        fund_holder_user_id: c.fund_holder_user_id,
+        fund_holder_name: c.fund_holder_name,
+        fund_holder_label: c.fund_holder_label,
+        is_family_budget: c.is_family_budget
       }))
     };
   }
 };
 
 // apps/modules/glow-money/debt.service.ts
-import { eq as eq6 } from "drizzle-orm";
-import { ulid as ulid5 } from "ulid";
+init_builder();
 init_accounting_db();
+import { eq as eq7 } from "drizzle-orm";
+import { ulid as ulid5 } from "ulid";
 function generateSchedulePeriods(startDate, tenor) {
   const [yStr, mStr] = startDate.slice(0, 7).split("-");
   let year = Number(yStr);
@@ -2366,7 +2693,7 @@ var debtService = {
     const perMonth = Math.ceil(input.amount / input.tenor);
     const schedule = generateSchedulePeriods(input.loan_date, input.tenor);
     return accountingDb.transaction(async (tx) => {
-      const [debtGroup] = await tx.select().from(accountingGroups).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      const [debtGroup] = await tx.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       if (!debtGroup) {
         throw new NotFoundError("INTERNAL_DEBT group not found");
       }
@@ -2423,13 +2750,13 @@ var debtService = {
           installments: [...existingPlans, newPlan]
         },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       return { journal_id: journalId, installment_plan: newPlan };
     });
   },
   async payInstallment(input) {
     return accountingDb.transaction(async (tx) => {
-      const [debtGroup] = await tx.select().from(accountingGroups).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      const [debtGroup] = await tx.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       if (!debtGroup) {
         throw new NotFoundError("INTERNAL_DEBT group not found");
       }
@@ -2494,16 +2821,17 @@ var debtService = {
       await tx.update(accountingGroups).set({
         meta: { ...debtGroup.meta, installments: updatedPlans },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       return { journal_id: journalId, installment_plan: updatedPlan };
     });
   }
 };
 
 // apps/modules/glow-money/transaction.service.ts
-import { desc as desc3, eq as eq7, inArray as inArray3 } from "drizzle-orm";
-import { ulid as ulid6 } from "ulid";
+init_builder();
 init_accounting_db();
+import { desc as desc3, eq as eq8, inArray as inArray3 } from "drizzle-orm";
+import { ulid as ulid6 } from "ulid";
 function addMonthsPeriod(startPeriod, offset) {
   const [yStr, mStr] = startPeriod.split("-");
   const totalMonths = Number(yStr) * 12 + (Number(mStr) - 1) + offset;
@@ -2523,7 +2851,7 @@ var transactionService = {
     }
     const netCashPaid = input.gross_amount - input.discount_amount;
     const periodKey = toPeriodKey(input.expense_date);
-    const [expenseCoa] = await accountingDb.select().from(accountingCoas).where(eq7(accountingCoas.id, input.coa_id));
+    const [expenseCoa] = await accountingDb.select().from(accountingCoas).where(eq8(accountingCoas.id, input.coa_id));
     if (!expenseCoa || expenseCoa.type !== "EXPENSE") {
       throw new BadRequestError("Invalid EXPENSE COA");
     }
@@ -2565,7 +2893,7 @@ var transactionService = {
   },
   async createIncome(input) {
     const periodKey = toPeriodKey(input.income_date);
-    const [incomeCoa] = await accountingDb.select().from(accountingCoas).where(eq7(accountingCoas.id, input.coa_id));
+    const [incomeCoa] = await accountingDb.select().from(accountingCoas).where(eq8(accountingCoas.id, input.coa_id));
     if (!incomeCoa || incomeCoa.type !== "INCOME") {
       throw new BadRequestError("Invalid INCOME COA");
     }
@@ -2603,8 +2931,34 @@ var transactionService = {
         description: input.description?.trim() || `Transfer ke ${toCoa.name}`,
         recordedBy: input.recorded_by ?? "Suami",
         mutations: [
-          { coaId: toCoa.id, debit: input.amount, credit: 0, note: "Tabungan bertambah" },
+          { coaId: toCoa.id, debit: input.amount, credit: 0, note: "Saldo bertambah" },
           { coaId: fromCoa.id, debit: 0, credit: input.amount, note: `Dari ${fromCoa.name}` }
+        ]
+      })
+    );
+    return { journal_id: journalId, amount: input.amount };
+  },
+  async transferInternalAllowance(input) {
+    if (input.from_coa_id === input.to_coa_id) {
+      throw new BadRequestError("Source and destination wallet must differ");
+    }
+    const coas = await accountingDb.select().from(accountingCoas).where(inArray3(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
+    const fromCoa = coas.find((c) => c.id === input.from_coa_id);
+    const toCoa = coas.find((c) => c.id === input.to_coa_id);
+    if (!fromCoa || fromCoa.type !== "ASSET" || !toCoa || toCoa.type !== "ASSET") {
+      throw new BadRequestError("Allowance transfer must be between ASSET wallets");
+    }
+    const periodKey = toPeriodKey(input.journal_date);
+    const journalId = await accountingDb.transaction(
+      (tx) => insertBalancedJournal(tx, {
+        journalDate: input.journal_date,
+        referenceType: "INTERNAL_ALLOWANCE",
+        periodKey,
+        description: input.description?.trim() || `Nafkah / Tunjangan ke ${toCoa.name}`,
+        recordedBy: null,
+        mutations: [
+          { coaId: toCoa.id, debit: input.amount, credit: 0, note: "Internal allowance received" },
+          { coaId: fromCoa.id, debit: 0, credit: input.amount, note: `Allowance sent from ${fromCoa.name}` }
         ]
       })
     );
@@ -2618,7 +2972,7 @@ var transactionService = {
       }
       const coaId2 = input.coa_id || ACCOUNTING_COA_IDS.UTILITIES;
       return accountingDb.transaction(async (tx) => {
-        const [billsGroup] = await tx.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        const [billsGroup] = await tx.select().from(accountingGroups).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
         if (!billsGroup) {
           throw new NotFoundError("EXPENSE_BILLS group not found");
         }
@@ -2634,7 +2988,7 @@ var transactionService = {
         await tx.update(accountingGroups).set({
           meta: { ...billsGroup.meta, bills: [...existing, newBill] },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        }).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
         return newBill;
       });
     }
@@ -2663,7 +3017,7 @@ var transactionService = {
     const coaId = input.coa_id || ACCOUNTING_COA_IDS.INSTALLMENT_FALLBACK;
     const dueDay = input.due_day ?? 28;
     return accountingDb.transaction(async (tx) => {
-      const [debtGroup] = await tx.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      const [debtGroup] = await tx.select().from(accountingGroups).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       if (!debtGroup) {
         throw new NotFoundError("INTERNAL_DEBT group not found");
       }
@@ -2684,7 +3038,7 @@ var transactionService = {
       await tx.update(accountingGroups).set({
         meta: { ...debtGroup.meta, installments: [...existingPlans, newPlan] },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      }).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       return newPlan;
     });
   },
@@ -2767,7 +3121,7 @@ var transactionService = {
         await tx.update(accountingGroups).set({
           meta: { ...billsGroup.meta, bills: bills.filter((b) => b.id !== bill.id) },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        }).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
         return { journal_id: journalId2, status: "PAID" };
       }
       const [parsedLoanId, parsedPeriod] = targetId.includes(":") ? targetId.split(":") : [targetId, input.period_key];
@@ -2852,7 +3206,7 @@ var transactionService = {
       await tx.update(accountingGroups).set({
         meta: { ...debtGroup.meta, installments: updatedPlans },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      }).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       return { journal_id: journalId, status: "PAID" };
     });
   },
@@ -2917,7 +3271,7 @@ var transactionService = {
         debit: accountingLedgerMutations.debit
       }).from(accountingLedgerJournals).innerJoin(
         accountingLedgerMutations,
-        eq7(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+        eq8(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
       ).where(inArray3(accountingLedgerJournals.referenceType, ["BILL_PAYMENT", "DEBT_INSTALLMENT"])).orderBy(desc3(accountingLedgerJournals.journalDate));
       const seen = /* @__PURE__ */ new Set();
       for (const row of paidJournals) {
@@ -2977,7 +3331,7 @@ var transactionService = {
         await tx.update(accountingGroups).set({
           meta: { ...billsGroup.meta, bills: updatedBills },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        }).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
         return updatedBill;
       }
       const baseId = id.includes(":") ? id.split(":")[0] : id;
@@ -3015,7 +3369,7 @@ var transactionService = {
       await tx.update(accountingGroups).set({
         meta: { ...debtGroup.meta, installments: updatedPlans },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      }).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       return updatedPlan;
     });
   },
@@ -3034,7 +3388,7 @@ var transactionService = {
         await tx.update(accountingGroups).set({
           meta: { ...billsGroup.meta, bills: bills.filter((b) => b.id !== id) },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        }).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
         return { id, deleted: true };
       }
       const baseId = id.includes(":") ? id.split(":")[0] : id;
@@ -3046,7 +3400,7 @@ var transactionService = {
             installments: plans.filter((p) => p.loan_journal_id !== baseId)
           },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+        }).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
         return { id: baseId, deleted: true };
       }
       throw new NotFoundError("Bill or installment not found");
@@ -3054,10 +3408,123 @@ var transactionService = {
   }
 };
 
+// apps/modules/glow-money/tv.service.ts
+var tvService = {
+  async getFamilyHealth(params) {
+    const dash = await dashboardService.getDashboard(
+      params.year,
+      params.month,
+      "month",
+      params.mode,
+      params.userId,
+      params.familyCode
+    );
+    const memberSummaries = await Promise.all(
+      dash.family_members.map(async (m) => {
+        const p = await dashboardService.getDashboard(
+          params.year,
+          params.month,
+          "month",
+          "person",
+          m.id,
+          params.familyCode
+        );
+        return {
+          id: m.id,
+          name: m.name,
+          member_label: m.member_label,
+          wallet_balance: p.summary.total_liquid_assets,
+          safe_to_spend: p.summary.safe_to_spend,
+          total_spending: p.summary.total_spending,
+          internal_allowance_in: p.summary.internal_allowance_in,
+          internal_allowance_out: p.summary.internal_allowance_out
+        };
+      })
+    );
+    const topBudgets = dash.coas.filter((c) => c.type === "EXPENSE" && !c.parent_id && c.effective_budget > 0).slice(0, 6).map((c) => ({
+      id: c.id,
+      name: c.name,
+      color_hex: c.color_hex,
+      spent: c.actual_spent ?? 0,
+      budget: c.effective_budget,
+      holder_label: c.fund_holder_label ?? "Keluarga"
+    }));
+    return {
+      family_code: params.familyCode,
+      mode: params.mode,
+      active_user_id: params.userId ?? null,
+      period: dash.period,
+      summary: dash.summary,
+      hot_money: dash.hot_money,
+      actors: [
+        {
+          id: "FAMILY",
+          name: "Keluarga",
+          member_label: "Konsolidasi 1 Keluarga",
+          wallet_balance: dash.summary.total_liquid_assets,
+          safe_to_spend: dash.summary.safe_to_spend,
+          total_spending: dash.summary.total_spending,
+          internal_allowance_in: 0,
+          internal_allowance_out: 0
+        },
+        ...memberSummaries
+      ],
+      budget_allocations: topBudgets,
+      active_bills: dash.active_bills_and_installments.slice(0, 6)
+    };
+  }
+};
+
 // apps/modules/glow-money/handler.ts
 var getDashboard = defineEndpoint({
   query: DashboardQuerySchema,
-  run: ({ query }) => dashboardService.getDashboard(query.year, query.month, query.view)
+  run: ({ query }) => dashboardService.getDashboard(
+    query.year,
+    query.month,
+    query.view,
+    query.scope,
+    query.user_id,
+    query.family_code
+  )
+});
+var loginUser = defineEndpoint({
+  body: LoginSchema,
+  run: async ({ c, body }) => {
+    const result = await authService.login(body.email, body.password);
+    c.header(
+      "Set-Cookie",
+      `rayeearc_session=${result.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`
+    );
+    return result;
+  }
+});
+var logoutUser = defineEndpoint({
+  run: async ({ c }) => {
+    c.header("Set-Cookie", "rayeearc_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+    return { logged_out: true };
+  }
+});
+var getMe = defineEndpoint({
+  run: ({ c }) => {
+    const cookie = c.req.header("cookie") ?? "";
+    const match = cookie.match(/rayeearc_session=([^;]+)/);
+    return authService.me(match?.[1] ?? null);
+  }
+});
+var transferInternalAllowance = defineEndpoint({
+  body: AllowanceTransferSchema,
+  status: http_status_default.CREATED,
+  run: ({ body }) => transactionService.transferInternalAllowance(body)
+});
+var getTvFamilyHealth = defineEndpoint({
+  query: TvFamilyHealthQuerySchema,
+  run: ({ query }) => tvService.getFamilyHealth({
+    familyCode: query.family_code,
+    mode: query.mode,
+    userId: query.user_id,
+    year: query.year,
+    month: query.month
+  })
 });
 var getSalaryTimeline = defineEndpoint({
   query: SalaryTimelineQuerySchema,
@@ -3144,6 +3611,9 @@ var transferToSavings = defineEndpoint({
 
 // apps/modules/glow-money/routes.ts
 var glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
+  r.post("/auth/login", loginUser);
+  r.post("/auth/logout", logoutUser);
+  r.get("/auth/me", getMe);
   r.get("/dashboard", getDashboard);
   r.get("/salary/timeline", getSalaryTimeline);
   r.post("/salary/schedules", upsertSalarySchedule);
@@ -3162,7 +3632,12 @@ var glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
   r.patch("/categories/:id", updateCategory);
   r.delete("/categories/:id", deleteCategory);
   r.post("/savings/transfer", transferToSavings);
+  r.post("/allowances/nafkah", transferInternalAllowance);
+  r.get("/tv/family-health", getTvFamilyHealth);
 });
+
+// apps/modules/glow-notebook/routes.ts
+init_builder();
 
 // apps/modules/glow-notebook/constant.ts
 import { z as z7 } from "zod";
@@ -3185,6 +3660,9 @@ var ReorderNotebookPagesSchema = z7.object({
 var IdParamSchema4 = z7.object({
   id: z7.string().min(1).max(26)
 });
+
+// apps/modules/glow-notebook/handler.ts
+init_builder();
 
 // apps/modules/glow-notebook/model.ts
 import { DataTypes as DataTypes5, Model as Model5 } from "sequelize";
@@ -3273,6 +3751,9 @@ var glowNotebookRoutes = defineModuleRoutes(GLOW_NOTEBOOK_PREFIX, (r) => {
   r.delete("/pages/:id", deleteNotebookPage);
 });
 
+// apps/modules/glow-self-care/routes.ts
+init_builder();
+
 // apps/modules/glow-self-care/constant.ts
 import { z as z8 } from "zod";
 var GLOW_SELF_CARE_PREFIX = "/glow/self-care";
@@ -3294,6 +3775,12 @@ var UpdateStepSchema = z8.object({
 var IdParamSchema5 = z8.object({
   id: z8.string().min(1).max(26)
 });
+
+// apps/modules/glow-self-care/handler.ts
+init_builder();
+
+// apps/modules/glow-self-care/service.ts
+init_builder();
 
 // apps/modules/glow-self-care/model.ts
 import { DataTypes as DataTypes6, Model as Model6 } from "sequelize";
@@ -3403,6 +3890,9 @@ var glowSelfCareRoutes = defineModuleRoutes(GLOW_SELF_CARE_PREFIX, (r) => {
   r.delete("/steps/:id", deleteSelfCareStep);
 });
 
+// apps/modules/glow-today/routes.ts
+init_builder();
+
 // apps/modules/glow-today/constant.ts
 import { z as z9 } from "zod";
 var GLOW_TODAY_PREFIX = "/glow";
@@ -3481,6 +3971,12 @@ var UpdateReminderSchema = z9.object({
 var IdParamSchema6 = z9.object({
   id: z9.string().min(1).max(26)
 });
+
+// apps/modules/glow-today/handler.ts
+init_builder();
+
+// apps/modules/glow-today/service.ts
+init_builder();
 
 // apps/modules/glow-today/model.ts
 import { DataTypes as DataTypes7, Model as Model7 } from "sequelize";
@@ -3806,6 +4302,9 @@ var glowTodayRoutes = defineModuleRoutes(GLOW_TODAY_PREFIX, (r) => {
   r.delete("/today/reminders/:id", deleteReminder);
 });
 
+// apps/modules/glow-work/routes.ts
+init_builder();
+
 // apps/modules/glow-work/constant.ts
 import { z as z10 } from "zod";
 var GLOW_WORK_PREFIX = "/glow/work";
@@ -3832,6 +4331,9 @@ var UpdateWorkTaskSchema = z10.object({
 var IdParamSchema7 = z10.object({
   id: z10.string().min(1).max(26)
 });
+
+// apps/modules/glow-work/handler.ts
+init_builder();
 
 // apps/modules/glow-work/model.ts
 import { DataTypes as DataTypes8, Model as Model8 } from "sequelize";
@@ -3915,6 +4417,9 @@ var glowWorkRoutes = defineModuleRoutes(GLOW_WORK_PREFIX, (r) => {
   r.patch("/tasks/:id", updateWorkTask);
   r.delete("/tasks/:id", deleteWorkTask);
 });
+
+// apps/modules/invitations/routes.ts
+init_builder();
 
 // apps/modules/invitations/constant.ts
 import { z as z11 } from "zod";
@@ -4028,6 +4533,12 @@ var CreateWishSchema = z11.object({
   website: z11.string().max(0).optional()
   // honeypot
 });
+
+// apps/modules/invitations/handler.ts
+init_builder();
+
+// apps/modules/invitations/service.ts
+init_builder();
 
 // apps/modules/invitations/model.ts
 import { DataTypes as DataTypes9, Model as Model9 } from "sequelize";
@@ -4268,6 +4779,12 @@ var invitationRoutes = defineModuleRoutes(INVITATION_PREFIX, (r) => {
   r.patch("/:id", updateInvitation);
 });
 
+// apps/modules/items/routes.ts
+init_builder();
+
+// apps/modules/items/handler.ts
+init_builder();
+
 // apps/modules/items/constant.ts
 import { z as z12 } from "zod";
 var ITEM_STATUS_VALUES = [
@@ -4313,20 +4830,21 @@ var ItemContextQuerySchema = z12.object({
 });
 
 // apps/modules/items/service.ts
-import { and as and3, desc as desc4, eq as eq8, sql as sql8 } from "drizzle-orm";
+init_builder();
+import { and as and4, desc as desc4, eq as eq9, sql as sql8 } from "drizzle-orm";
 var ItemsService = {
   list: async (filters = {}) => {
     const conditions = [];
     if (filters.status) {
-      conditions.push(eq8(items.status, filters.status));
+      conditions.push(eq9(items.status, filters.status));
     }
     if (filters.domainId) {
-      conditions.push(eq8(items.domainId, filters.domainId));
+      conditions.push(eq9(items.domainId, filters.domainId));
     }
     if (filters.type) {
-      conditions.push(eq8(items.type, filters.type));
+      conditions.push(eq9(items.type, filters.type));
     }
-    return db.select().from(items).where(conditions.length > 0 ? and3(...conditions) : void 0).orderBy(desc4(items.createdAt));
+    return db.select().from(items).where(conditions.length > 0 ? and4(...conditions) : void 0).orderBy(desc4(items.createdAt));
   },
   create: async (data) => {
     const [created] = await db.insert(items).values({
@@ -4343,7 +4861,7 @@ var ItemsService = {
     return created;
   },
   findOrFail: async (id) => {
-    const [item] = await db.select().from(items).where(eq8(items.id, id)).limit(1);
+    const [item] = await db.select().from(items).where(eq9(items.id, id)).limit(1);
     if (!item) {
       throw new NotFoundError(`Item ${id} not found`);
     }
@@ -4354,7 +4872,7 @@ var ItemsService = {
     const [updated] = await db.update(items).set({
       ...data,
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq8(items.id, id)).returning();
+    }).where(eq9(items.id, id)).returning();
     if (!updated) {
       throw new NotFoundError(`Item ${id} not found`);
     }
@@ -4362,8 +4880,8 @@ var ItemsService = {
   },
   remove: async (id) => {
     await ItemsService.findOrFail(id);
-    await db.delete(items).where(eq8(items.parentId, id));
-    await db.delete(items).where(eq8(items.id, id));
+    await db.delete(items).where(eq9(items.parentId, id));
+    await db.delete(items).where(eq9(items.id, id));
     return { id, deleted: true };
   },
   getContextTree: async (itemId, maxDepth = 5) => {
@@ -4456,6 +4974,9 @@ var itemsRoutes = defineModuleRoutes("/items", (r) => {
   r.delete("/:id", deleteItem);
 });
 
+// apps/modules/system/routes.ts
+init_builder();
+
 // apps/modules/system/constant.ts
 var SYSTEM_PATHS = {
   ROOT: "/",
@@ -4465,6 +4986,9 @@ var SYSTEM_INFO = {
   SERVICE_NAME: "rayeearc-api",
   WELCOME_MESSAGE: "Welcome to RayeeArc API"
 };
+
+// apps/modules/system/handler.ts
+init_builder();
 
 // apps/modules/system/service.ts
 var SystemService = {
@@ -4500,6 +5024,7 @@ var systemRoutes = defineModuleRoutes("/", (r) => {
 });
 
 // apps/router/glow-bootstrap.ts
+init_builder();
 var formatShortDate = (iso) => {
   if (!iso) return "";
   const d = new Date(String(iso));
@@ -4668,6 +5193,7 @@ var Router = (app2) => {
 };
 
 // app.ts
+init_config();
 var app = new Hono2();
 Router(app);
 var app_default = {

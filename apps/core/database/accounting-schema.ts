@@ -22,6 +22,7 @@ export type JournalReferenceType =
     | "MANUAL_EXPENSE"
     | "MANUAL_INCOME"
     | "SAVINGS_TRANSFER"
+    | "INTERNAL_ALLOWANCE"
     | "BILL_PAYMENT"
     | "SAVINGS_LOAN"
     | "DEBT_INSTALLMENT"
@@ -41,6 +42,7 @@ export interface InstallmentPlanEntry {
     per_month: number;
     due_day?: number;
     coa_id?: string | null;
+    holder_user_id?: string | null;
     schedule: string[]; // YYYY-MM[]
     paid_periods?: string[]; // YYYY-MM[]
     wallet_coa_id?: string;
@@ -51,9 +53,28 @@ export interface ScheduledBillEntry {
     title: string;
     amount: number;
     coa_id: string;
+    holder_user_id?: string | null;
     due_date: string; // YYYY-MM-DD
     period_key: string; // YYYY-MM
 }
+
+export const users = pgTable(
+    "users",
+    {
+        id: varchar("id", { length: 26 }).primaryKey(),
+        email: varchar("email", { length: 255 }).notNull().unique(),
+        passwordHash: text("password_hash").notNull(),
+        name: varchar("name", { length: 120 }).notNull(),
+        memberLabel: varchar("member_label", { length: 64 }).default("Member").notNull(),
+        familyCode: varchar("family_code", { length: 32 }).notNull(),
+        isFamilyAdmin: boolean("is_family_admin").default(false).notNull(),
+        tvPin: varchar("tv_pin", { length: 16 }),
+        isActive: boolean("is_active").default(true).notNull(),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+        modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_users_family_code").on(t.familyCode, t.isActive)],
+);
 
 export interface AccountingGroupMeta {
     payday?: number;
@@ -96,6 +117,12 @@ export const accountingCoas = pgTable(
         monthlyBudget: bigint("monthly_budget", { mode: "number" }).default(0).notNull(),
         colorHex: varchar("color_hex", { length: 16 }).default("#6B7280").notNull(),
         sortOrder: integer("sort_order").default(0).notNull(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        fundHolderUserId: varchar("fund_holder_user_id", { length: 26 }).references(
+            () => users.id,
+            { onDelete: "set null" },
+        ),
+        isFamilyBudget: boolean("is_family_budget").default(false).notNull(),
         isActive: boolean("is_active").default(true).notNull(),
         createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
         modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
@@ -103,6 +130,7 @@ export const accountingCoas = pgTable(
     (t) => [
         index("idx_accounting_coas_group").on(t.groupId, t.isActive),
         index("idx_accounting_coas_parent").on(t.parentId, t.isActive, t.sortOrder),
+        index("idx_accounting_coas_holder").on(t.familyCode, t.fundHolderUserId, t.isActive),
     ],
 );
 
@@ -118,6 +146,11 @@ export const accountingLedgerJournals = pgTable(
         periodKey: char("period_key", { length: 7 }).notNull(),
         description: text("description").default("").notNull(),
         recordedBy: varchar("recorded_by", { length: 32 }),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        recordedByUserId: varchar("recorded_by_user_id", { length: 26 }).references(
+            () => users.id,
+            { onDelete: "set null" },
+        ),
         createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
     },
     (t) => [
@@ -125,6 +158,7 @@ export const accountingLedgerJournals = pgTable(
             .on(t.referenceType, t.periodKey)
             .where(sql`reference_type = 'AUTO_SALARY'`),
         index("idx_accounting_journals_period").on(t.periodKey, t.journalDate),
+        index("idx_accounting_journals_family_period").on(t.familyCode, t.periodKey, t.journalDate),
     ],
 );
 

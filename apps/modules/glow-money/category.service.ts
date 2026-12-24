@@ -6,6 +6,7 @@ import {
     accountingDb,
     accountingLedgerJournals,
     accountingLedgerMutations,
+    users,
     type AccountType,
 } from "../../core/database/accounting-db";
 import { ACCOUNTING_GROUP_IDS } from "./constant";
@@ -26,6 +27,10 @@ export interface CategoryBudgetItem {
     actual_spent: number;
     remaining_budget: number;
     is_parent: boolean;
+    fund_holder_user_id: string | null;
+    fund_holder_name: string | null;
+    fund_holder_label: string | null;
+    is_family_budget: boolean;
 }
 
 export const categoryService = {
@@ -40,7 +45,7 @@ export const categoryService = {
             params.month ?? now.getMonth() + 1,
         );
 
-        const [allActiveCoas, periodSums, allTimeAssetSums] = await Promise.all([
+        const [allActiveCoas, periodSums, allTimeAssetSums, familyUsers] = await Promise.all([
             accountingDb
                 .select()
                 .from(accountingCoas)
@@ -67,7 +72,10 @@ export const categoryService = {
                 })
                 .from(accountingLedgerMutations)
                 .groupBy(accountingLedgerMutations.coaId),
+            accountingDb.select().from(users).where(eq(users.isActive, true)),
         ]);
+
+        const userMap = new Map(familyUsers.map((u) => [u.id, u]));
 
         const coaMap = new Map(allActiveCoas.map((c) => [c.id, c]));
         const childrenMap = new Map<string, typeof allActiveCoas>();
@@ -144,6 +152,7 @@ export const categoryService = {
             const children = childrenMap.get(c.id) ?? [];
             const effectiveBudget = computeEffectiveBudget(c.id);
             const actualSpent = computeEffectiveSpent(c.id);
+            const holder = c.fundHolderUserId ? userMap.get(c.fundHolderUserId) ?? null : null;
 
             return {
                 id: c.id,
@@ -160,6 +169,10 @@ export const categoryService = {
                 actual_spent: actualSpent,
                 remaining_budget: effectiveBudget - actualSpent,
                 is_parent: children.length > 0,
+                fund_holder_user_id: c.fundHolderUserId ?? null,
+                fund_holder_name: holder ? holder.name : null,
+                fund_holder_label: holder ? holder.memberLabel : null,
+                is_family_budget: c.isFamilyBudget,
             };
         });
     },
@@ -173,6 +186,8 @@ export const categoryService = {
         color_hex: string;
         sort_order: number;
         code?: string;
+        fund_holder_user_id?: string | null;
+        is_family_budget?: boolean;
     }) {
         const defaultGroupId =
             input.type === "EXPENSE"
@@ -212,6 +227,8 @@ export const categoryService = {
                 monthlyBudget: input.monthly_budget,
                 colorHex: input.color_hex,
                 sortOrder: input.sort_order,
+                fundHolderUserId: input.fund_holder_user_id ?? null,
+                isFamilyBudget: input.is_family_budget ?? false,
                 isActive: true,
             })
             .returning();
@@ -228,6 +245,8 @@ export const categoryService = {
             color_hex?: string;
             sort_order?: number;
             is_active?: boolean;
+            fund_holder_user_id?: string | null;
+            is_family_budget?: boolean;
         },
     ) {
         const allCoas = await accountingDb.select().from(accountingCoas);
@@ -272,6 +291,12 @@ export const categoryService = {
                 ...(patch.color_hex !== undefined ? { colorHex: patch.color_hex } : {}),
                 ...(patch.sort_order !== undefined ? { sortOrder: patch.sort_order } : {}),
                 ...(patch.is_active !== undefined ? { isActive: patch.is_active } : {}),
+                ...(patch.fund_holder_user_id !== undefined
+                    ? { fundHolderUserId: patch.fund_holder_user_id }
+                    : {}),
+                ...(patch.is_family_budget !== undefined
+                    ? { isFamilyBudget: patch.is_family_budget }
+                    : {}),
                 modifiedOn: new Date(),
             })
             .where(eq(accountingCoas.id, id))
