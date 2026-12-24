@@ -242,7 +242,7 @@ export const dashboardService = {
 
         let unpaidBillsTotal = 0;
         for (const b of billsGroup?.meta.bills ?? []) {
-            if (b.period_key === periodKey) {
+            if (b.due_date >= activeCycle.start_date && b.due_date <= activeCycle.end_date) {
                 unpaidBillsTotal += b.amount;
                 activeBills.push({
                     id: b.id,
@@ -266,30 +266,34 @@ export const dashboardService = {
             if (plan.kind === "EXTERNAL_INSTALLMENT") {
                 totalExternalDebt += unpaidCount * plan.per_month;
             }
-            const idx = plan.schedule.indexOf(periodKey);
-            if (idx !== -1 && !paidSet.has(periodKey)) {
-                unpaidInstallmentsTotal += plan.per_month;
-                const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
-                const isExternal = plan.kind === "EXTERNAL_INSTALLMENT";
-                activeBills.push({
-                    id: `${plan.loan_journal_id}:${periodKey}`,
-                    kind: "INSTALLMENT",
-                    installment_kind: plan.kind,
-                    payment_type: isExternal ? "BILL_PAYMENT" : "DEBT_INSTALLMENT",
-                    title: `${plan.title} (${idx + 1}/${plan.tenor})`,
-                    amount: plan.per_month,
-                    principal_per_month: plan.principal_per_month ?? null,
-                    interest_per_month: plan.interest_per_month ?? null,
-                    due_date: `${periodKey}-${dueDayStr}`,
-                    period_key: periodKey,
-                    status: "unpaid",
-                    loan_journal_id: plan.loan_journal_id,
-                    coa_id: plan.coa_id ?? null,
-                    tenor: plan.tenor,
-                    start_period: plan.schedule[0],
-                    end_period: plan.schedule[plan.schedule.length - 1],
-                    due_day: plan.due_day ?? 28,
-                });
+            const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
+            const isExternal = plan.kind === "EXTERNAL_INSTALLMENT";
+            for (let idx = 0; idx < plan.schedule.length; idx++) {
+                const pk = plan.schedule[idx];
+                if (paidSet.has(pk)) continue;
+                const dueDate = `${pk}-${dueDayStr}`;
+                if (dueDate >= activeCycle.start_date && dueDate <= activeCycle.end_date) {
+                    unpaidInstallmentsTotal += plan.per_month;
+                    activeBills.push({
+                        id: `${plan.loan_journal_id}:${pk}`,
+                        kind: "INSTALLMENT",
+                        installment_kind: plan.kind,
+                        payment_type: isExternal ? "BILL_PAYMENT" : "DEBT_INSTALLMENT",
+                        title: `${plan.title} (${idx + 1}/${plan.tenor})`,
+                        amount: plan.per_month,
+                        principal_per_month: plan.principal_per_month ?? null,
+                        interest_per_month: plan.interest_per_month ?? null,
+                        due_date: dueDate,
+                        period_key: pk,
+                        status: "unpaid",
+                        loan_journal_id: plan.loan_journal_id,
+                        coa_id: plan.coa_id ?? null,
+                        tenor: plan.tenor,
+                        start_period: plan.schedule[0],
+                        end_period: plan.schedule[plan.schedule.length - 1],
+                        due_day: plan.due_day ?? 28,
+                    });
+                }
             }
         }
 
@@ -435,17 +439,20 @@ export const dashboardService = {
             family_members: familyMembers,
             member_cards: memberCards,
             salary,
-            formula,
-            projection: {
-                period_key: periodKey,
-                projected_fixed_income: includeSalaryProjection ? salary.amount : 0,
-                planned_expense_budget: totalExpenseBudget,
-                planned_bills_and_installments: formula.tagihan_belum_dibayar,
-                planned_savings_allocation: formula.dana_kantong,
-                projected_net_surplus: formula.proyeksi_sisa,
-            },
+            formula: salary.status === "PRE_RECORDING" ? null : formula,
+            projection:
+                salary.status === "PRE_RECORDING"
+                    ? null
+                    : {
+                          period_key: periodKey,
+                          projected_fixed_income: includeSalaryProjection ? salary.amount : 0,
+                          planned_expense_budget: totalExpenseBudget,
+                          planned_bills_and_installments: formula.tagihan_belum_dibayar,
+                          planned_savings_allocation: formula.dana_kantong,
+                          projected_net_surplus: formula.proyeksi_sisa,
+                      },
             summary: {
-                safe_to_spend: formulaSafeToSpend,
+                safe_to_spend: salary.status === "PRE_RECORDING" ? 0 : formulaSafeToSpend,
                 actual_income: actualIncome,
                 projected_income: projectedFixedIncome,
                 total_income: totalIncome,
