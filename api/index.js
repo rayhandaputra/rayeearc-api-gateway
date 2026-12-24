@@ -1882,11 +1882,15 @@ var formulaService = {
         pocketOutByCoa.set(c.id, (pocketOutByCoa.get(c.id) ?? 0) + r.debit);
       }
     }
-    const categoryBudgets = coas.filter((c) => c.type === "EXPENSE" && c.monthlyBudget > 0 && inScope(c.id)).map((c) => ({
+    const categoryBudgets = coas.filter(
+      (c) => c.type === "EXPENSE" && c.monthlyBudget > 0 && inScope(c.id) && (!isPerson || !c.isFamilyBudget)
+    ).map((c) => ({
       budget: c.monthlyBudget,
       spent: spentByCoa.get(c.id) ?? 0
     }));
-    const pockets = coas.filter((c) => c.type === "ASSET" && c.monthlyBudget > 0 && inScope(c.id)).map((c) => ({
+    const pockets = coas.filter(
+      (c) => c.type === "ASSET" && c.monthlyBudget > 0 && inScope(c.id) && (!isPerson || !c.isFamilyBudget)
+    ).map((c) => ({
       allocated: c.monthlyBudget,
       outFromCash: pocketOutByCoa.get(c.id) ?? 0
     }));
