@@ -204,15 +204,17 @@ export const dashboardService = {
             }
         }
 
-        // If PKWTT salary is PROJECTED (before 28th), include for family or payroll holder
+        // If PKWTT salary is PROJECTED (before 28th), track separately from actual posted income
         const payrollHolder = coaMap.get(ACCOUNTING_COA_IDS.BANK_PAYROLL)?.fundHolderUserId;
         const includeSalaryProjection = !isPersonScope || payrollHolder === userId;
-        let totalIncome = periodPostedIncome + internalAllowanceIn;
-        if (includeSalaryProjection && salary.status === "PROJECTED" && salary.amount > 0) {
-            totalIncome += salary.amount;
+        const actualIncome = periodPostedIncome + internalAllowanceIn;
+        const projectedFixedIncome =
+            includeSalaryProjection && salary.status === "PROJECTED" ? salary.amount : 0;
+        const totalIncome = actualIncome + projectedFixedIncome;
+        if (projectedFixedIncome > 0) {
             const salaryCoaName =
                 coaMap.get(ACCOUNTING_COA_IDS.SALARY_PKWTT)?.name ?? "Gaji Tetap (PKWTT)";
-            incomeBreakdownMap.set(salaryCoaName, salary.amount);
+            incomeBreakdownMap.set(`${salaryCoaName} (Proyeksi)`, projectedFixedIncome);
         }
 
         // Unpaid bills & installments in this period
@@ -341,13 +343,83 @@ export const dashboardService = {
             category_name: journalDebitMap.get(j.id)?.coaName ?? j.referenceType,
         }));
 
+        // Member responsibility cards for Family Overview
+        let memberCards: Array<{
+            id: string;
+            name: string;
+            member_label: string;
+            total_liquid_assets: number;
+            total_expense_budget: number;
+            safe_to_spend: number;
+        }> = [];
+        if (!isPersonScope && familyMembers.length > 0) {
+            memberCards = await Promise.all(
+                familyMembers.map(async (m) => {
+                    const memberCoaIds = new Set(
+                        coas.filter((c) => c.fundHolderUserId === m.id).map((c) => c.id),
+                    );
+                    let mAssets = 0;
+                    for (const cid of memberCoaIds) {
+                        const c = coaMap.get(cid);
+                        if (c?.type === "ASSET") {
+                            const b = balanceMap.get(cid);
+                            mAssets += (b?.debit ?? 0) - (b?.credit ?? 0);
+                        }
+                    }
+                    const mBudget = categoryBudgets
+                        .filter((c) => c.type === "EXPENSE" && !c.parent_id && c.fund_holder_user_id === m.id)
+                        .reduce((s, c) => s + c.effective_budget, 0);
+
+                    let mIn = 0;
+                    let mOut = 0;
+                    let mSpend = 0;
+                    for (const r of periodRows) {
+                        if (!memberCoaIds.has(r.coaId)) continue;
+                        const c = coaMap.get(r.coaId);
+                        if (!c) continue;
+                        if (r.referenceType === "INTERNAL_ALLOWANCE") {
+                            if (r.debit > 0) mIn += r.debit;
+                            if (r.credit > 0) mOut += r.credit;
+                            continue;
+                        }
+                        if (c.type === "INCOME" && r.credit > 0) mIn += r.credit;
+                        if (c.type === "EXPENSE" && r.debit > 0) mSpend += r.debit;
+                    }
+                    if (payrollHolder === m.id && salary.status === "PROJECTED") {
+                        mIn += salary.amount;
+                    }
+                    return {
+                        id: m.id,
+                        name: m.name,
+                        member_label: m.member_label,
+                        total_liquid_assets: mAssets,
+                        total_expense_budget: mBudget,
+                        safe_to_spend: mIn - mSpend - mOut,
+                    };
+                }),
+            );
+        }
+
         return {
             period: { year: targetYear, month: targetMonth, period_key: periodKey, view },
             scope: { mode: scope, user_id: userId ?? null, family_code: familyCode },
             family_members: familyMembers,
+            member_cards: memberCards,
             salary,
+            projection: {
+                period_key: periodKey,
+                projected_fixed_income: includeSalaryProjection ? salary.amount : 0,
+                planned_expense_budget: totalExpenseBudget,
+                planned_bills_and_installments: totalBills + totalInstallments,
+                planned_savings_allocation: totalSavingsTarget,
+                projected_net_surplus:
+                    (includeSalaryProjection ? salary.amount : 0) -
+                    (totalExpenseBudget + totalBills + totalInstallments + totalSavingsTarget),
+            },
             summary: {
                 safe_to_spend: safeToSpend,
+                actual_income: actualIncome,
+                projected_income: projectedFixedIncome,
                 total_income: totalIncome,
                 total_spending: periodSpending,
                 total_bills: totalBills,

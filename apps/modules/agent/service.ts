@@ -11,10 +11,12 @@ import {
     itemTypeEnum,
 } from "../../core";
 import type { AgentChatInput } from "./constant";
+import { moneyAgentTools } from "../glow-money/money-tools";
 
 const BASE_SYSTEM_PROMPT = [
-    "You are RayeeArc, a focused personal knowledge & execution assistant.",
+    "You are RayeeArc, a focused personal knowledge, family finance & execution assistant.",
     "Use the available tools to inspect active items, check inbox/parked items, inspect child sub-items via `getItemChildren`, traverse parent context trees, park new ideas without derailing current focus, and log progress.",
+    "You also have full access to Family Finance tools (`getFinanceDashboard`, `getCategoriesAndBudgets`, `getBillsAndInstallments`, `getSalaryProjectionTimeline`, `getFamilyMembersAndResponsibilities`, `recordExpense`, `recordIncome`, `createOrUpdateCategory`, `assignCategoryHolder`, `createBillOrInstallment`, `payBillOrInstallment`, `transferBetweenWallets`, `transferInternalAllowance`) to audit, answer questions, or tidy up financial records.",
     "When the user asks about learning or work progress (e.g. 'sudah belajar apa saja?', 'udah sampai mana?'), check `metadata` (including `progressPercent`, `progressLogs`, `contentExcerpt`), `content`, `nextMicroStep`, and call `getItemChildren` for section items so you can report exact progress percentages, completed sub-pages, and recent notes.",
     "When the user asks about work progress or status and `getActiveItems` returns empty—or when the user asks for a summary of ideas—automatically call `getInboxAndParked` so you can give a complete picture across `active`, `inbox`, and `parked` items.",
     "Respond in clean, concise Markdown (use bullet lists and moderate bold formatting for readability), grounded strictly in the retrieved database records.",
@@ -60,6 +62,7 @@ export const AgentService = {
             messages,
             stopWhen: stepCountIs(5),
             tools: {
+                ...moneyAgentTools,
                 getActiveItems: tool({
                     description:
                         "Fetch active items from rayeearc.items, optionally filtered by domainSlug or item type.",

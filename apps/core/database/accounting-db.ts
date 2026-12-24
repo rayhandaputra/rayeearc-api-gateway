@@ -15,7 +15,7 @@ const pool =
               ssl: cfg.ssl ? cfg.dialectOptions.ssl : undefined,
               max: 5,
               idleTimeoutMillis: 20000,
-              connectionTimeoutMillis: 10000,
+              connectionTimeoutMillis: 30000,
               keepAlive: true,
           })
         : new Pool({
@@ -27,7 +27,7 @@ const pool =
               ssl: cfg.ssl ? cfg.dialectOptions.ssl : undefined,
               max: 5,
               idleTimeoutMillis: 20000,
-              connectionTimeoutMillis: 10000,
+              connectionTimeoutMillis: 30000,
               keepAlive: true,
           }));
 

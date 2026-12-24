@@ -11,6 +11,7 @@ export const GLOW_TABS = [
     { id: "fitness", label: "Fitness" },
     { id: "notebook", label: "Notebook" },
     { id: "money", label: "Money" },
+    { id: "user", label: "Users" },
     { id: "brain", label: "Brain" },
 ] as const;
 
