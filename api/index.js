@@ -1622,7 +1622,7 @@ var categoryService = {
       params.year ?? now.getFullYear(),
       params.month ?? now.getMonth() + 1
     );
-    const [allActiveCoas, periodSums] = await Promise.all([
+    const [allActiveCoas, periodSums, allTimeAssetSums] = await Promise.all([
       accountingDb.select().from(accountingCoas).where(eq2(accountingCoas.isActive, true)).orderBy(asc(accountingCoas.sortOrder), asc(accountingCoas.code)),
       accountingDb.select({
         coaId: accountingLedgerMutations.coaId,
@@ -1631,7 +1631,12 @@ var categoryService = {
       }).from(accountingLedgerMutations).innerJoin(
         accountingLedgerJournals,
         eq2(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
-      ).where(eq2(accountingLedgerJournals.periodKey, periodKey)).groupBy(accountingLedgerMutations.coaId)
+      ).where(eq2(accountingLedgerJournals.periodKey, periodKey)).groupBy(accountingLedgerMutations.coaId),
+      accountingDb.select({
+        coaId: accountingLedgerMutations.coaId,
+        debit: sql5`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
+        credit: sql5`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
+      }).from(accountingLedgerMutations).groupBy(accountingLedgerMutations.coaId)
     ]);
     const coaMap = new Map(allActiveCoas.map((c) => [c.id, c]));
     const childrenMap = /* @__PURE__ */ new Map();
@@ -1645,9 +1650,14 @@ var categoryService = {
     const ownSpentMap = /* @__PURE__ */ new Map();
     for (const row of periodSums) {
       const coa = coaMap.get(row.coaId);
-      if (!coa) continue;
+      if (!coa || coa.type === "ASSET") continue;
       const amount = coa.type === "INCOME" ? Number(row.credit) - Number(row.debit) : Number(row.debit) - Number(row.credit);
       ownSpentMap.set(row.coaId, Math.max(0, amount));
+    }
+    for (const row of allTimeAssetSums) {
+      const coa = coaMap.get(row.coaId);
+      if (!coa || coa.type !== "ASSET") continue;
+      ownSpentMap.set(row.coaId, Number(row.debit) - Number(row.credit));
     }
     const effectiveBudgetMemo = /* @__PURE__ */ new Map();
     const computeEffectiveBudget = (id, visited = /* @__PURE__ */ new Set()) => {
@@ -2132,6 +2142,11 @@ var dashboardService = {
       }).from(accountingLedgerJournals).where(eq5(accountingLedgerJournals.periodKey, periodKey)).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)).limit(20)
     ]);
     const coaMap = new Map(coas.map((c) => [c.id, c]));
+    const allocatedPocketIds = new Set(
+      categoryBudgets.filter(
+        (c) => c.type === "ASSET" && (c.effective_budget > 0 || c.id === ACCOUNTING_COA_IDS.SAVINGS_FAMILY)
+      ).map((c) => c.id)
+    );
     const balanceMap = /* @__PURE__ */ new Map();
     for (const b of balanceRows) {
       balanceMap.set(b.coaId, { debit: Number(b.debit), credit: Number(b.credit) });
@@ -2185,7 +2200,7 @@ var dashboardService = {
       if (row.referenceType === "DEBT_INSTALLMENT" && row.coaId === ACCOUNTING_COA_IDS.SAVINGS_FAMILY && row.debit > 0) {
         periodPaidInstallments += row.debit;
       }
-      if (row.referenceType === "SAVINGS_TRANSFER" && row.debit > 0) {
+      if (row.referenceType === "SAVINGS_TRANSFER" && row.debit > 0 && allocatedPocketIds.has(row.coaId)) {
         periodSavingsTransferred += row.debit;
       }
     }

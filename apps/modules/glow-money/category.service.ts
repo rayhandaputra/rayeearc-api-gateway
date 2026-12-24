@@ -40,7 +40,7 @@ export const categoryService = {
             params.month ?? now.getMonth() + 1,
         );
 
-        const [allActiveCoas, periodSums] = await Promise.all([
+        const [allActiveCoas, periodSums, allTimeAssetSums] = await Promise.all([
             accountingDb
                 .select()
                 .from(accountingCoas)
@@ -59,6 +59,14 @@ export const categoryService = {
                 )
                 .where(eq(accountingLedgerJournals.periodKey, periodKey))
                 .groupBy(accountingLedgerMutations.coaId),
+            accountingDb
+                .select({
+                    coaId: accountingLedgerMutations.coaId,
+                    debit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
+                    credit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`,
+                })
+                .from(accountingLedgerMutations)
+                .groupBy(accountingLedgerMutations.coaId),
         ]);
 
         const coaMap = new Map(allActiveCoas.map((c) => [c.id, c]));
@@ -74,12 +82,17 @@ export const categoryService = {
         const ownSpentMap = new Map<string, number>();
         for (const row of periodSums) {
             const coa = coaMap.get(row.coaId);
-            if (!coa) continue;
+            if (!coa || coa.type === "ASSET") continue;
             const amount =
                 coa.type === "INCOME"
                     ? Number(row.credit) - Number(row.debit)
                     : Number(row.debit) - Number(row.credit);
             ownSpentMap.set(row.coaId, Math.max(0, amount));
+        }
+        for (const row of allTimeAssetSums) {
+            const coa = coaMap.get(row.coaId);
+            if (!coa || coa.type !== "ASSET") continue;
+            ownSpentMap.set(row.coaId, Number(row.debit) - Number(row.credit));
         }
 
         const effectiveBudgetMemo = new Map<string, number>();

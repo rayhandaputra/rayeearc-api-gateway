@@ -74,6 +74,15 @@ export const dashboardService = {
         ]);
 
         const coaMap = new Map(coas.map((c) => [c.id, c]));
+        const allocatedPocketIds = new Set(
+            categoryBudgets
+                .filter(
+                    (c) =>
+                        c.type === "ASSET" &&
+                        (c.effective_budget > 0 || c.id === ACCOUNTING_COA_IDS.SAVINGS_FAMILY),
+                )
+                .map((c) => c.id),
+        );
         const balanceMap = new Map<string, { debit: number; credit: number }>();
         for (const b of balanceRows) {
             balanceMap.set(b.coaId, { debit: Number(b.debit), credit: Number(b.credit) });
@@ -145,7 +154,11 @@ export const dashboardService = {
                 periodPaidInstallments += row.debit;
             }
 
-            if (row.referenceType === "SAVINGS_TRANSFER" && row.debit > 0) {
+            if (
+                row.referenceType === "SAVINGS_TRANSFER" &&
+                row.debit > 0 &&
+                allocatedPocketIds.has(row.coaId)
+            ) {
                 periodSavingsTransferred += row.debit;
             }
         }
