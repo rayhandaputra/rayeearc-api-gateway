@@ -2,6 +2,7 @@ import { defineModuleRoutes } from "../../builder";
 import {
     assignUserCoas,
     borrowFromSavings,
+    confirmSalary,
     createBill,
     createCategory,
     createExpense,
@@ -37,6 +38,7 @@ export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
     r.get("/dashboard", getDashboard);
     r.get("/salary/timeline", getSalaryTimeline);
     r.post("/salary/schedules", upsertSalarySchedule);
+    r.post("/salary/confirm", confirmSalary);
     r.post("/transactions/expense", createExpense);
     r.post("/transactions/income", createIncome);
     r.get("/bills", getBills);

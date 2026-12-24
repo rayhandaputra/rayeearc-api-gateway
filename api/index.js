@@ -535,10 +535,15 @@ var init_accounting_schema = __esm({
           () => users.id,
           { onDelete: "set null" }
         ),
+        idempotencyKey: varchar("idempotency_key", { length: 64 }),
+        reversedJournalId: varchar("reversed_journal_id", { length: 26 }),
+        isReversed: boolean("is_reversed").default(false).notNull(),
+        isPreCutoff: boolean("is_pre_cutoff").default(false).notNull(),
         createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull()
       },
       (t) => [
         uniqueIndex("uq_auto_salary_period").on(t.referenceType, t.periodKey).where(sql3`reference_type = 'AUTO_SALARY'`),
+        uniqueIndex("uq_journal_idempotency").on(t.idempotencyKey).where(sql3`idempotency_key IS NOT NULL AND is_reversed = FALSE`),
         index2("idx_accounting_journals_period").on(t.periodKey, t.journalDate),
         index2("idx_accounting_journals_family_period").on(t.familyCode, t.periodKey, t.journalDate)
       ]
@@ -551,29 +556,25 @@ var init_accounting_schema = __esm({
         coaId: varchar("coa_id", { length: 26 }).notNull().references(() => accountingCoas.id, { onDelete: "restrict" }),
         debit: bigint("debit", { mode: "number" }).default(0).notNull(),
         credit: bigint("credit", { mode: "number" }).default(0).notNull(),
-        note: text2("note")
+        note: text2("note"),
+        ownerScope: varchar("owner_scope", { length: 16 }).$type().default("SHARED").notNull(),
+        ownerUserId: varchar("owner_user_id", { length: 26 }).references(() => users.id, {
+          onDelete: "set null"
+        })
       },
       (t) => [
         index2("idx_accounting_mutations_journal").on(t.journalId),
-        index2("idx_accounting_mutations_coa").on(t.coaId)
+        index2("idx_accounting_mutations_coa").on(t.coaId),
+        index2("idx_accounting_mutations_owner").on(t.ownerScope, t.ownerUserId)
       ]
     );
   }
 });
 
 // apps/core/database/accounting-db.ts
-var accounting_db_exports = {};
-__export(accounting_db_exports, {
-  accountingCoas: () => accountingCoas,
-  accountingDb: () => accountingDb,
-  accountingGroups: () => accountingGroups,
-  accountingLedgerJournals: () => accountingLedgerJournals,
-  accountingLedgerMutations: () => accountingLedgerMutations,
-  users: () => users
-});
 import { drizzle as drizzle2 } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-var cfg, globalForPool, pool, accountingDb;
+var cfg, targetSchema, globalForPool, pool, accountingDb;
 var init_accounting_db = __esm({
   "apps/core/database/accounting-db.ts"() {
     "use strict";
@@ -581,6 +582,7 @@ var init_accounting_db = __esm({
     init_accounting_schema();
     init_accounting_schema();
     cfg = databases.main;
+    targetSchema = (typeof Bun !== "undefined" ? Bun.env.PG_SCHEMA : process.env.PG_SCHEMA)?.trim() || "";
     globalForPool = globalThis;
     pool = globalForPool.__accountingPgPool ?? (cfg.url ? new Pool({
       connectionString: cfg.url,
@@ -588,7 +590,8 @@ var init_accounting_db = __esm({
       max: 5,
       idleTimeoutMillis: 2e4,
       connectionTimeoutMillis: 3e4,
-      keepAlive: true
+      keepAlive: true,
+      ...targetSchema ? { options: `-c search_path=${targetSchema}` } : {}
     }) : new Pool({
       host: cfg.host,
       port: cfg.port,
@@ -599,7 +602,8 @@ var init_accounting_db = __esm({
       max: 5,
       idleTimeoutMillis: 2e4,
       connectionTimeoutMillis: 3e4,
-      keepAlive: true
+      keepAlive: true,
+      ...targetSchema ? { options: `-c search_path=${targetSchema}` } : {}
     }));
     if (!globalForPool.__accountingPgPool) {
       pool.on("error", (err) => {
@@ -994,7 +998,7 @@ var AgentChatSchema = z.object({
 // apps/modules/agent/service.ts
 import { createOpenAI } from "@ai-sdk/openai";
 import { stepCountIs, streamText, tool as tool2 } from "ai";
-import { and as and4, desc as desc3, eq as eq8, inArray as inArray4, sql as sql7 } from "drizzle-orm";
+import { and as and4, desc as desc3, eq as eq8, inArray as inArray5, sql as sql8 } from "drizzle-orm";
 import { z as z4 } from "zod";
 
 // apps/modules/glow-money/money-tools.ts
@@ -1034,7 +1038,9 @@ var ACCOUNTING_COA_IDS = {
   RENT: "coa_11",
   TRANSPORT: "coa_12",
   OTHER_EXPENSE: "coa_13",
-  INSTALLMENT_FALLBACK: "coa_19"
+  INSTALLMENT_FALLBACK: "coa_19",
+  EXTERNAL_LIABILITY: "coa_22",
+  EQUITY_OPENING: "coa_23"
 };
 var PeriodKeySchema = z2.string().regex(/^\d{4}-\d{2}$/, "Expected YYYY-MM");
 var DateSchema = z2.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD");
@@ -1103,6 +1109,14 @@ var SalaryTimelineQuerySchema = z2.object({
 var UpsertSalaryScheduleSchema = z2.object({
   effective_from: PeriodKeySchema,
   amount: z2.number().int().positive()
+});
+var ConfirmSalarySchema = z2.object({
+  year: z2.number().int().min(2020).max(2100),
+  month: z2.number().int().min(1).max(12),
+  amount: z2.number().int().positive().optional(),
+  received_date: DateSchema.optional(),
+  wallet_coa_id: z2.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+  idempotency_key: z2.string().max(64).optional()
 });
 var CreateExpenseSchema = z2.object({
   coa_id: z2.string().min(1).max(26),
@@ -1238,6 +1252,7 @@ var CategoryIdParamSchema = z2.object({
 // apps/modules/glow-money/ledger.helper.ts
 init_builder();
 init_accounting_db();
+import { inArray } from "drizzle-orm";
 import { ulid as ulid2 } from "ulid";
 var toPeriodKey = (dateStr) => dateStr.slice(0, 7);
 var formatPeriodKey = (year, month) => `${year}-${String(month).padStart(2, "0")}`;
@@ -1258,6 +1273,28 @@ async function insertBalancedJournal(tx, input) {
       `Unbalanced journal entry: debit=${totalDebit}, credit=${totalCredit}`
     );
   }
+  const coaIds = [...new Set(input.mutations.map((m) => m.coaId))];
+  const coaRows = await tx.select().from(accountingCoas).where(inArray(accountingCoas.id, coaIds));
+  const userIds = [
+    ...new Set(coaRows.map((c) => c.fundHolderUserId).filter((x) => Boolean(x)))
+  ];
+  const userRows = userIds.length > 0 ? await tx.select().from(users).where(inArray(users.id, userIds)) : [];
+  const coaMap = new Map(coaRows.map((c) => [c.id, c]));
+  const userMap = new Map(userRows.map((u) => [u.id, u]));
+  const resolveOwner = (m) => {
+    if (m.ownerScope) {
+      return { scope: m.ownerScope, userId: m.ownerUserId ?? null };
+    }
+    const coa = coaMap.get(m.coaId);
+    if (!coa || coa.isFamilyBudget || !coa.fundHolderUserId) {
+      return { scope: "SHARED", userId: null };
+    }
+    const holder = userMap.get(coa.fundHolderUserId);
+    const lbl = (holder?.memberLabel ?? "").toLowerCase();
+    if (lbl.includes("istri")) return { scope: "WIFE", userId: coa.fundHolderUserId };
+    if (lbl.includes("suami")) return { scope: "HUSBAND", userId: coa.fundHolderUserId };
+    return { scope: "SHARED", userId: coa.fundHolderUserId };
+  };
   const journalId = ulid2();
   await tx.insert(accountingLedgerJournals).values({
     id: journalId,
@@ -1266,17 +1303,24 @@ async function insertBalancedJournal(tx, input) {
     referenceId: input.referenceId ?? null,
     periodKey: input.periodKey,
     description: input.description,
-    recordedBy: input.recordedBy ?? null
+    recordedBy: input.recordedBy ?? null,
+    idempotencyKey: input.idempotencyKey ?? null,
+    reversedJournalId: input.reversedJournalId ?? null
   });
   await tx.insert(accountingLedgerMutations).values(
-    input.mutations.map((m) => ({
-      id: ulid2(),
-      journalId,
-      coaId: m.coaId,
-      debit: Math.trunc(m.debit ?? 0),
-      credit: Math.trunc(m.credit ?? 0),
-      note: m.note ?? null
-    }))
+    input.mutations.map((m) => {
+      const owner = resolveOwner(m);
+      return {
+        id: ulid2(),
+        journalId,
+        coaId: m.coaId,
+        debit: Math.trunc(m.debit ?? 0),
+        credit: Math.trunc(m.credit ?? 0),
+        note: m.note ?? null,
+        ownerScope: owner.scope,
+        ownerUserId: owner.userId
+      };
+    })
   );
   return journalId;
 }
@@ -1572,6 +1616,57 @@ var creditCardService = {
     );
     const updatedHotMoney = await this.getHotMoneySummary();
     return { journal_id: journalId, hot_money: updatedHotMoney };
+  },
+  async recordCardExpense(input) {
+    const hotMoney = await this.getHotMoneySummary();
+    if (input.amount > hotMoney.available_limit) {
+      throw new BadRequestError("Limit kartu kredit tidak mencukupi");
+    }
+    const [expenseCoa] = await accountingDb.select().from(accountingCoas).where(eq2(accountingCoas.id, input.coa_id));
+    if (!expenseCoa || expenseCoa.type !== "EXPENSE") {
+      throw new BadRequestError("Invalid EXPENSE COA");
+    }
+    const periodKey = toPeriodKey(input.expense_date);
+    const journalId = await accountingDb.transaction(
+      (tx) => insertBalancedJournal(tx, {
+        journalDate: input.expense_date,
+        referenceType: "CC_EXPENSE",
+        periodKey,
+        description: input.note?.trim() || `Belanja CC: ${expenseCoa.name}`,
+        recordedBy: input.recorded_by ?? "Suami",
+        mutations: [
+          { coaId: input.coa_id, debit: input.amount, credit: 0, note: "Beban belanja CC" },
+          { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: 0, credit: input.amount, note: "Tagihan CC bertambah" }
+        ]
+      })
+    );
+    return { journal_id: journalId, hot_money: await this.getHotMoneySummary() };
+  },
+  async payCardBill(input) {
+    const periodKey = toPeriodKey(input.paid_date);
+    try {
+      const journalId = await accountingDb.transaction(
+        (tx) => insertBalancedJournal(tx, {
+          journalDate: input.paid_date,
+          referenceType: "CC_PAYMENT",
+          periodKey,
+          description: input.note?.trim() || "Pelunasan Tagihan Kartu Kredit",
+          recordedBy: input.recorded_by ?? "Suami",
+          idempotencyKey: input.idempotency_key ?? null,
+          mutations: [
+            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: input.amount, credit: 0, note: "Pelunasan liabilitas CC" },
+            { coaId: input.wallet_coa_id, debit: 0, credit: input.amount, note: "Kas keluar pelunasan CC" }
+          ]
+        })
+      );
+      return { journal_id: journalId, hot_money: await this.getHotMoneySummary() };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("uq_journal_idempotency") || msg.includes("duplicate key")) {
+        throw new ConflictError("Pelunasan CC duplikat terdeteksi");
+      }
+      throw err;
+    }
   }
 };
 
@@ -1579,7 +1674,6 @@ var creditCardService = {
 init_builder();
 init_accounting_db();
 import { and, eq as eq3, gte, lte } from "drizzle-orm";
-import { ulid as ulid4 } from "ulid";
 var MONTH_NAMES_ID = [
   "Jan",
   "Feb",
@@ -1603,26 +1697,6 @@ function resolveScheduledAmount(schedules, periodKey) {
     }
   }
   return matched;
-}
-function getTodayParts() {
-  const now = /* @__PURE__ */ new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth() + 1;
-  const d = now.getDate();
-  return {
-    year: y,
-    month: m,
-    day: d,
-    iso: `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`
-  };
-}
-function isOnOrAfterPayday(year, month, payday) {
-  const today = getTodayParts();
-  if (today.year > year) return true;
-  if (today.year < year) return false;
-  if (today.month > month) return true;
-  if (today.month < month) return false;
-  return today.day >= payday;
 }
 function nextPeriod(periodKey) {
   const [y, m] = periodKey.split("-").map(Number);
@@ -1648,7 +1722,7 @@ var salaryService = {
         eq3(accountingLedgerJournals.periodKey, periodKey)
       )
     );
-    if (existing) {
+    if (existing && !existing.isReversed) {
       const muts = await accountingDb.select().from(accountingLedgerMutations).where(eq3(accountingLedgerMutations.journalId, existing.id));
       const postedAmount = muts.find((m) => m.coaId === ACCOUNTING_COA_IDS.SALARY_PKWTT)?.credit ?? scheduledAmount;
       return {
@@ -1660,66 +1734,81 @@ var salaryService = {
         journal_id: existing.id
       };
     }
-    if (!isOnOrAfterPayday(year, month, payday) || scheduledAmount <= 0) {
-      return {
-        period_key: periodKey,
-        status: "PROJECTED",
-        amount: scheduledAmount,
-        payday,
-        delta_from_prev_year: deltaFromPrevYear,
-        journal_id: null
-      };
-    }
-    const paydayDate = `${periodKey}-${String(payday).padStart(2, "0")}`;
-    const monthLabel = `${MONTH_NAMES_ID[month - 1]} ${year}`;
-    const journalId = await accountingDb.transaction(async (tx) => {
-      const newId = ulid4();
-      const inserted = await tx.insert(accountingLedgerJournals).values({
-        id: newId,
-        journalDate: paydayDate,
-        referenceType: "AUTO_SALARY",
-        referenceId: periodKey,
-        periodKey,
-        description: `Gaji Tetap PKWTT ${monthLabel}`,
-        recordedBy: "Suami"
-      }).onConflictDoNothing().returning({ id: accountingLedgerJournals.id });
-      if (inserted.length > 0) {
-        await tx.insert(accountingLedgerMutations).values([
-          {
-            id: ulid4(),
-            journalId: newId,
-            coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL,
-            debit: scheduledAmount,
-            credit: 0,
-            note: `Auto-post gaji tgl ${payday}`
-          },
-          {
-            id: ulid4(),
-            journalId: newId,
-            coaId: ACCOUNTING_COA_IDS.SALARY_PKWTT,
-            debit: 0,
-            credit: scheduledAmount,
-            note: `Gaji PKWTT ${monthLabel}`
-          }
-        ]);
-        return newId;
-      }
-      const [raceWinner] = await tx.select({ id: accountingLedgerJournals.id }).from(accountingLedgerJournals).where(
-        and(
-          eq3(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
-          eq3(accountingLedgerJournals.periodKey, periodKey)
-        )
-      );
-      return raceWinner?.id ?? null;
-    });
     return {
       period_key: periodKey,
-      status: "POSTED",
+      status: "PROJECTED",
       amount: scheduledAmount,
       payday,
       delta_from_prev_year: deltaFromPrevYear,
-      journal_id: journalId
+      journal_id: null
     };
+  },
+  async confirmSalary(input) {
+    const periodKey = formatPeriodKey(input.year, input.month);
+    const [group] = await accountingDb.select().from(accountingGroups).where(eq3(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+    if (!group) {
+      throw new NotFoundError("FIXED_SALARY_PKWTT group not found");
+    }
+    const payday = group.meta.payday ?? 28;
+    const schedules = group.meta.schedules ?? [];
+    const scheduledAmount = resolveScheduledAmount(schedules, periodKey);
+    const finalAmount = input.amount ?? scheduledAmount;
+    if (finalAmount <= 0) {
+      throw new BadRequestError("Nominal gaji harus lebih dari 0");
+    }
+    const receivedDate = input.received_date ?? `${periodKey}-${String(payday).padStart(2, "0")}`;
+    const walletCoaId = input.wallet_coa_id ?? ACCOUNTING_COA_IDS.BANK_PAYROLL;
+    const monthLabel = `${MONTH_NAMES_ID[input.month - 1]} ${input.year}`;
+    const idemKey = input.idempotency_key || `auto_salary:${periodKey}`;
+    try {
+      const journalId = await accountingDb.transaction(async (tx) => {
+        const [existing] = await tx.select({ id: accountingLedgerJournals.id, isReversed: accountingLedgerJournals.isReversed }).from(accountingLedgerJournals).where(
+          and(
+            eq3(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+            eq3(accountingLedgerJournals.periodKey, periodKey)
+          )
+        );
+        if (existing && !existing.isReversed) {
+          throw new ConflictError(`Gaji periode ${periodKey} sudah dikonfirmasi`);
+        }
+        return insertBalancedJournal(tx, {
+          journalDate: receivedDate,
+          referenceType: "AUTO_SALARY",
+          referenceId: periodKey,
+          periodKey,
+          description: `Gaji Tetap PKWTT ${monthLabel}`,
+          recordedBy: "Suami",
+          idempotencyKey: idemKey,
+          mutations: [
+            {
+              coaId: walletCoaId,
+              debit: finalAmount,
+              credit: 0,
+              note: `Konfirmasi gaji masuk ${receivedDate}`
+            },
+            {
+              coaId: ACCOUNTING_COA_IDS.SALARY_PKWTT,
+              debit: 0,
+              credit: finalAmount,
+              note: `Gaji PKWTT ${monthLabel}`
+            }
+          ]
+        });
+      });
+      return {
+        period_key: periodKey,
+        status: "POSTED",
+        amount: finalAmount,
+        received_date: receivedDate,
+        journal_id: journalId
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("uq_auto_salary_period") || msg.includes("uq_journal_idempotency") || msg.includes("duplicate key")) {
+        throw new ConflictError(`Gaji periode ${periodKey} sudah dikonfirmasi`);
+      }
+      throw err;
+    }
   },
   async getTimeline(from, to) {
     if (from > to) {
@@ -2136,8 +2225,8 @@ var dashboardService = {
 // apps/modules/glow-money/transaction.service.ts
 init_builder();
 init_accounting_db();
-import { desc as desc2, eq as eq6, inArray as inArray2 } from "drizzle-orm";
-import { ulid as ulid5 } from "ulid";
+import { desc as desc2, eq as eq6, inArray as inArray3, sql as sql7 } from "drizzle-orm";
+import { ulid as ulid4 } from "ulid";
 function addMonthsPeriod(startPeriod, offset) {
   const [yStr, mStr] = startPeriod.split("-");
   const totalMonths = Number(yStr) * 12 + (Number(mStr) - 1) + offset;
@@ -2222,7 +2311,7 @@ var transactionService = {
     if (input.from_coa_id === input.to_coa_id) {
       throw new BadRequestError("Sumber dan tujuan transfer tidak boleh sama");
     }
-    const coas = await accountingDb.select().from(accountingCoas).where(inArray2(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
+    const coas = await accountingDb.select().from(accountingCoas).where(inArray3(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
     const fromCoa = coas.find((c) => c.id === input.from_coa_id);
     const toCoa = coas.find((c) => c.id === input.to_coa_id);
     if (!fromCoa || fromCoa.type !== "ASSET" || !toCoa || toCoa.type !== "ASSET") {
@@ -2248,7 +2337,7 @@ var transactionService = {
     if (input.from_coa_id === input.to_coa_id) {
       throw new BadRequestError("Source and destination wallet must differ");
     }
-    const coas = await accountingDb.select().from(accountingCoas).where(inArray2(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
+    const coas = await accountingDb.select().from(accountingCoas).where(inArray3(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
     const fromCoa = coas.find((c) => c.id === input.from_coa_id);
     const toCoa = coas.find((c) => c.id === input.to_coa_id);
     if (!fromCoa || fromCoa.type !== "ASSET" || !toCoa || toCoa.type !== "ASSET") {
@@ -2283,7 +2372,7 @@ var transactionService = {
           throw new NotFoundError("EXPENSE_BILLS group not found");
         }
         const newBill = {
-          id: `bill_${ulid5()}`,
+          id: `bill_${ulid4()}`,
           title: input.title.trim(),
           amount: input.amount,
           coa_id: coaId2,
@@ -2327,7 +2416,7 @@ var transactionService = {
       if (!debtGroup) {
         throw new NotFoundError("INTERNAL_DEBT group not found");
       }
-      const planId = `inst_${ulid5()}`;
+      const planId = `inst_${ulid4()}`;
       const newPlan = {
         loan_journal_id: planId,
         title: input.title.trim(),
@@ -2367,31 +2456,100 @@ var transactionService = {
         );
       }
     }
-    return accountingDb.transaction(async (tx) => {
-      const groups = await tx.select().from(accountingGroups).where(
-        inArray2(accountingGroups.id, [
-          ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
-          ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
-        ])
-      );
-      const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
-      const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
-      const bills = billsGroup?.meta.bills ?? [];
-      const bill = bills.find((b) => b.id === targetId);
-      if (bill) {
-        const payAmount2 = input.amount ?? bill.amount;
-        const periodKey2 = input.period_key ?? bill.period_key;
-        const desc6 = input.description?.trim() || bill.title;
-        let journalId2;
+    try {
+      return await accountingDb.transaction(async (tx) => {
+        const locked = await tx.execute(
+          sql7`SELECT id, meta FROM accounting_groups WHERE id IN (${ACCOUNTING_GROUP_IDS.EXPENSE_BILLS}, ${ACCOUNTING_GROUP_IDS.INTERNAL_DEBT}) FOR UPDATE`
+        );
+        const rows = locked.rows;
+        const billsGroup = rows.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
+        const debtGroup = rows.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+        const bills = billsGroup?.meta.bills ?? [];
+        const bill = bills.find((b) => b.id === targetId);
+        if (bill) {
+          const payAmount2 = input.amount ?? bill.amount;
+          const periodKey2 = input.period_key ?? bill.period_key;
+          const desc6 = input.description?.trim() || bill.title;
+          const idemKey2 = input.idempotency_key || `pay:${bill.id}:${periodKey2}`;
+          let journalId2;
+          if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
+            const feeAmt = input.fee_amount ?? 0;
+            const feeMode = input.fee_paid_from ?? "LIMIT";
+            const mutations = [
+              { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount2, credit: 0, note: `Bayar ${desc6}` },
+              {
+                coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
+                debit: 0,
+                credit: feeMode === "LIMIT" ? payAmount2 + feeAmt : payAmount2,
+                note: "Tagihan CC baru"
+              }
+            ];
+            if (feeAmt > 0) {
+              mutations.push({ coaId: ACCOUNTING_COA_IDS.FINANCE_FEE, debit: feeAmt, credit: 0, note: "Biaya admin CC" });
+              if (feeMode === "BANK") {
+                mutations.push({ coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL, debit: 0, credit: feeAmt, note: "Fee CC dari bank" });
+              }
+            }
+            journalId2 = await insertBalancedJournal(tx, {
+              journalDate: input.paid_date,
+              referenceType: "CC_ROLLOVER",
+              referenceId: bill.id,
+              periodKey: periodKey2,
+              description: desc6,
+              recordedBy: input.recorded_by ?? "Suami",
+              idempotencyKey: idemKey2,
+              mutations
+            });
+          } else {
+            journalId2 = await insertBalancedJournal(tx, {
+              journalDate: input.paid_date,
+              referenceType: "BILL_PAYMENT",
+              referenceId: bill.id,
+              periodKey: periodKey2,
+              description: desc6,
+              recordedBy: input.recorded_by ?? "Suami",
+              idempotencyKey: idemKey2,
+              mutations: [
+                { coaId: bill.coa_id, debit: payAmount2, credit: 0, note: `Bayar tagihan ${desc6}` },
+                { coaId: sourceCoaId, debit: 0, credit: payAmount2, note: "Pembayaran tagihan" }
+              ]
+            });
+          }
+          await tx.update(accountingGroups).set({
+            meta: { ...billsGroup.meta, bills: bills.filter((b) => b.id !== bill.id) },
+            modifiedOn: /* @__PURE__ */ new Date()
+          }).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+          return { journal_id: journalId2, status: "PAID" };
+        }
+        const [parsedLoanId, parsedPeriod] = targetId.includes(":") ? targetId.split(":") : [targetId, input.period_key];
+        const periodKey = input.period_key ?? parsedPeriod;
+        if (!periodKey) {
+          throw new NotFoundError("Scheduled bill or installment period not found");
+        }
+        const plans = debtGroup?.meta.installments ?? [];
+        const planIndex = plans.findIndex((p) => p.loan_journal_id === parsedLoanId);
+        if (planIndex === -1) {
+          throw new NotFoundError("Scheduled bill or installment not found");
+        }
+        const plan = plans[planIndex];
+        const paidPeriods = plan.paid_periods ?? [];
+        if (paidPeriods.includes(periodKey)) {
+          throw new ConflictError(`Cicilan periode ${periodKey} sudah dibayar`);
+        }
+        const payAmount = input.amount ?? plan.per_month;
+        const instNum = Math.max(1, plan.schedule.indexOf(periodKey) + 1);
+        const desc5 = input.description?.trim() || `${plan.title} (${instNum}/${plan.tenor})`;
+        const idemKey = input.idempotency_key || `pay:${plan.loan_journal_id}:${periodKey}`;
+        let journalId;
         if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
           const feeAmt = input.fee_amount ?? 0;
           const feeMode = input.fee_paid_from ?? "LIMIT";
           const mutations = [
-            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount2, credit: 0, note: `Bayar ${desc6}` },
+            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount, credit: 0, note: `Bayar ${desc5}` },
             {
               coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
               debit: 0,
-              credit: feeMode === "LIMIT" ? payAmount2 + feeAmt : payAmount2,
+              credit: feeMode === "LIMIT" ? payAmount + feeAmt : payAmount,
               note: "Tagihan CC baru"
             }
           ];
@@ -2401,124 +2559,135 @@ var transactionService = {
               mutations.push({ coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL, debit: 0, credit: feeAmt, note: "Fee CC dari bank" });
             }
           }
-          journalId2 = await insertBalancedJournal(tx, {
+          journalId = await insertBalancedJournal(tx, {
             journalDate: input.paid_date,
             referenceType: "CC_ROLLOVER",
-            referenceId: bill.id,
-            periodKey: periodKey2,
-            description: desc6,
+            referenceId: `${plan.loan_journal_id}:${periodKey}`,
+            periodKey,
+            description: desc5,
             recordedBy: input.recorded_by ?? "Suami",
+            idempotencyKey: idemKey,
+            mutations
+          });
+        } else if (plan.kind === "EXTERNAL_INSTALLMENT") {
+          const targetLiabilityCoa = plan.coa_id || ACCOUNTING_COA_IDS.EXTERNAL_LIABILITY;
+          const feeAmt = input.fee_amount ?? 0;
+          const mutations = [
+            { coaId: targetLiabilityCoa, debit: payAmount, credit: 0, note: `Pokok ${desc5}` },
+            ...feeAmt > 0 ? [{ coaId: ACCOUNTING_COA_IDS.FINANCE_FEE, debit: feeAmt, credit: 0, note: `Admin ${desc5}` }] : [],
+            { coaId: sourceCoaId, debit: 0, credit: payAmount + feeAmt, note: "Pembayaran cicilan bank" }
+          ];
+          journalId = await insertBalancedJournal(tx, {
+            journalDate: input.paid_date,
+            referenceType: "BILL_PAYMENT",
+            referenceId: `${plan.loan_journal_id}:${periodKey}`,
+            periodKey,
+            description: desc5,
+            recordedBy: input.recorded_by ?? "Suami",
+            idempotencyKey: idemKey,
             mutations
           });
         } else {
-          journalId2 = await insertBalancedJournal(tx, {
+          journalId = await insertBalancedJournal(tx, {
             journalDate: input.paid_date,
-            referenceType: "BILL_PAYMENT",
-            referenceId: bill.id,
-            periodKey: periodKey2,
-            description: desc6,
+            referenceType: "DEBT_INSTALLMENT",
+            referenceId: `${plan.loan_journal_id}:${periodKey}`,
+            periodKey,
+            description: desc5,
             recordedBy: input.recorded_by ?? "Suami",
+            idempotencyKey: idemKey,
             mutations: [
-              { coaId: bill.coa_id, debit: payAmount2, credit: 0, note: `Bayar tagihan ${desc6}` },
-              { coaId: sourceCoaId, debit: 0, credit: payAmount2, note: "Pembayaran tagihan" }
+              { coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY, debit: payAmount, credit: 0, note: "Saldo tabungan kembali" },
+              { coaId: sourceCoaId, debit: 0, credit: payAmount, note: `Potong kas ${periodKey}` }
             ]
           });
         }
+        const updatedPlans = [...plans];
+        updatedPlans[planIndex] = { ...plan, paid_periods: [...paidPeriods, periodKey] };
         await tx.update(accountingGroups).set({
-          meta: { ...billsGroup.meta, bills: bills.filter((b) => b.id !== bill.id) },
+          meta: { ...debtGroup.meta, installments: updatedPlans },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
-        return { journal_id: journalId2, status: "PAID" };
+        }).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+        return { journal_id: journalId, status: "PAID" };
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("uq_journal_idempotency") || msg.includes("duplicate key")) {
+        throw new ConflictError("Pembayaran duplikat terdeteksi (idempotency)");
       }
-      const [parsedLoanId, parsedPeriod] = targetId.includes(":") ? targetId.split(":") : [targetId, input.period_key];
-      const periodKey = input.period_key ?? parsedPeriod;
-      if (!periodKey) {
-        throw new NotFoundError("Scheduled bill or installment period not found");
+      throw err;
+    }
+  },
+  async reverseJournal(journalId, reversalDate) {
+    return accountingDb.transaction(async (tx) => {
+      const [orig] = await tx.select().from(accountingLedgerJournals).where(eq6(accountingLedgerJournals.id, journalId));
+      if (!orig) {
+        throw new NotFoundError("Journal not found");
       }
-      const plans = debtGroup?.meta.installments ?? [];
-      const planIndex = plans.findIndex((p) => p.loan_journal_id === parsedLoanId);
-      if (planIndex === -1) {
-        throw new NotFoundError("Scheduled bill or installment not found");
+      if (orig.isReversed) {
+        throw new BadRequestError("Jurnal ini sudah dibalik sebelumnya");
       }
-      const plan = plans[planIndex];
-      const paidPeriods = plan.paid_periods ?? [];
-      if (paidPeriods.includes(periodKey)) {
-        throw new BadRequestError(`Installment for ${periodKey} is already paid`);
+      if (orig.isPreCutoff) {
+        throw new BadRequestError("Jurnal pra-cut-off tidak dapat dibalik");
       }
-      const payAmount = input.amount ?? plan.per_month;
-      const instNum = Math.max(1, plan.schedule.indexOf(periodKey) + 1);
-      const desc5 = input.description?.trim() || `${plan.title} (${instNum}/${plan.tenor})`;
-      let journalId;
-      if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
-        const feeAmt = input.fee_amount ?? 0;
-        const feeMode = input.fee_paid_from ?? "LIMIT";
-        const mutations = [
-          { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount, credit: 0, note: `Bayar ${desc5}` },
-          {
-            coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
-            debit: 0,
-            credit: feeMode === "LIMIT" ? payAmount + feeAmt : payAmount,
-            note: "Tagihan CC baru"
+      const origMutations = await tx.select().from(accountingLedgerMutations).where(eq6(accountingLedgerMutations.journalId, journalId));
+      const revDate = reversalDate ?? (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      const reversalJournalId = await insertBalancedJournal(tx, {
+        journalDate: revDate,
+        referenceType: "REVERSAL",
+        referenceId: orig.id,
+        periodKey: toPeriodKey(revDate),
+        description: `Pembalik: ${orig.description}`,
+        recordedBy: orig.recordedBy,
+        reversedJournalId: orig.id,
+        mutations: origMutations.map((m) => ({
+          coaId: m.coaId,
+          debit: m.credit,
+          credit: m.debit,
+          note: `Pembalik mutasi ${m.id}`,
+          ownerScope: m.ownerScope,
+          ownerUserId: m.ownerUserId
+        }))
+      });
+      await tx.update(accountingLedgerJournals).set({ isReversed: true }).where(eq6(accountingLedgerJournals.id, orig.id));
+      if ((orig.referenceType === "BILL_PAYMENT" || orig.referenceType === "DEBT_INSTALLMENT") && orig.referenceId) {
+        if (orig.referenceId.includes(":")) {
+          const [loanId, pk] = orig.referenceId.split(":");
+          const [debtGroup] = await tx.select().from(accountingGroups).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+          if (debtGroup) {
+            const plans = (debtGroup.meta.installments ?? []).map(
+              (p) => p.loan_journal_id === loanId ? { ...p, paid_periods: (p.paid_periods ?? []).filter((x) => x !== pk) } : p
+            );
+            await tx.update(accountingGroups).set({ meta: { ...debtGroup.meta, installments: plans }, modifiedOn: /* @__PURE__ */ new Date() }).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
           }
-        ];
-        if (feeAmt > 0) {
-          mutations.push({ coaId: ACCOUNTING_COA_IDS.FINANCE_FEE, debit: feeAmt, credit: 0, note: "Biaya admin CC" });
-          if (feeMode === "BANK") {
-            mutations.push({ coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL, debit: 0, credit: feeAmt, note: "Fee CC dari bank" });
+        } else if (orig.referenceId.startsWith("bill_")) {
+          const [billsGroup] = await tx.select().from(accountingGroups).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+          const debitMut = origMutations.find((m) => m.debit > 0);
+          if (billsGroup && debitMut) {
+            const restoredBill = {
+              id: orig.referenceId,
+              title: orig.description,
+              amount: debitMut.debit,
+              coa_id: debitMut.coaId,
+              due_date: orig.journalDate,
+              period_key: orig.periodKey
+            };
+            await tx.update(accountingGroups).set({
+              meta: {
+                ...billsGroup.meta,
+                bills: [...billsGroup.meta.bills ?? [], restoredBill]
+              },
+              modifiedOn: /* @__PURE__ */ new Date()
+            }).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
           }
         }
-        journalId = await insertBalancedJournal(tx, {
-          journalDate: input.paid_date,
-          referenceType: "CC_ROLLOVER",
-          referenceId: `${plan.loan_journal_id}:${periodKey}`,
-          periodKey,
-          description: desc5,
-          recordedBy: input.recorded_by ?? "Suami",
-          mutations
-        });
-      } else if (plan.kind === "EXTERNAL_INSTALLMENT") {
-        const targetExpenseCoa = plan.coa_id || ACCOUNTING_COA_IDS.INSTALLMENT_FALLBACK;
-        journalId = await insertBalancedJournal(tx, {
-          journalDate: input.paid_date,
-          referenceType: "BILL_PAYMENT",
-          referenceId: `${plan.loan_journal_id}:${periodKey}`,
-          periodKey,
-          description: desc5,
-          recordedBy: input.recorded_by ?? "Suami",
-          mutations: [
-            { coaId: targetExpenseCoa, debit: payAmount, credit: 0, note: desc5 },
-            { coaId: sourceCoaId, debit: 0, credit: payAmount, note: "Pembayaran cicilan" }
-          ]
-        });
-      } else {
-        journalId = ulid5();
-        await tx.insert(accountingLedgerJournals).values({
-          id: journalId,
-          journalDate: input.paid_date,
-          referenceType: "DEBT_INSTALLMENT",
-          referenceId: `${plan.loan_journal_id}:${periodKey}`,
-          periodKey,
-          description: desc5,
-          recordedBy: input.recorded_by ?? "Suami"
-        });
-        await tx.insert(accountingLedgerMutations).values([
-          { id: ulid5(), journalId, coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY, debit: payAmount, credit: 0, note: "Saldo tabungan kembali" },
-          { id: ulid5(), journalId, coaId: sourceCoaId, debit: 0, credit: payAmount, note: `Potong budget ${periodKey}` },
-          { id: ulid5(), journalId, coaId: ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS, debit: payAmount, credit: 0, note: "Sisa hutang turun" }
-        ]);
       }
-      const updatedPlans = [...plans];
-      updatedPlans[planIndex] = { ...plan, paid_periods: [...paidPeriods, periodKey] };
-      await tx.update(accountingGroups).set({
-        meta: { ...debtGroup.meta, installments: updatedPlans },
-        modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq6(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
-      return { journal_id: journalId, status: "PAID" };
+      return { reversal_journal_id: reversalJournalId, reversed_journal_id: orig.id };
     });
   },
   async getBills(status) {
     const groups = await accountingDb.select().from(accountingGroups).where(
-      inArray2(accountingGroups.id, [
+      inArray3(accountingGroups.id, [
         ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
         ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
       ])
@@ -2578,7 +2747,7 @@ var transactionService = {
       }).from(accountingLedgerJournals).innerJoin(
         accountingLedgerMutations,
         eq6(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
-      ).where(inArray2(accountingLedgerJournals.referenceType, ["BILL_PAYMENT", "DEBT_INSTALLMENT"])).orderBy(desc2(accountingLedgerJournals.journalDate));
+      ).where(inArray3(accountingLedgerJournals.referenceType, ["BILL_PAYMENT", "DEBT_INSTALLMENT"])).orderBy(desc2(accountingLedgerJournals.journalDate));
       const seen = /* @__PURE__ */ new Set();
       for (const row of paidJournals) {
         if (row.debit <= 0 || seen.has(row.id)) continue;
@@ -2612,7 +2781,7 @@ var transactionService = {
   async updateBillOrInstallment(id, patch) {
     return accountingDb.transaction(async (tx) => {
       const groups = await tx.select().from(accountingGroups).where(
-        inArray2(accountingGroups.id, [
+        inArray3(accountingGroups.id, [
           ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
           ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
         ])
@@ -2682,7 +2851,7 @@ var transactionService = {
   async deleteBillOrInstallment(id) {
     return accountingDb.transaction(async (tx) => {
       const groups = await tx.select().from(accountingGroups).where(
-        inArray2(accountingGroups.id, [
+        inArray3(accountingGroups.id, [
           ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
           ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
         ])
@@ -2717,8 +2886,8 @@ var transactionService = {
 // apps/modules/glow-money/user.service.ts
 init_builder();
 init_accounting_db();
-import { and as and3, asc as asc3, eq as eq7, inArray as inArray3 } from "drizzle-orm";
-import { ulid as ulid6 } from "ulid";
+import { and as and3, asc as asc3, eq as eq7, inArray as inArray4 } from "drizzle-orm";
+import { ulid as ulid5 } from "ulid";
 var userService = {
   async listUsersWithResponsibilities(familyCode = "FAM_RAYHAN", year, month) {
     const now = /* @__PURE__ */ new Date();
@@ -2790,7 +2959,7 @@ var userService = {
       throw new ConflictError("Email sudah terdaftar");
     }
     const passwordHash = await Bun.password.hash(input.password);
-    const id = `usr_${ulid6()}`;
+    const id = `usr_${ulid5()}`;
     const [created] = await accountingDb.insert(users).values({
       id,
       email: normalizedEmail,
@@ -2858,7 +3027,7 @@ var userService = {
         await tx.update(accountingCoas).set({ fundHolderUserId: userId, modifiedOn: /* @__PURE__ */ new Date() }).where(
           and3(
             eq7(accountingCoas.familyCode, target.familyCode),
-            inArray3(accountingCoas.id, coaIds)
+            inArray4(accountingCoas.id, coaIds)
           )
         );
       }
@@ -3126,7 +3295,7 @@ ${domain.systemPromptHint}`;
             type
           }) => {
             const conditions = [
-              filterStatus ? eq8(items.status, filterStatus) : inArray4(items.status, ["inbox", "parked"])
+              filterStatus ? eq8(items.status, filterStatus) : inArray5(items.status, ["inbox", "parked"])
             ];
             if (type) {
               conditions.push(eq8(items.type, type));
@@ -3154,7 +3323,7 @@ ${domain.systemPromptHint}`;
             maxDepth: z4.number().int().min(1).max(20).optional()
           }),
           execute: async ({ itemId, maxDepth = 5 }) => {
-            const queryResult = await db.execute(sql7`
+            const queryResult = await db.execute(sql8`
                             WITH RECURSIVE context_chain AS (
                                 SELECT
                                     id,
@@ -3683,8 +3852,7 @@ init_auth_service();
 // apps/modules/glow-money/debt.service.ts
 init_builder();
 init_accounting_db();
-import { eq as eq9 } from "drizzle-orm";
-import { ulid as ulid7 } from "ulid";
+import { eq as eq9, sql as sql9 } from "drizzle-orm";
 function generateSchedulePeriods(startDate, tenor) {
   const [yStr, mStr] = startDate.slice(0, 7).split("-");
   let year = Number(yStr);
@@ -3706,49 +3874,35 @@ var debtService = {
     const perMonth = Math.ceil(input.amount / input.tenor);
     const schedule = generateSchedulePeriods(input.loan_date, input.tenor);
     return accountingDb.transaction(async (tx) => {
-      const [debtGroup] = await tx.select().from(accountingGroups).where(eq9(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      const [debtGroup] = await tx.select().from(accountingGroups).where(eq9(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT)).for("update");
       if (!debtGroup) {
         throw new NotFoundError("INTERNAL_DEBT group not found");
       }
-      const journalId = ulid7();
-      const { accountingLedgerJournals: accountingLedgerJournals2, accountingLedgerMutations: accountingLedgerMutations2 } = await Promise.resolve().then(() => (init_accounting_db(), accounting_db_exports));
-      await tx.insert(accountingLedgerJournals2).values({
-        id: journalId,
+      const journalId = await insertBalancedJournal(tx, {
         journalDate: input.loan_date,
         referenceType: "SAVINGS_LOAN",
         periodKey,
         description: `Pinjam Tabungan: ${input.title}`,
-        recordedBy: input.recorded_by ?? "Suami"
+        recordedBy: input.recorded_by ?? "Suami",
+        mutations: [
+          {
+            coaId: input.target_coa_id,
+            debit: input.amount,
+            credit: 0,
+            note: "Tambah kas belanja dari tabungan"
+          },
+          {
+            coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY,
+            debit: 0,
+            credit: input.amount,
+            note: "Saldo tabungan dipinjam"
+          }
+        ]
       });
-      await tx.insert(accountingLedgerMutations2).values([
-        {
-          id: ulid7(),
-          journalId,
-          coaId: input.target_coa_id,
-          debit: input.amount,
-          credit: 0,
-          note: "Tambah kas belanja"
-        },
-        {
-          id: ulid7(),
-          journalId,
-          coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY,
-          debit: 0,
-          credit: input.amount,
-          note: "Saldo tabungan berkurang"
-        },
-        {
-          id: ulid7(),
-          journalId,
-          coaId: ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS,
-          debit: 0,
-          credit: input.amount,
-          note: "Track kewajiban internal"
-        }
-      ]);
       const newPlan = {
         loan_journal_id: journalId,
         title: input.title,
+        kind: "INTERNAL_DEBT",
         total: input.amount,
         tenor: input.tenor,
         per_month: perMonth,
@@ -3768,75 +3922,73 @@ var debtService = {
     });
   },
   async payInstallment(input) {
-    return accountingDb.transaction(async (tx) => {
-      const [debtGroup] = await tx.select().from(accountingGroups).where(eq9(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
-      if (!debtGroup) {
-        throw new NotFoundError("INTERNAL_DEBT group not found");
-      }
-      const plans = debtGroup.meta.installments ?? [];
-      const planIndex = plans.findIndex((p) => p.loan_journal_id === input.loan_journal_id);
-      if (planIndex === -1) {
-        throw new NotFoundError("Installment plan not found");
-      }
-      const plan = plans[planIndex];
-      if (!plan.schedule.includes(input.period_key)) {
-        throw new BadRequestError(`Period ${input.period_key} is not in installment schedule`);
-      }
-      const paidPeriods = plan.paid_periods ?? [];
-      if (paidPeriods.includes(input.period_key)) {
-        throw new BadRequestError(`Installment for ${input.period_key} is already paid`);
-      }
-      const installmentNum = plan.schedule.indexOf(input.period_key) + 1;
-      const amount = plan.per_month;
-      const journalId = ulid7();
-      const { accountingLedgerJournals: accountingLedgerJournals2, accountingLedgerMutations: accountingLedgerMutations2 } = await Promise.resolve().then(() => (init_accounting_db(), accounting_db_exports));
-      await tx.insert(accountingLedgerJournals2).values({
-        id: journalId,
-        journalDate: input.paid_date,
-        referenceType: "DEBT_INSTALLMENT",
-        referenceId: `${input.loan_journal_id}:${input.period_key}`,
-        periodKey: input.period_key,
-        description: `Cicilan ${installmentNum}/${plan.tenor} ${plan.title}`,
-        recordedBy: input.recorded_by ?? "Suami"
-      });
-      await tx.insert(accountingLedgerMutations2).values([
-        {
-          id: ulid7(),
-          journalId,
-          coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY,
-          debit: amount,
-          credit: 0,
-          note: "Saldo tabungan kembali"
-        },
-        {
-          id: ulid7(),
-          journalId,
-          coaId: input.wallet_coa_id,
-          debit: 0,
-          credit: amount,
-          note: `Potong budget ${input.period_key}`
-        },
-        {
-          id: ulid7(),
-          journalId,
-          coaId: ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS,
-          debit: amount,
-          credit: 0,
-          note: "Sisa hutang turun"
+    const idemKey = input.idempotency_key || `pay:${input.loan_journal_id}:${input.period_key}`;
+    try {
+      return await accountingDb.transaction(async (tx) => {
+        const locked = await tx.execute(
+          sql9`SELECT id, meta FROM accounting_groups WHERE id = ${ACCOUNTING_GROUP_IDS.INTERNAL_DEBT} FOR UPDATE`
+        );
+        const debtGroup = locked.rows[0];
+        if (!debtGroup) {
+          throw new NotFoundError("INTERNAL_DEBT group not found");
         }
-      ]);
-      const updatedPlan = {
-        ...plan,
-        paid_periods: [...paidPeriods, input.period_key]
-      };
-      const updatedPlans = [...plans];
-      updatedPlans[planIndex] = updatedPlan;
-      await tx.update(accountingGroups).set({
-        meta: { ...debtGroup.meta, installments: updatedPlans },
-        modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq9(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
-      return { journal_id: journalId, installment_plan: updatedPlan };
-    });
+        const plans = debtGroup.meta.installments ?? [];
+        const planIndex = plans.findIndex((p) => p.loan_journal_id === input.loan_journal_id);
+        if (planIndex === -1) {
+          throw new NotFoundError("Installment plan not found");
+        }
+        const plan = plans[planIndex];
+        if (!plan.schedule.includes(input.period_key)) {
+          throw new BadRequestError(`Period ${input.period_key} is not in installment schedule`);
+        }
+        const paidPeriods = plan.paid_periods ?? [];
+        if (paidPeriods.includes(input.period_key)) {
+          throw new ConflictError(`Cicilan periode ${input.period_key} sudah dibayar`);
+        }
+        const installmentNum = plan.schedule.indexOf(input.period_key) + 1;
+        const amount = plan.per_month;
+        const journalId = await insertBalancedJournal(tx, {
+          journalDate: input.paid_date,
+          referenceType: "DEBT_INSTALLMENT",
+          referenceId: `${input.loan_journal_id}:${input.period_key}`,
+          periodKey: input.period_key,
+          description: `Cicilan ${installmentNum}/${plan.tenor} ${plan.title}`,
+          recordedBy: input.recorded_by ?? "Suami",
+          idempotencyKey: idemKey,
+          mutations: [
+            {
+              coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY,
+              debit: amount,
+              credit: 0,
+              note: "Pengembalian pinjaman ke tabungan"
+            },
+            {
+              coaId: input.wallet_coa_id,
+              debit: 0,
+              credit: amount,
+              note: `Bayar cicilan tabungan ${input.period_key}`
+            }
+          ]
+        });
+        const updatedPlan = {
+          ...plan,
+          paid_periods: [...paidPeriods, input.period_key]
+        };
+        const updatedPlans = [...plans];
+        updatedPlans[planIndex] = updatedPlan;
+        await tx.update(accountingGroups).set({
+          meta: { ...debtGroup.meta, installments: updatedPlans },
+          modifiedOn: /* @__PURE__ */ new Date()
+        }).where(eq9(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+        return { journal_id: journalId, installment_plan: updatedPlan };
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("uq_journal_idempotency") || msg.includes("duplicate key")) {
+        throw new ConflictError("Pembayaran duplikat terdeteksi (idempotency)");
+      }
+      throw err;
+    }
   }
 };
 
@@ -3990,6 +4142,11 @@ var upsertSalarySchedule = defineEndpoint({
   status: http_status_default.CREATED,
   run: ({ body }) => salaryService.upsertSchedule(body.effective_from, body.amount)
 });
+var confirmSalary = defineEndpoint({
+  body: ConfirmSalarySchema,
+  status: http_status_default.CREATED,
+  run: ({ body }) => salaryService.confirmSalary(body)
+});
 var createExpense = defineEndpoint({
   body: CreateExpenseSchema,
   status: http_status_default.CREATED,
@@ -4072,6 +4229,7 @@ var glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
   r.get("/dashboard", getDashboard);
   r.get("/salary/timeline", getSalaryTimeline);
   r.post("/salary/schedules", upsertSalarySchedule);
+  r.post("/salary/confirm", confirmSalary);
   r.post("/transactions/expense", createExpense);
   r.post("/transactions/income", createIncome);
   r.get("/bills", getBills);
@@ -5292,7 +5450,7 @@ var ItemContextQuerySchema = z13.object({
 
 // apps/modules/items/service.ts
 init_builder();
-import { and as and5, desc as desc4, eq as eq10, sql as sql8 } from "drizzle-orm";
+import { and as and5, desc as desc4, eq as eq10, sql as sql10 } from "drizzle-orm";
 var ItemsService = {
   list: async (filters = {}) => {
     const conditions = [];
@@ -5346,7 +5504,7 @@ var ItemsService = {
     return { id, deleted: true };
   },
   getContextTree: async (itemId, maxDepth = 5) => {
-    const result = await db.execute(sql8`
+    const result = await db.execute(sql10`
             WITH RECURSIVE context_chain AS (
                 SELECT
                     id,

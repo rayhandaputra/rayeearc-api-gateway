@@ -1,6 +1,5 @@
 import { and, eq, gte, lte } from "drizzle-orm";
-import { ulid } from "ulid";
-import { BadRequestError, NotFoundError } from "../../builder";
+import { BadRequestError, ConflictError, NotFoundError } from "../../builder";
 import {
     accountingDb,
     accountingGroups,
@@ -9,7 +8,7 @@ import {
     type SalaryScheduleEntry,
 } from "../../core/database/accounting-db";
 import { ACCOUNTING_COA_IDS, ACCOUNTING_GROUP_IDS } from "./constant";
-import { formatPeriodKey } from "./ledger.helper";
+import { formatPeriodKey, insertBalancedJournal } from "./ledger.helper";
 
 const MONTH_NAMES_ID = [
     "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
@@ -86,7 +85,7 @@ export const salaryService = {
                 ),
             );
 
-        if (existing) {
+        if (existing && !existing.isReversed) {
             const muts = await accountingDb
                 .select()
                 .from(accountingLedgerMutations)
@@ -105,79 +104,104 @@ export const salaryService = {
             };
         }
 
-        if (!isOnOrAfterPayday(year, month, payday) || scheduledAmount <= 0) {
-            return {
-                period_key: periodKey,
-                status: "PROJECTED" as const,
-                amount: scheduledAmount,
-                payday,
-                delta_from_prev_year: deltaFromPrevYear,
-                journal_id: null,
-            };
+        // Never auto-post salary without explicit user confirmation ("Konfirmasi Gaji Masuk").
+        return {
+            period_key: periodKey,
+            status: "PROJECTED" as const,
+            amount: scheduledAmount,
+            payday,
+            delta_from_prev_year: deltaFromPrevYear,
+            journal_id: null,
+        };
+    },
+
+    async confirmSalary(input: {
+        year: number;
+        month: number;
+        amount?: number;
+        received_date?: string;
+        wallet_coa_id?: string;
+        idempotency_key?: string;
+    }) {
+        const periodKey = formatPeriodKey(input.year, input.month);
+        const [group] = await accountingDb
+            .select()
+            .from(accountingGroups)
+            .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+
+        if (!group) {
+            throw new NotFoundError("FIXED_SALARY_PKWTT group not found");
         }
 
-        // Today >= YYYY-MM-28: Idempotently auto-post inside DB transaction
-        const paydayDate = `${periodKey}-${String(payday).padStart(2, "0")}`;
-        const monthLabel = `${MONTH_NAMES_ID[month - 1]} ${year}`;
+        const payday = group.meta.payday ?? 28;
+        const schedules = group.meta.schedules ?? [];
+        const scheduledAmount = resolveScheduledAmount(schedules, periodKey);
+        const finalAmount = input.amount ?? scheduledAmount;
+        if (finalAmount <= 0) {
+            throw new BadRequestError("Nominal gaji harus lebih dari 0");
+        }
 
-        const journalId = await accountingDb.transaction(async (tx) => {
-            const newId = ulid();
-            const inserted = await tx
-                .insert(accountingLedgerJournals)
-                .values({
-                    id: newId,
-                    journalDate: paydayDate,
+        const receivedDate =
+            input.received_date ?? `${periodKey}-${String(payday).padStart(2, "0")}`;
+        const walletCoaId = input.wallet_coa_id ?? ACCOUNTING_COA_IDS.BANK_PAYROLL;
+        const monthLabel = `${MONTH_NAMES_ID[input.month - 1]} ${input.year}`;
+        const idemKey = input.idempotency_key || `auto_salary:${periodKey}`;
+
+        try {
+            const journalId = await accountingDb.transaction(async (tx) => {
+                const [existing] = await tx
+                    .select({ id: accountingLedgerJournals.id, isReversed: accountingLedgerJournals.isReversed })
+                    .from(accountingLedgerJournals)
+                    .where(
+                        and(
+                            eq(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+                            eq(accountingLedgerJournals.periodKey, periodKey),
+                        ),
+                    );
+
+                if (existing && !existing.isReversed) {
+                    throw new ConflictError(`Gaji periode ${periodKey} sudah dikonfirmasi`);
+                }
+
+                return insertBalancedJournal(tx, {
+                    journalDate: receivedDate,
                     referenceType: "AUTO_SALARY",
                     referenceId: periodKey,
                     periodKey,
                     description: `Gaji Tetap PKWTT ${monthLabel}`,
                     recordedBy: "Suami",
-                })
-                .onConflictDoNothing()
-                .returning({ id: accountingLedgerJournals.id });
+                    idempotencyKey: idemKey,
+                    mutations: [
+                        {
+                            coaId: walletCoaId,
+                            debit: finalAmount,
+                            credit: 0,
+                            note: `Konfirmasi gaji masuk ${receivedDate}`,
+                        },
+                        {
+                            coaId: ACCOUNTING_COA_IDS.SALARY_PKWTT,
+                            debit: 0,
+                            credit: finalAmount,
+                            note: `Gaji PKWTT ${monthLabel}`,
+                        },
+                    ],
+                });
+            });
 
-            if (inserted.length > 0) {
-                await tx.insert(accountingLedgerMutations).values([
-                    {
-                        id: ulid(),
-                        journalId: newId,
-                        coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL,
-                        debit: scheduledAmount,
-                        credit: 0,
-                        note: `Auto-post gaji tgl ${payday}`,
-                    },
-                    {
-                        id: ulid(),
-                        journalId: newId,
-                        coaId: ACCOUNTING_COA_IDS.SALARY_PKWTT,
-                        debit: 0,
-                        credit: scheduledAmount,
-                        note: `Gaji PKWTT ${monthLabel}`,
-                    },
-                ]);
-                return newId;
+            return {
+                period_key: periodKey,
+                status: "POSTED" as const,
+                amount: finalAmount,
+                received_date: receivedDate,
+                journal_id: journalId,
+            };
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : "";
+            if (msg.includes("uq_auto_salary_period") || msg.includes("uq_journal_idempotency") || msg.includes("duplicate key")) {
+                throw new ConflictError(`Gaji periode ${periodKey} sudah dikonfirmasi`);
             }
-
-            const [raceWinner] = await tx
-                .select({ id: accountingLedgerJournals.id })
-                .from(accountingLedgerJournals)
-                .where(
-                    and(
-                        eq(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
-                        eq(accountingLedgerJournals.periodKey, periodKey),
-                    ),
-                );
-            return raceWinner?.id ?? null;
-        });
-
-        return {
-            period_key: periodKey,
-            status: "POSTED" as const,
-            amount: scheduledAmount,
-            payday,
-            delta_from_prev_year: deltaFromPrevYear,
-            journal_id: journalId,
-        };
+            throw err;
+        }
     },
 
     async getTimeline(from: string, to: string) {

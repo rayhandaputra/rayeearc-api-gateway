@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
-import { BadRequestError, NotFoundError } from "../../builder";
+import { BadRequestError, ConflictError, NotFoundError } from "../../builder";
 import {
+    accountingCoas,
     accountingDb,
     accountingGroups,
     accountingLedgerMutations,
@@ -119,5 +120,77 @@ export const creditCardService = {
 
         const updatedHotMoney = await this.getHotMoneySummary();
         return { journal_id: journalId, hot_money: updatedHotMoney };
+    },
+
+    async recordCardExpense(input: {
+        coa_id: string;
+        amount: number;
+        expense_date: string;
+        note?: string;
+        recorded_by?: "Suami" | "Istri";
+    }) {
+        const hotMoney = await this.getHotMoneySummary();
+        if (input.amount > hotMoney.available_limit) {
+            throw new BadRequestError("Limit kartu kredit tidak mencukupi");
+        }
+
+        const [expenseCoa] = await accountingDb
+            .select()
+            .from(accountingCoas)
+            .where(eq(accountingCoas.id, input.coa_id));
+        if (!expenseCoa || expenseCoa.type !== "EXPENSE") {
+            throw new BadRequestError("Invalid EXPENSE COA");
+        }
+
+        const periodKey = toPeriodKey(input.expense_date);
+        const journalId = await accountingDb.transaction((tx) =>
+            insertBalancedJournal(tx, {
+                journalDate: input.expense_date,
+                referenceType: "CC_EXPENSE",
+                periodKey,
+                description: input.note?.trim() || `Belanja CC: ${expenseCoa.name}`,
+                recordedBy: input.recorded_by ?? "Suami",
+                mutations: [
+                    { coaId: input.coa_id, debit: input.amount, credit: 0, note: "Beban belanja CC" },
+                    { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: 0, credit: input.amount, note: "Tagihan CC bertambah" },
+                ],
+            }),
+        );
+
+        return { journal_id: journalId, hot_money: await this.getHotMoneySummary() };
+    },
+
+    async payCardBill(input: {
+        amount: number;
+        wallet_coa_id: string;
+        paid_date: string;
+        note?: string;
+        recorded_by?: "Suami" | "Istri";
+        idempotency_key?: string;
+    }) {
+        const periodKey = toPeriodKey(input.paid_date);
+        try {
+            const journalId = await accountingDb.transaction((tx) =>
+                insertBalancedJournal(tx, {
+                    journalDate: input.paid_date,
+                    referenceType: "CC_PAYMENT",
+                    periodKey,
+                    description: input.note?.trim() || "Pelunasan Tagihan Kartu Kredit",
+                    recordedBy: input.recorded_by ?? "Suami",
+                    idempotencyKey: input.idempotency_key ?? null,
+                    mutations: [
+                        { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: input.amount, credit: 0, note: "Pelunasan liabilitas CC" },
+                        { coaId: input.wallet_coa_id, debit: 0, credit: input.amount, note: "Kas keluar pelunasan CC" },
+                    ],
+                }),
+            );
+            return { journal_id: journalId, hot_money: await this.getHotMoneySummary() };
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : "";
+            if (msg.includes("uq_journal_idempotency") || msg.includes("duplicate key")) {
+                throw new ConflictError("Pelunasan CC duplikat terdeteksi");
+            }
+            throw err;
+        }
     },
 };

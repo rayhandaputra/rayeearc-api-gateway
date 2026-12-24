@@ -7,6 +7,7 @@ import {
     BorrowSavingsSchema,
     CategoryIdParamSchema,
     CategoryListQuerySchema,
+    ConfirmSalarySchema,
     CreateBillSchema,
     CreateCategorySchema,
     CreateExpenseSchema,
@@ -133,6 +134,12 @@ export const upsertSalarySchedule = defineEndpoint({
     body: UpsertSalaryScheduleSchema,
     status: HttpStatusCode.CREATED,
     run: ({ body }) => salaryService.upsertSchedule(body.effective_from, body.amount),
+});
+
+export const confirmSalary = defineEndpoint({
+    body: ConfirmSalarySchema,
+    status: HttpStatusCode.CREATED,
+    run: ({ body }) => salaryService.confirmSalary(body),
 });
 
 export const createExpense = defineEndpoint({

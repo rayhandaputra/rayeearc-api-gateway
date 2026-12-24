@@ -27,6 +27,8 @@ export const ACCOUNTING_COA_IDS = {
     TRANSPORT: "coa_12",
     OTHER_EXPENSE: "coa_13",
     INSTALLMENT_FALLBACK: "coa_19",
+    EXTERNAL_LIABILITY: "coa_22",
+    EQUITY_OPENING: "coa_23",
 } as const;
 
 const PeriodKeySchema = z.string().regex(/^\d{4}-\d{2}$/, "Expected YYYY-MM");
@@ -107,6 +109,15 @@ export const SalaryTimelineQuerySchema = z.object({
 export const UpsertSalaryScheduleSchema = z.object({
     effective_from: PeriodKeySchema,
     amount: z.number().int().positive(),
+});
+
+export const ConfirmSalarySchema = z.object({
+    year: z.number().int().min(2020).max(2100),
+    month: z.number().int().min(1).max(12),
+    amount: z.number().int().positive().optional(),
+    received_date: DateSchema.optional(),
+    wallet_coa_id: z.string().min(1).max(26).default(ACCOUNTING_COA_IDS.BANK_PAYROLL),
+    idempotency_key: z.string().max(64).optional(),
 });
 
 export const CreateExpenseSchema = z

@@ -15,7 +15,9 @@ import {
     varchar,
 } from "drizzle-orm/pg-core";
 
-export type AccountType = "ASSET" | "LIABILITY" | "INCOME" | "EXPENSE";
+export type AccountType = "ASSET" | "LIABILITY" | "EQUITY" | "INCOME" | "EXPENSE";
+
+export type OwnerScope = "HUSBAND" | "WIFE" | "SHARED";
 
 export type JournalReferenceType =
     | "AUTO_SALARY"
@@ -26,7 +28,11 @@ export type JournalReferenceType =
     | "BILL_PAYMENT"
     | "SAVINGS_LOAN"
     | "DEBT_INSTALLMENT"
-    | "CC_ROLLOVER";
+    | "CC_ROLLOVER"
+    | "CC_EXPENSE"
+    | "CC_PAYMENT"
+    | "OPENING_BALANCE"
+    | "REVERSAL";
 
 export interface SalaryScheduleEntry {
     effective_from: string; // YYYY-MM
@@ -151,12 +157,19 @@ export const accountingLedgerJournals = pgTable(
             () => users.id,
             { onDelete: "set null" },
         ),
+        idempotencyKey: varchar("idempotency_key", { length: 64 }),
+        reversedJournalId: varchar("reversed_journal_id", { length: 26 }),
+        isReversed: boolean("is_reversed").default(false).notNull(),
+        isPreCutoff: boolean("is_pre_cutoff").default(false).notNull(),
         createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
     },
     (t) => [
         uniqueIndex("uq_auto_salary_period")
             .on(t.referenceType, t.periodKey)
             .where(sql`reference_type = 'AUTO_SALARY'`),
+        uniqueIndex("uq_journal_idempotency")
+            .on(t.idempotencyKey)
+            .where(sql`idempotency_key IS NOT NULL AND is_reversed = FALSE`),
         index("idx_accounting_journals_period").on(t.periodKey, t.journalDate),
         index("idx_accounting_journals_family_period").on(t.familyCode, t.periodKey, t.journalDate),
     ],
@@ -175,9 +188,17 @@ export const accountingLedgerMutations = pgTable(
         debit: bigint("debit", { mode: "number" }).default(0).notNull(),
         credit: bigint("credit", { mode: "number" }).default(0).notNull(),
         note: text("note"),
+        ownerScope: varchar("owner_scope", { length: 16 })
+            .$type<OwnerScope>()
+            .default("SHARED")
+            .notNull(),
+        ownerUserId: varchar("owner_user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
     },
     (t) => [
         index("idx_accounting_mutations_journal").on(t.journalId),
         index("idx_accounting_mutations_coa").on(t.coaId),
+        index("idx_accounting_mutations_owner").on(t.ownerScope, t.ownerUserId),
     ],
 );

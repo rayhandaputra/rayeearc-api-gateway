@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { ulid } from "ulid";
-import { BadRequestError, NotFoundError } from "../../builder";
+import { BadRequestError, ConflictError, NotFoundError } from "../../builder";
 import {
     accountingDb,
     accountingGroups,
@@ -43,65 +43,41 @@ export const debtService = {
             const [debtGroup] = await tx
                 .select()
                 .from(accountingGroups)
-                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT))
+                .for("update");
 
             if (!debtGroup) {
                 throw new NotFoundError("INTERNAL_DEBT group not found");
             }
 
-            // Balanced 4-line or 3-line? Wait:
-            // DR target_coa_id (Bank Payroll) +amount
-            // CR coa_06 (Tabungan Keluarga) -amount (asset out)
-            // CR coa_07 (Hutang ke Tabungan) +amount (liability) -> wait!
-            // If DR Bank = 900k, CR Tabungan = 900k, CR Hutang = 900k -> Debit 900k != Credit 1.8M!
-            // Look at spec Case 3: mut_26 DR Bank 900k, mut_27 CR Tabungan 900k, mut_28 CR Hutang 900k.
-            // To keep double-entry balanced if needed, OR we check: in personal accounting spec Case 3,
-            // Bank (+900k) and Tabungan (-900k) cancel each other on Cash, while Hutang (+900k) tracks internal obligation.
-            // Let's insert the journal + mutations directly inside this atomic tx so it matches Case 3 of the spec!
-            const journalId = ulid();
-            const { accountingLedgerJournals, accountingLedgerMutations } = await import(
-                "../../core/database/accounting-db"
-            );
-
-            await tx.insert(accountingLedgerJournals).values({
-                id: journalId,
+            // Strictly balanced double-entry: ASSET Bank (+) <-> ASSET Tabungan (-)
+            // Internal obligation is tracked in meta.installments without inflating family LIABILITY.
+            const journalId = await insertBalancedJournal(tx, {
                 journalDate: input.loan_date,
                 referenceType: "SAVINGS_LOAN",
                 periodKey,
                 description: `Pinjam Tabungan: ${input.title}`,
                 recordedBy: input.recorded_by ?? "Suami",
+                mutations: [
+                    {
+                        coaId: input.target_coa_id,
+                        debit: input.amount,
+                        credit: 0,
+                        note: "Tambah kas belanja dari tabungan",
+                    },
+                    {
+                        coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY,
+                        debit: 0,
+                        credit: input.amount,
+                        note: "Saldo tabungan dipinjam",
+                    },
+                ],
             });
-
-            await tx.insert(accountingLedgerMutations).values([
-                {
-                    id: ulid(),
-                    journalId,
-                    coaId: input.target_coa_id,
-                    debit: input.amount,
-                    credit: 0,
-                    note: "Tambah kas belanja",
-                },
-                {
-                    id: ulid(),
-                    journalId,
-                    coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY,
-                    debit: 0,
-                    credit: input.amount,
-                    note: "Saldo tabungan berkurang",
-                },
-                {
-                    id: ulid(),
-                    journalId,
-                    coaId: ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS,
-                    debit: 0,
-                    credit: input.amount,
-                    note: "Track kewajiban internal",
-                },
-            ]);
 
             const newPlan: InstallmentPlanEntry = {
                 loan_journal_id: journalId,
                 title: input.title,
+                kind: "INTERNAL_DEBT",
                 total: input.amount,
                 tenor: input.tenor,
                 per_month: perMonth,
@@ -132,94 +108,90 @@ export const debtService = {
         wallet_coa_id: string;
         paid_date: string;
         recorded_by?: "Suami" | "Istri";
+        idempotency_key?: string;
     }) {
-        return accountingDb.transaction(async (tx) => {
-            const [debtGroup] = await tx
-                .select()
-                .from(accountingGroups)
-                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+        const idemKey = input.idempotency_key || `pay:${input.loan_journal_id}:${input.period_key}`;
 
-            if (!debtGroup) {
-                throw new NotFoundError("INTERNAL_DEBT group not found");
-            }
+        try {
+            return await accountingDb.transaction(async (tx) => {
+                // Row-lock grp_05 to prevent concurrent double-payments
+                const locked = await tx.execute(
+                    sql`SELECT id, meta FROM accounting_groups WHERE id = ${ACCOUNTING_GROUP_IDS.INTERNAL_DEBT} FOR UPDATE`,
+                );
+                const debtGroup = locked.rows[0] as
+                    | { id: string; meta: typeof accountingGroups.$inferSelect.meta }
+                    | undefined;
 
-            const plans = debtGroup.meta.installments ?? [];
-            const planIndex = plans.findIndex((p) => p.loan_journal_id === input.loan_journal_id);
-            if (planIndex === -1) {
-                throw new NotFoundError("Installment plan not found");
-            }
+                if (!debtGroup) {
+                    throw new NotFoundError("INTERNAL_DEBT group not found");
+                }
 
-            const plan = plans[planIndex];
-            if (!plan.schedule.includes(input.period_key)) {
-                throw new BadRequestError(`Period ${input.period_key} is not in installment schedule`);
-            }
+                const plans = debtGroup.meta.installments ?? [];
+                const planIndex = plans.findIndex((p) => p.loan_journal_id === input.loan_journal_id);
+                if (planIndex === -1) {
+                    throw new NotFoundError("Installment plan not found");
+                }
 
-            const paidPeriods = plan.paid_periods ?? [];
-            if (paidPeriods.includes(input.period_key)) {
-                throw new BadRequestError(`Installment for ${input.period_key} is already paid`);
-            }
+                const plan = plans[planIndex];
+                if (!plan.schedule.includes(input.period_key)) {
+                    throw new BadRequestError(`Period ${input.period_key} is not in installment schedule`);
+                }
 
-            const installmentNum = plan.schedule.indexOf(input.period_key) + 1;
-            const amount = plan.per_month;
+                const paidPeriods = plan.paid_periods ?? [];
+                if (paidPeriods.includes(input.period_key)) {
+                    throw new ConflictError(`Cicilan periode ${input.period_key} sudah dibayar`);
+                }
 
-            const journalId = ulid();
-            const { accountingLedgerJournals, accountingLedgerMutations } = await import(
-                "../../core/database/accounting-db"
-            );
+                const installmentNum = plan.schedule.indexOf(input.period_key) + 1;
+                const amount = plan.per_month;
 
-            await tx.insert(accountingLedgerJournals).values({
-                id: journalId,
-                journalDate: input.paid_date,
-                referenceType: "DEBT_INSTALLMENT",
-                referenceId: `${input.loan_journal_id}:${input.period_key}`,
-                periodKey: input.period_key,
-                description: `Cicilan ${installmentNum}/${plan.tenor} ${plan.title}`,
-                recordedBy: input.recorded_by ?? "Suami",
+                const journalId = await insertBalancedJournal(tx, {
+                    journalDate: input.paid_date,
+                    referenceType: "DEBT_INSTALLMENT",
+                    referenceId: `${input.loan_journal_id}:${input.period_key}`,
+                    periodKey: input.period_key,
+                    description: `Cicilan ${installmentNum}/${plan.tenor} ${plan.title}`,
+                    recordedBy: input.recorded_by ?? "Suami",
+                    idempotencyKey: idemKey,
+                    mutations: [
+                        {
+                            coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY,
+                            debit: amount,
+                            credit: 0,
+                            note: "Pengembalian pinjaman ke tabungan",
+                        },
+                        {
+                            coaId: input.wallet_coa_id,
+                            debit: 0,
+                            credit: amount,
+                            note: `Bayar cicilan tabungan ${input.period_key}`,
+                        },
+                    ],
+                });
+
+                const updatedPlan: InstallmentPlanEntry = {
+                    ...plan,
+                    paid_periods: [...paidPeriods, input.period_key],
+                };
+                const updatedPlans = [...plans];
+                updatedPlans[planIndex] = updatedPlan;
+
+                await tx
+                    .update(accountingGroups)
+                    .set({
+                        meta: { ...debtGroup.meta, installments: updatedPlans },
+                        modifiedOn: new Date(),
+                    })
+                    .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+
+                return { journal_id: journalId, installment_plan: updatedPlan };
             });
-
-            await tx.insert(accountingLedgerMutations).values([
-                {
-                    id: ulid(),
-                    journalId,
-                    coaId: ACCOUNTING_COA_IDS.SAVINGS_FAMILY,
-                    debit: amount,
-                    credit: 0,
-                    note: "Saldo tabungan kembali",
-                },
-                {
-                    id: ulid(),
-                    journalId,
-                    coaId: input.wallet_coa_id,
-                    debit: 0,
-                    credit: amount,
-                    note: `Potong budget ${input.period_key}`,
-                },
-                {
-                    id: ulid(),
-                    journalId,
-                    coaId: ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS,
-                    debit: amount,
-                    credit: 0,
-                    note: "Sisa hutang turun",
-                },
-            ]);
-
-            const updatedPlan: InstallmentPlanEntry = {
-                ...plan,
-                paid_periods: [...paidPeriods, input.period_key],
-            };
-            const updatedPlans = [...plans];
-            updatedPlans[planIndex] = updatedPlan;
-
-            await tx
-                .update(accountingGroups)
-                .set({
-                    meta: { ...debtGroup.meta, installments: updatedPlans },
-                    modifiedOn: new Date(),
-                })
-                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
-
-            return { journal_id: journalId, installment_plan: updatedPlan };
-        });
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : "";
+            if (msg.includes("uq_journal_idempotency") || msg.includes("duplicate key")) {
+                throw new ConflictError("Pembayaran duplikat terdeteksi (idempotency)");
+            }
+            throw err;
+        }
     },
 };

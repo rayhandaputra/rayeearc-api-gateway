@@ -4,6 +4,8 @@ import { databases } from "../../config/databases";
 import * as accountingSchema from "./accounting-schema";
 
 const cfg = databases.main;
+const targetSchema =
+    (typeof Bun !== "undefined" ? Bun.env.PG_SCHEMA : process.env.PG_SCHEMA)?.trim() || "";
 
 const globalForPool = globalThis as unknown as { __accountingPgPool?: Pool };
 
@@ -17,6 +19,7 @@ const pool =
               idleTimeoutMillis: 20000,
               connectionTimeoutMillis: 30000,
               keepAlive: true,
+              ...(targetSchema ? { options: `-c search_path=${targetSchema}` } : {}),
           })
         : new Pool({
               host: cfg.host,
@@ -29,6 +32,7 @@ const pool =
               idleTimeoutMillis: 20000,
               connectionTimeoutMillis: 30000,
               keepAlive: true,
+              ...(targetSchema ? { options: `-c search_path=${targetSchema}` } : {}),
           }));
 
 if (!globalForPool.__accountingPgPool) {
