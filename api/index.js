@@ -2440,13 +2440,13 @@ var dashboardService = {
       }
     }
     const totalExpenseBudget = categoryBudgets.filter(
-      (c) => c.type === "EXPENSE" && !c.parent_id && (!isPersonScope || c.fund_holder_user_id === userId)
+      (c) => c.type === "EXPENSE" && !c.parent_id && (!isPersonScope || c.fund_holder_user_id === userId && !c.is_family_budget)
     ).reduce((sum, c) => sum + c.effective_budget, 0);
     const totalBills = unpaidBillsTotal + periodPaidBills;
     const totalInstallments = unpaidInstallmentsTotal + periodPaidInstallments;
     const safeToSpend = totalIncome - periodSpending - totalBills - totalInstallments - periodSavingsTransferred - internalAllowanceOut;
     const totalSavingsTarget = categoryBudgets.filter(
-      (c) => c.type === "ASSET" && !c.parent_id && (!isPersonScope || c.fund_holder_user_id === userId)
+      (c) => c.type === "ASSET" && !c.parent_id && (!isPersonScope || c.fund_holder_user_id === userId && !c.is_family_budget)
     ).reduce((sum, c) => sum + c.effective_budget, 0);
     const remainingSavingsTarget = Math.max(0, totalSavingsTarget - periodSavingsTransferred);
     const savingsProgressPercent = totalSavingsTarget > 0 ? Math.min(100, Math.round(periodSavingsTransferred / totalSavingsTarget * 100)) : 0;
@@ -2493,7 +2493,9 @@ var dashboardService = {
             ...mFormulaInput,
             unreceivedProjectedIncome: 0
           });
-          const mBudget = categoryBudgets.filter((c) => c.type === "EXPENSE" && !c.parent_id && c.fund_holder_user_id === m.id).reduce((s, c) => s + c.effective_budget, 0);
+          const mBudget = categoryBudgets.filter(
+            (c) => c.type === "EXPENSE" && !c.parent_id && c.fund_holder_user_id === m.id && !c.is_family_budget
+          ).reduce((s, c) => s + c.effective_budget, 0);
           return {
             id: m.id,
             name: m.name,
@@ -2538,6 +2540,8 @@ var dashboardService = {
         }
       }
     }
+    const unifiedProjectedNetSurplus = formula.proyeksi_sisa + plannedTransferNet;
+    const unifiedFormula = salary.status === "PRE_RECORDING" ? null : { ...formula, proyeksi_sisa: unifiedProjectedNetSurplus };
     return {
       period: {
         year: targetYear,
@@ -2552,7 +2556,7 @@ var dashboardService = {
       family_members: familyMembers,
       member_cards: memberCards,
       salary,
-      formula: salary.status === "PRE_RECORDING" ? null : formula,
+      formula: unifiedFormula,
       projection: salary.status === "PRE_RECORDING" ? null : {
         period_key: periodKey,
         projected_fixed_income: includeSalaryProjection ? salary.amount : 0,
@@ -2560,7 +2564,7 @@ var dashboardService = {
         planned_bills_and_installments: formula.tagihan_belum_dibayar,
         planned_savings_allocation: formula.dana_kantong,
         planned_transfer_net: plannedTransferNet,
-        projected_net_surplus: formula.proyeksi_sisa + plannedTransferNet
+        projected_net_surplus: unifiedProjectedNetSurplus
       },
       summary: {
         safe_to_spend: salary.status === "PRE_RECORDING" ? 0 : formulaSafeToSpend,
@@ -2581,7 +2585,7 @@ var dashboardService = {
         total_expense_budget: totalExpenseBudget,
         total_savings_target: totalSavingsTarget,
         total_monthly_commitment: totalMonthlyCommitment,
-        remaining_after_commitment: totalIncome - totalMonthlyCommitment,
+        remaining_after_commitment: salary.status === "PRE_RECORDING" ? 0 : unifiedProjectedNetSurplus,
         net_worth: formulaNetWorth,
         savings_goal: {
           target_monthly: totalSavingsTarget,

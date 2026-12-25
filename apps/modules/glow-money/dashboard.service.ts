@@ -327,7 +327,7 @@ export const dashboardService = {
                 (c) =>
                     c.type === "EXPENSE" &&
                     !c.parent_id &&
-                    (!isPersonScope || c.fund_holder_user_id === userId),
+                    (!isPersonScope || (c.fund_holder_user_id === userId && !c.is_family_budget)),
             )
             .reduce((sum, c) => sum + c.effective_budget, 0);
 
@@ -346,7 +346,7 @@ export const dashboardService = {
                 (c) =>
                     c.type === "ASSET" &&
                     !c.parent_id &&
-                    (!isPersonScope || c.fund_holder_user_id === userId),
+                    (!isPersonScope || (c.fund_holder_user_id === userId && !c.is_family_budget)),
             )
             .reduce((sum, c) => sum + c.effective_budget, 0);
         const remainingSavingsTarget = Math.max(0, totalSavingsTarget - periodSavingsTransferred);
@@ -415,7 +415,13 @@ export const dashboardService = {
                         unreceivedProjectedIncome: 0,
                     });
                     const mBudget = categoryBudgets
-                        .filter((c) => c.type === "EXPENSE" && !c.parent_id && c.fund_holder_user_id === m.id)
+                        .filter(
+                            (c) =>
+                                c.type === "EXPENSE" &&
+                                !c.parent_id &&
+                                c.fund_holder_user_id === m.id &&
+                                !c.is_family_budget,
+                        )
                         .reduce((s, c) => s + c.effective_budget, 0);
 
                     return {
@@ -468,6 +474,12 @@ export const dashboardService = {
             }
         }
 
+        const unifiedProjectedNetSurplus = formula.proyeksi_sisa + plannedTransferNet;
+        const unifiedFormula =
+            salary.status === "PRE_RECORDING"
+                ? null
+                : { ...formula, proyeksi_sisa: unifiedProjectedNetSurplus };
+
         return {
             period: {
                 year: targetYear,
@@ -482,7 +494,7 @@ export const dashboardService = {
             family_members: familyMembers,
             member_cards: memberCards,
             salary,
-            formula: salary.status === "PRE_RECORDING" ? null : formula,
+            formula: unifiedFormula,
             projection:
                 salary.status === "PRE_RECORDING"
                     ? null
@@ -493,7 +505,7 @@ export const dashboardService = {
                           planned_bills_and_installments: formula.tagihan_belum_dibayar,
                           planned_savings_allocation: formula.dana_kantong,
                           planned_transfer_net: plannedTransferNet,
-                          projected_net_surplus: formula.proyeksi_sisa + plannedTransferNet,
+                          projected_net_surplus: unifiedProjectedNetSurplus,
                       },
             summary: {
                 safe_to_spend: salary.status === "PRE_RECORDING" ? 0 : formulaSafeToSpend,
@@ -514,7 +526,8 @@ export const dashboardService = {
                 total_expense_budget: totalExpenseBudget,
                 total_savings_target: totalSavingsTarget,
                 total_monthly_commitment: totalMonthlyCommitment,
-                remaining_after_commitment: totalIncome - totalMonthlyCommitment,
+                remaining_after_commitment:
+                    salary.status === "PRE_RECORDING" ? 0 : unifiedProjectedNetSurplus,
                 net_worth: formulaNetWorth,
                 savings_goal: {
                     target_monthly: totalSavingsTarget,
