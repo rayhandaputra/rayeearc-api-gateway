@@ -62,6 +62,13 @@ const PUBLIC_AUTH_PATHS = new Set([
     "/api/auth/login",
     "/api/auth/logout",
     "/api/auth/me",
+    "/api/tv/auth/qr/start",
+    "/api/tv/auth/qr/status",
+]);
+
+const TV_READONLY_ALLOWED_PATHS = new Set([
+    "/api/tv/family-health",
+    "/api/auth/logout",
 ]);
 
 interface LoginBucket {
@@ -117,6 +124,10 @@ export const requireAuthSession: MiddlewareHandler = async (c, next) => {
             return;
         }
         return c.json(fail("Unauthorized: login required"), HttpStatusCode.UNAUTHORIZED);
+    }
+
+    if (session.scope === "tv_readonly" && !TV_READONLY_ALLOWED_PATHS.has(c.req.path)) {
+        return c.json(fail("Forbidden: TV session is read-only for TV dashboard"), HttpStatusCode.FORBIDDEN);
     }
 
     c.set("session", session);

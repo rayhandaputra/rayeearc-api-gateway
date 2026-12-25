@@ -2,9 +2,11 @@ import { defineModuleRoutes } from "../../builder";
 import { loginRateLimitMiddleware, requireAuthSession } from "./auth.middleware";
 import {
     assignUserCoas,
+    approveTvQrAuth,
     borrowFromSavings,
     cancelMoneyDraft,
     chatWithMoneyAgent,
+    checkTvQrStatus,
     confirmSalary,
     createBill,
     createCategory,
@@ -31,6 +33,7 @@ import {
     postOpeningBalance,
     reverseJournal,
     saveMoneyDraft,
+    startTvQrAuth,
     transferInternalAllowance,
     transferToSavings,
     updateBill,
@@ -67,6 +70,9 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.post("/transfers/execute", executePlannedTransfer);
     r.post("/journals/:id/reverse", reverseJournal);
     r.post("/allowances/nafkah", transferInternalAllowance);
+    r.post("/tv/auth/qr/start", loginRateLimitMiddleware, startTvQrAuth);
+    r.get("/tv/auth/qr/status", checkTvQrStatus);
+    r.post("/tv/auth/qr/approve", approveTvQrAuth);
     r.get("/tv/family-health", getTvFamilyHealth);
     r.get("/users", listUsers);
     r.post("/users", createUser);

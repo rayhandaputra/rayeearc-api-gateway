@@ -33,8 +33,9 @@ import {
     UserIdParamSchema,
     UserListQuerySchema,
 } from "./constant";
-import { authService } from "./auth.service";
+import { authService, type SessionPayload } from "./auth.service";
 import { DEV_DEFAULT_SESSION, isDevNoAuthAllowed } from "./auth.middleware";
+import { tvQrService } from "./tv-qr.service";
 import { AgentChatSchema } from "../agent/constant";
 import { moneyAgentService } from "./money-agent.service";
 import { moneyDraftService } from "./money-draft.service";
@@ -125,14 +126,34 @@ export const transferInternalAllowance = defineEndpoint({
 
 export const getTvFamilyHealth = defineEndpoint({
     query: TvFamilyHealthQuerySchema,
-    run: ({ query }) =>
-        tvService.getFamilyHealth({
-            familyCode: query.family_code,
+    run: ({ c, query }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return tvService.getFamilyHealth({
+            familyCode: session?.family_code ?? query.family_code,
             mode: query.mode,
             userId: query.user_id,
             year: query.year,
             month: query.month,
-        }),
+        });
+    },
+});
+
+export const startTvQrAuth = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: () => tvQrService.startQrSession(),
+});
+
+export const checkTvQrStatus = defineEndpoint({
+    run: ({ c }) =>
+        tvQrService.checkQrStatus(c.req.query("id") ?? "", c.req.query("secret") ?? ""),
+});
+
+export const approveTvQrAuth = defineEndpoint({
+    run: async ({ c }) => {
+        const body = (await c.req.json().catch(() => ({}))) as { qr_id?: string };
+        const session = c.get("session") as SessionPayload;
+        return tvQrService.approveQrSession((body.qr_id ?? "").trim(), session);
+    },
 });
 
 export const listUsers = defineEndpoint({

@@ -261,3 +261,24 @@ export const accountingAiDrafts = pgTable(
     },
     (t) => [index("idx_accounting_ai_drafts_status").on(t.status, t.expiresAt)],
 );
+
+export type TvQrStatus = "PENDING" | "APPROVED" | "CONSUMED" | "EXPIRED";
+
+export const accountingTvQrSessions = pgTable(
+    "accounting_tv_qr_sessions",
+    {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        secretHash: varchar("secret_hash", { length: 64 }).notNull(),
+        status: varchar("status", { length: 16 }).$type<TvQrStatus>().default("PENDING").notNull(),
+        familyCode: varchar("family_code", { length: 32 }),
+        approvedByUserId: varchar("approved_by_user_id", { length: 26 }).references(
+            () => users.id,
+            { onDelete: "set null" },
+        ),
+        expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+        approvedOn: timestamp("approved_on", { withTimezone: true }),
+        consumedOn: timestamp("consumed_on", { withTimezone: true }),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_accounting_tv_qr_status").on(t.status, t.expiresAt)],
+);
