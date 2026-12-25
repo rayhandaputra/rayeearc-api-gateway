@@ -2525,8 +2525,13 @@ var dashboardService = {
     for (const row of periodRows) {
       const coa = coaMap.get(row.coaId);
       if (!coa) continue;
-      if (row.debit > 0 && !journalDebitMap.has(row.journalId)) {
-        journalDebitMap.set(row.journalId, { amount: row.debit, coaName: coa.name });
+      if (row.debit > 0) {
+        const prev = journalDebitMap.get(row.journalId);
+        if (prev) {
+          prev.amount += row.debit;
+        } else {
+          journalDebitMap.set(row.journalId, { amount: row.debit, coaName: coa.name });
+        }
       }
     }
     const recentTransactions = recentJournals.map((j) => ({
@@ -3357,17 +3362,36 @@ var transactionService = {
       }).from(accountingLedgerJournals).innerJoin(
         accountingLedgerMutations,
         eq8(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
-      ).where(inArray3(accountingLedgerJournals.referenceType, ["BILL_PAYMENT", "DEBT_INSTALLMENT"])).orderBy(desc2(accountingLedgerJournals.journalDate));
-      const seen = /* @__PURE__ */ new Set();
+      ).where(
+        and7(
+          inArray3(accountingLedgerJournals.referenceType, ["BILL_PAYMENT", "DEBT_INSTALLMENT"]),
+          eq8(accountingLedgerJournals.isReversed, false)
+        )
+      ).orderBy(desc2(accountingLedgerJournals.journalDate));
+      const agg = /* @__PURE__ */ new Map();
       for (const row of paidJournals) {
-        if (row.debit <= 0 || seen.has(row.id)) continue;
-        seen.add(row.id);
+        if (row.debit <= 0) continue;
+        const prev = agg.get(row.id);
+        if (prev) {
+          prev.totalAmount += row.debit;
+        } else {
+          agg.set(row.id, {
+            id: row.id,
+            journalDate: row.journalDate,
+            referenceType: row.referenceType,
+            periodKey: row.periodKey,
+            description: row.description,
+            totalAmount: row.debit
+          });
+        }
+      }
+      for (const row of agg.values()) {
         items2.push({
           id: row.id,
           kind: row.referenceType === "DEBT_INSTALLMENT" ? "INSTALLMENT" : "BILL",
           payment_type: row.referenceType === "DEBT_INSTALLMENT" ? "DEBT_INSTALLMENT" : "BILL_PAYMENT",
           title: row.description,
-          amount: row.debit,
+          amount: row.totalAmount,
           due_date: row.journalDate,
           period_key: row.periodKey,
           year: row.periodKey.slice(0, 4),

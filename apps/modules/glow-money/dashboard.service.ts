@@ -400,8 +400,13 @@ export const dashboardService = {
         for (const row of periodRows) {
             const coa = coaMap.get(row.coaId);
             if (!coa) continue;
-            if (row.debit > 0 && !journalDebitMap.has(row.journalId)) {
-                journalDebitMap.set(row.journalId, { amount: row.debit, coaName: coa.name });
+            if (row.debit > 0) {
+                const prev = journalDebitMap.get(row.journalId);
+                if (prev) {
+                    prev.amount += row.debit;
+                } else {
+                    journalDebitMap.set(row.journalId, { amount: row.debit, coaName: coa.name });
+                }
             }
         }
 
