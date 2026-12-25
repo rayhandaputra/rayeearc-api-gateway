@@ -7,7 +7,7 @@ import {
     type InstallmentPlanEntry,
 } from "../../core/database/accounting-db";
 import { ACCOUNTING_COA_IDS, ACCOUNTING_GROUP_IDS } from "./constant";
-import { formatPeriodKey, insertBalancedJournal, toPeriodKey } from "./ledger.helper";
+import { assertSufficientAssetBalance, formatPeriodKey, insertBalancedJournal, toPeriodKey } from "./ledger.helper";
 
 function generateSchedulePeriods(startDate: string, tenor: number): string[] {
     const [yStr, mStr] = startDate.slice(0, 7).split("-");
@@ -49,6 +49,13 @@ export const debtService = {
             if (!debtGroup) {
                 throw new NotFoundError("INTERNAL_DEBT group not found");
             }
+
+            await assertSufficientAssetBalance(
+                tx,
+                ACCOUNTING_COA_IDS.SAVINGS_FAMILY,
+                input.amount,
+                "Tabungan Keluarga",
+            );
 
             // Strictly balanced double-entry: ASSET Bank (+) <-> ASSET Tabungan (-)
             // Internal obligation is tracked in meta.installments without inflating family LIABILITY.
@@ -144,6 +151,8 @@ export const debtService = {
 
                 const installmentNum = plan.schedule.indexOf(input.period_key) + 1;
                 const amount = plan.per_month;
+
+                await assertSufficientAssetBalance(tx, input.wallet_coa_id, amount);
 
                 const journalId = await insertBalancedJournal(tx, {
                     journalDate: input.paid_date,

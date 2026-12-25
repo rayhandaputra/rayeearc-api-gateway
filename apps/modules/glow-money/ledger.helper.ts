@@ -1,4 +1,4 @@
-import { inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { ulid } from "ulid";
 import { BadRequestError } from "../../builder";
 import {
@@ -38,6 +38,51 @@ export const toPeriodKey = (dateStr: string) => dateStr.slice(0, 7);
 
 export const formatPeriodKey = (year: number, month: number) =>
     `${year}-${String(month).padStart(2, "0")}`;
+
+export async function assertSufficientAssetBalance(
+    tx: DbTx,
+    coaId: string,
+    requiredAmount: number,
+    accountLabel?: string,
+): Promise<number> {
+    if (requiredAmount <= 0) return 0;
+
+    // Row-lock source COA so concurrent transactions from the same account serialize cleanly
+    const [coa] = await tx
+        .select({ id: accountingCoas.id, name: accountingCoas.name, type: accountingCoas.type })
+        .from(accountingCoas)
+        .where(eq(accountingCoas.id, coaId))
+        .for("update");
+
+    if (!coa || coa.type !== "ASSET") {
+        throw new BadRequestError("Rekening sumber bukan akun ASSET yang valid");
+    }
+
+    const [balRow] = await tx
+        .select({
+            balance: sql<number>`COALESCE(SUM(${accountingLedgerMutations.debit} - ${accountingLedgerMutations.credit}), 0)::bigint`,
+        })
+        .from(accountingLedgerMutations)
+        .innerJoin(
+            accountingLedgerJournals,
+            eq(accountingLedgerJournals.id, accountingLedgerMutations.journalId),
+        )
+        .where(
+            and(
+                eq(accountingLedgerMutations.coaId, coaId),
+                eq(accountingLedgerJournals.isPreCutoff, false),
+            ),
+        );
+
+    const balance = Number(balRow?.balance ?? 0);
+    if (balance < requiredAmount) {
+        const label = accountLabel || coa.name;
+        throw new BadRequestError(
+            `Saldo ${label} tidak mencukupi (tersedia Rp ${balance.toLocaleString("id-ID")}, butuh Rp ${requiredAmount.toLocaleString("id-ID")})`,
+        );
+    }
+    return balance;
+}
 
 export async function insertBalancedJournal(tx: DbTx, input: JournalInput) {
     let totalDebit = 0;

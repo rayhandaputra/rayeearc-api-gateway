@@ -12,7 +12,13 @@ import {
 } from "../../core/database/accounting-db";
 import { ACCOUNTING_COA_IDS, ACCOUNTING_GROUP_IDS } from "./constant";
 import { creditCardService } from "./credit-card.service";
-import { formatPeriodKey, insertBalancedJournal, toPeriodKey, type MutationInput } from "./ledger.helper";
+import {
+    assertSufficientAssetBalance,
+    formatPeriodKey,
+    insertBalancedJournal,
+    toPeriodKey,
+    type MutationInput,
+} from "./ledger.helper";
 
 function addMonthsPeriod(startPeriod: string, offset: number): string {
     const [yStr, mStr] = startPeriod.split("-");
@@ -40,6 +46,9 @@ export const transactionService = {
     }) {
         if (input.coa_id === "coa_12") {
             throw new BadRequestError("Nafkah Istri adalah rencana transfer internal, bukan pengeluaran.");
+        }
+        if (input.coa_id === ACCOUNTING_COA_IDS.INSTALLMENT_FALLBACK) {
+            throw new BadRequestError("Cicilan / Kewajiban hanya boleh dibayar lewat tombol Bayar.");
         }
         if (input.discount_amount > input.gross_amount) {
             throw new BadRequestError("discount_amount cannot exceed gross_amount");
@@ -160,8 +169,9 @@ export const transactionService = {
         }
 
         const periodKey = toPeriodKey(input.journal_date);
-        const journalId = await accountingDb.transaction((tx) =>
-            insertBalancedJournal(tx, {
+        const journalId = await accountingDb.transaction(async (tx) => {
+            await assertSufficientAssetBalance(tx, input.from_coa_id, input.amount, fromCoa.name);
+            return insertBalancedJournal(tx, {
                 journalDate: input.journal_date,
                 referenceType: "SAVINGS_TRANSFER",
                 periodKey,
@@ -171,8 +181,8 @@ export const transactionService = {
                     { coaId: toCoa.id, debit: input.amount, credit: 0, note: "Saldo bertambah" },
                     { coaId: fromCoa.id, debit: 0, credit: input.amount, note: `Dari ${fromCoa.name}` },
                 ],
-            }),
-        );
+            });
+        });
 
         return { journal_id: journalId, amount: input.amount };
     },
@@ -202,8 +212,9 @@ export const transactionService = {
         }
 
         const periodKey = toPeriodKey(input.journal_date);
-        const journalId = await accountingDb.transaction((tx) =>
-            insertBalancedJournal(tx, {
+        const journalId = await accountingDb.transaction(async (tx) => {
+            await assertSufficientAssetBalance(tx, input.from_coa_id, input.amount, fromCoa.name);
+            return insertBalancedJournal(tx, {
                 journalDate: input.journal_date,
                 referenceType: "INTERNAL_ALLOWANCE",
                 periodKey,
@@ -213,8 +224,8 @@ export const transactionService = {
                     { coaId: toCoa.id, debit: input.amount, credit: 0, note: "Internal allowance received" },
                     { coaId: fromCoa.id, debit: 0, credit: input.amount, note: `Allowance sent from ${fromCoa.name}` },
                 ],
-            }),
-        );
+            });
+        });
 
         return { journal_id: journalId, amount: input.amount };
     },
@@ -257,6 +268,8 @@ export const transactionService = {
                 if (existing.length > 0) {
                     throw new ConflictError("Rencana transfer untuk periode ini sudah ditransfer");
                 }
+
+                await assertSufficientAssetBalance(tx, plan.source_coa_id, plan.amount);
 
                 const journalId = await insertBalancedJournal(tx, {
                     journalDate: input.transfer_date,
@@ -515,6 +528,7 @@ export const transactionService = {
                         if (feeAmt > 0) {
                             mutations.push({ coaId: ACCOUNTING_COA_IDS.FINANCE_FEE, debit: feeAmt, credit: 0, note: "Biaya admin CC" });
                             if (feeMode === "BANK") {
+                                await assertSufficientAssetBalance(tx, ACCOUNTING_COA_IDS.BANK_PAYROLL, feeAmt);
                                 mutations.push({ coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL, debit: 0, credit: feeAmt, note: "Fee CC dari bank" });
                             }
                         }
@@ -529,6 +543,7 @@ export const transactionService = {
                             mutations,
                         });
                     } else {
+                        await assertSufficientAssetBalance(tx, sourceCoaId, payAmount);
                         journalId = await insertBalancedJournal(tx, {
                             journalDate: input.paid_date,
                             referenceType: "BILL_PAYMENT",
@@ -598,6 +613,7 @@ export const transactionService = {
                     if (feeAmt > 0) {
                         mutations.push({ coaId: ACCOUNTING_COA_IDS.FINANCE_FEE, debit: feeAmt, credit: 0, note: "Biaya admin CC" });
                         if (feeMode === "BANK") {
+                            await assertSufficientAssetBalance(tx, ACCOUNTING_COA_IDS.BANK_PAYROLL, feeAmt);
                             mutations.push({ coaId: ACCOUNTING_COA_IDS.BANK_PAYROLL, debit: 0, credit: feeAmt, note: "Fee CC dari bank" });
                         }
                     }
@@ -658,6 +674,7 @@ export const transactionService = {
                             note: interestAmt > 0 ? `Bunga/Admin ${desc}` : `Admin ${desc}`,
                         });
                     }
+                    await assertSufficientAssetBalance(tx, sourceCoaId, principalAmt + totalExpenseFee);
                     mutations.push({
                         coaId: sourceCoaId,
                         debit: 0,
@@ -676,6 +693,7 @@ export const transactionService = {
                     });
                 } else {
                     // Internal Debt Installment (Cicilan Tabungan): balanced ASSET Tabungan <-> ASSET Kas
+                    await assertSufficientAssetBalance(tx, sourceCoaId, payAmount);
                     journalId = await insertBalancedJournal(tx, {
                         journalDate: input.paid_date,
                         referenceType: "DEBT_INSTALLMENT",

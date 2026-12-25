@@ -51,6 +51,11 @@ export const dashboardService = {
                         credit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`,
                     })
                     .from(accountingLedgerMutations)
+                    .innerJoin(
+                        accountingLedgerJournals,
+                        eq(accountingLedgerJournals.id, accountingLedgerMutations.journalId),
+                    )
+                    .where(eq(accountingLedgerJournals.isPreCutoff, false))
                     .groupBy(accountingLedgerMutations.coaId),
                 accountingDb
                     .select({
@@ -533,6 +538,10 @@ export const dashboardService = {
                 fund_holder_name: c.fund_holder_name,
                 fund_holder_label: c.fund_holder_label,
                 is_family_budget: c.is_family_budget,
+                balance:
+                    c.type === "ASSET"
+                        ? (balanceMap.get(c.id)?.debit ?? 0) - (balanceMap.get(c.id)?.credit ?? 0)
+                        : undefined,
             })),
         };
     },

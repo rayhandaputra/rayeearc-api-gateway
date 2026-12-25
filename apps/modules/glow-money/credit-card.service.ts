@@ -7,7 +7,7 @@ import {
     accountingLedgerMutations,
 } from "../../core/database/accounting-db";
 import { ACCOUNTING_COA_IDS, ACCOUNTING_GROUP_IDS } from "./constant";
-import { insertBalancedJournal, toPeriodKey, type MutationInput } from "./ledger.helper";
+import { assertSufficientAssetBalance, insertBalancedJournal, toPeriodKey, type MutationInput } from "./ledger.helper";
 
 export const creditCardService = {
     async getHotMoneySummary() {
@@ -107,16 +107,19 @@ export const creditCardService = {
             }
         }
 
-        const journalId = await accountingDb.transaction((tx) =>
-            insertBalancedJournal(tx, {
+        const journalId = await accountingDb.transaction(async (tx) => {
+            if (input.fee_paid_from === "BANK" && input.fee_amount > 0) {
+                await assertSufficientAssetBalance(tx, input.wallet_coa_id, input.fee_amount);
+            }
+            return insertBalancedJournal(tx, {
                 journalDate: input.rollover_date,
                 referenceType: "CC_ROLLOVER",
                 periodKey,
                 description: input.note?.trim() || "Rollover Tagihan CC (Gestun)",
                 recordedBy: input.recorded_by ?? "Suami",
                 mutations,
-            }),
-        );
+            });
+        });
 
         const updatedHotMoney = await this.getHotMoneySummary();
         return { journal_id: journalId, hot_money: updatedHotMoney };
