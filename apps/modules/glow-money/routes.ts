@@ -26,6 +26,7 @@ import {
     payBill,
     payInstallment,
     postOpeningBalance,
+    reverseJournal,
     transferInternalAllowance,
     transferToSavings,
     updateBill,
@@ -58,6 +59,7 @@ export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
     r.delete("/categories/:id", deleteCategory);
     r.post("/savings/transfer", transferToSavings);
     r.post("/transfers/execute", executePlannedTransfer);
+    r.post("/journals/:id/reverse", reverseJournal);
     r.post("/allowances/nafkah", transferInternalAllowance);
     r.get("/tv/family-health", getTvFamilyHealth);
     r.get("/users", listUsers);

@@ -1,4 +1,4 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, gte, lte, ne, or, sql } from "drizzle-orm";
 import { ulid } from "ulid";
 import { BadRequestError, NotFoundError } from "../../builder";
 import {
@@ -10,6 +10,7 @@ import {
     type AccountType,
 } from "../../core/database/accounting-db";
 import { ACCOUNTING_GROUP_IDS } from "./constant";
+import { resolvePaydayCycle } from "./formula.service";
 import { formatPeriodKey } from "./ledger.helper";
 
 export interface CategoryBudgetItem {
@@ -40,10 +41,10 @@ export const categoryService = {
         month?: number;
     }): Promise<CategoryBudgetItem[]> {
         const now = new Date();
-        const periodKey = formatPeriodKey(
-            params.year ?? now.getFullYear(),
-            params.month ?? now.getMonth() + 1,
-        );
+        const targetYear = params.year ?? now.getFullYear();
+        const targetMonth = params.month ?? now.getMonth() + 1;
+        const cycle = resolvePaydayCycle(targetYear, targetMonth);
+        const periodKey = cycle.cycle_key;
 
         const [allActiveCoas, periodSums, allTimeAssetSums, familyUsers] = await Promise.all([
             accountingDb
@@ -62,7 +63,24 @@ export const categoryService = {
                     accountingLedgerJournals,
                     eq(accountingLedgerJournals.id, accountingLedgerMutations.journalId),
                 )
-                .where(eq(accountingLedgerJournals.periodKey, periodKey))
+                .where(
+                    and(
+                        eq(accountingLedgerJournals.isReversed, false),
+                        ne(accountingLedgerJournals.referenceType, "REVERSAL"),
+                        ne(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
+                        or(
+                            and(
+                                eq(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+                                eq(accountingLedgerJournals.periodKey, periodKey),
+                            ),
+                            and(
+                                ne(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+                                gte(accountingLedgerJournals.journalDate, cycle.start_date),
+                                lte(accountingLedgerJournals.journalDate, cycle.end_date),
+                            ),
+                        ),
+                    ),
+                )
                 .groupBy(accountingLedgerMutations.coaId),
             accountingDb
                 .select({
@@ -71,6 +89,11 @@ export const categoryService = {
                     credit: sql<number>`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`,
                 })
                 .from(accountingLedgerMutations)
+                .innerJoin(
+                    accountingLedgerJournals,
+                    eq(accountingLedgerJournals.id, accountingLedgerMutations.journalId),
+                )
+                .where(eq(accountingLedgerJournals.isPreCutoff, false))
                 .groupBy(accountingLedgerMutations.coaId),
             accountingDb.select().from(users).where(eq(users.isActive, true)),
         ]);

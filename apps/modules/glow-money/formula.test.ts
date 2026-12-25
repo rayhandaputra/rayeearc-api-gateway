@@ -16,6 +16,12 @@ describe("Phase 2 Formula & Payday Cycle", () => {
         expect(cycle.label).toBe("28 Des 2026 - 27 Jan 2027");
     });
 
+    it("clamps active cycle before recording start (25 Des 2026) directly to 2026-12 (28 Des 2026 - 27 Jan 2027)", () => {
+        const cycle = resolveActivePaydayCycle(new Date(2026, 11, 25, 10, 0, 0));
+        expect(cycle.cycle_key).toBe("2026-12");
+        expect(cycle.label).toBe("28 Des 2026 - 27 Jan 2027");
+    });
+
     it("computes cycle 28 Des - 27 Jan: kas=0, gaji=5.497.000, anggaran=4.065.000, kantong=987.000, cicilan=837.133 -> Proyeksi Sisa = -392.133", () => {
         const res = computeFormulaMetrics({
             spendableCash: 0,

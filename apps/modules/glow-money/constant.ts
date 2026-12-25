@@ -187,6 +187,14 @@ export const BillIdParamSchema = z.object({
     id: z.string().min(1).max(120),
 });
 
+export const JournalIdParamSchema = z.object({
+    id: z.string().min(1).max(64),
+});
+
+export const ReverseJournalSchema = z.object({
+    reversal_date: DateSchema.optional(),
+});
+
 export const UpdateBillOrInstallmentSchema = z.object({
     title: z.string().min(1).max(255).optional(),
     amount: z.number().int().positive().optional(),

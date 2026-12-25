@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, ne, or, sql } from "drizzle-orm";
 import {
     accountingCoas,
     accountingDb,
@@ -35,7 +35,7 @@ export const dashboardService = {
         const hotMoney = await creditCardService.getHotMoneySummary();
 
         // 3. Load COAs (with recursive budget metadata), Family Members, Groups, All-time Asset/Debt balances, and Period Ledger
-        const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals, allowanceCycleRows] =
+        const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals, allowanceCycleRows, activeOpeningRows] =
             await Promise.all([
                 accountingDb
                     .select()
@@ -73,7 +73,23 @@ export const dashboardService = {
                         accountingLedgerMutations,
                         eq(accountingLedgerMutations.journalId, accountingLedgerJournals.id),
                     )
-                    .where(eq(accountingLedgerJournals.periodKey, periodKey))
+                    .where(
+                        and(
+                            eq(accountingLedgerJournals.isReversed, false),
+                            ne(accountingLedgerJournals.referenceType, "REVERSAL"),
+                            or(
+                                and(
+                                    eq(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+                                    eq(accountingLedgerJournals.periodKey, periodKey),
+                                ),
+                                and(
+                                    ne(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+                                    gte(accountingLedgerJournals.journalDate, activeCycle.start_date),
+                                    lte(accountingLedgerJournals.journalDate, activeCycle.end_date),
+                                ),
+                            ),
+                        ),
+                    )
                     .orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn)),
                 accountingDb
                     .select({
@@ -84,7 +100,19 @@ export const dashboardService = {
                         recordedBy: accountingLedgerJournals.recordedBy,
                     })
                     .from(accountingLedgerJournals)
-                    .where(eq(accountingLedgerJournals.periodKey, periodKey))
+                    .where(
+                        and(
+                            eq(accountingLedgerJournals.isReversed, false),
+                            ne(accountingLedgerJournals.referenceType, "REVERSAL"),
+                            or(
+                                eq(accountingLedgerJournals.periodKey, periodKey),
+                                and(
+                                    gte(accountingLedgerJournals.journalDate, activeCycle.start_date),
+                                    lte(accountingLedgerJournals.journalDate, activeCycle.end_date),
+                                ),
+                            ),
+                        ),
+                    )
                     .orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn))
                     .limit(20),
                 accountingDb
@@ -105,6 +133,16 @@ export const dashboardService = {
                             lte(accountingLedgerJournals.journalDate, activeCycle.end_date),
                         ),
                     ),
+                accountingDb
+                    .select({ id: accountingLedgerJournals.id })
+                    .from(accountingLedgerJournals)
+                    .where(
+                        and(
+                            eq(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
+                            eq(accountingLedgerJournals.isReversed, false),
+                        ),
+                    )
+                    .limit(1),
             ]);
 
         const isPersonScope = scope === "person" && Boolean(userId);
@@ -481,6 +519,7 @@ export const dashboardService = {
                 : { ...formula, proyeksi_sisa: unifiedProjectedNetSurplus };
 
         return {
+            has_opening_balance: activeOpeningRows.length > 0,
             period: {
                 year: targetYear,
                 month: targetMonth,

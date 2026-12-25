@@ -739,13 +739,19 @@ export const transactionService = {
                 .where(eq(accountingLedgerJournals.id, journalId));
 
             if (!orig) {
-                throw new NotFoundError("Journal not found");
+                throw new NotFoundError("Catatan tidak ditemukan");
             }
             if (orig.isReversed) {
-                throw new BadRequestError("Jurnal ini sudah dibalik sebelumnya");
+                throw new BadRequestError("Catatan ini sudah dibatalkan sebelumnya");
             }
             if (orig.isPreCutoff) {
-                throw new BadRequestError("Jurnal pra-cut-off tidak dapat dibalik");
+                throw new BadRequestError("Catatan sebelum saldo awal tidak dapat dibatalkan");
+            }
+            if (orig.referenceType === "REVERSAL") {
+                throw new BadRequestError("Catatan pembalik tidak dapat dibatalkan lagi");
+            }
+            if (orig.referenceType === "OPENING_BALANCE") {
+                throw new BadRequestError("Saldo awal hanya bisa diubah lewat menu Saldo Awal");
             }
 
             const origMutations = await tx
@@ -779,7 +785,9 @@ export const transactionService = {
 
             // Restore bill / installment status if reversing a payment
             if (
-                (orig.referenceType === "BILL_PAYMENT" || orig.referenceType === "DEBT_INSTALLMENT") &&
+                (orig.referenceType === "BILL_PAYMENT" ||
+                    orig.referenceType === "DEBT_INSTALLMENT" ||
+                    orig.referenceType === "CC_ROLLOVER") &&
                 orig.referenceId
             ) {
                 if (orig.referenceId.includes(":")) {

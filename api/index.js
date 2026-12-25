@@ -640,7 +640,7 @@ __export(auth_service_exports, {
   verifySessionToken: () => verifySessionToken
 });
 import { createHmac, timingSafeEqual } from "crypto";
-import { and as and4, asc as asc2, eq as eq6 } from "drizzle-orm";
+import { and as and5, asc as asc2, eq as eq6 } from "drizzle-orm";
 function signToken(payload) {
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sig = createHmac("sha256", SESSION_SECRET).update(body).digest("base64url");
@@ -673,7 +673,7 @@ var init_auth_service = __esm({
     SESSION_SECRET = (typeof Bun !== "undefined" ? Bun.env.AUTH_SECRET : process.env.AUTH_SECRET) || "rayeearc-family-finance-dev-secret";
     authService = {
       async login(email, password) {
-        const [user] = await accountingDb.select().from(users).where(and4(eq6(users.email, email.trim().toLowerCase()), eq6(users.isActive, true)));
+        const [user] = await accountingDb.select().from(users).where(and5(eq6(users.email, email.trim().toLowerCase()), eq6(users.isActive, true)));
         if (!user) {
           throw new UnauthorizedError("Invalid email or password");
         }
@@ -711,7 +711,7 @@ var init_auth_service = __esm({
           name: users.name,
           member_label: users.memberLabel,
           is_family_admin: users.isFamilyAdmin
-        }).from(users).where(and4(eq6(users.familyCode, familyCode), eq6(users.isActive, true))).orderBy(asc2(users.createdOn));
+        }).from(users).where(and5(eq6(users.familyCode, familyCode), eq6(users.isActive, true))).orderBy(asc2(users.createdOn));
         return rows;
       },
       async me(token) {
@@ -1016,7 +1016,7 @@ var AgentChatSchema = z.object({
 // apps/modules/agent/service.ts
 import { createOpenAI } from "@ai-sdk/openai";
 import { stepCountIs, streamText, tool as tool2 } from "ai";
-import { and as and8, desc as desc3, eq as eq10, inArray as inArray5, sql as sql10 } from "drizzle-orm";
+import { and as and9, desc as desc3, eq as eq10, inArray as inArray5, sql as sql10 } from "drizzle-orm";
 import { z as z4 } from "zod";
 
 // apps/modules/glow-money/money-tools.ts
@@ -1026,7 +1026,7 @@ import { z as z3 } from "zod";
 // apps/modules/glow-money/category.service.ts
 init_builder();
 init_accounting_db();
-import { asc, eq as eq2, sql as sql6 } from "drizzle-orm";
+import { and as and3, asc, eq as eq3, gte as gte2, lte as lte2, ne as ne2, or, sql as sql6 } from "drizzle-orm";
 import { ulid as ulid3 } from "ulid";
 
 // apps/modules/glow-money/constant.ts
@@ -1194,6 +1194,12 @@ var CreateBillSchema = z2.object({
 var BillIdParamSchema = z2.object({
   id: z2.string().min(1).max(120)
 });
+var JournalIdParamSchema = z2.object({
+  id: z2.string().min(1).max(64)
+});
+var ReverseJournalSchema = z2.object({
+  reversal_date: DateSchema.optional()
+});
 var UpdateBillOrInstallmentSchema = z2.object({
   title: z2.string().min(1).max(255).optional(),
   amount: z2.number().int().positive().optional(),
@@ -1295,6 +1301,10 @@ var UpdateCategorySchema = z2.object({
 var CategoryIdParamSchema = z2.object({
   id: z2.string().min(1).max(26)
 });
+
+// apps/modules/glow-money/formula.service.ts
+init_accounting_db();
+import { and as and2, eq as eq2, ne } from "drizzle-orm";
 
 // apps/modules/glow-money/ledger.helper.ts
 init_builder();
@@ -1398,361 +1408,7 @@ async function insertBalancedJournal(tx, input) {
   return journalId;
 }
 
-// apps/modules/glow-money/category.service.ts
-var categoryService = {
-  async listCategories(params) {
-    const now = /* @__PURE__ */ new Date();
-    const periodKey = formatPeriodKey(
-      params.year ?? now.getFullYear(),
-      params.month ?? now.getMonth() + 1
-    );
-    const [allActiveCoas, periodSums, allTimeAssetSums, familyUsers] = await Promise.all([
-      accountingDb.select().from(accountingCoas).where(eq2(accountingCoas.isActive, true)).orderBy(asc(accountingCoas.sortOrder), asc(accountingCoas.code)),
-      accountingDb.select({
-        coaId: accountingLedgerMutations.coaId,
-        debit: sql6`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
-        credit: sql6`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
-      }).from(accountingLedgerMutations).innerJoin(
-        accountingLedgerJournals,
-        eq2(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
-      ).where(eq2(accountingLedgerJournals.periodKey, periodKey)).groupBy(accountingLedgerMutations.coaId),
-      accountingDb.select({
-        coaId: accountingLedgerMutations.coaId,
-        debit: sql6`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
-        credit: sql6`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
-      }).from(accountingLedgerMutations).groupBy(accountingLedgerMutations.coaId),
-      accountingDb.select().from(users).where(eq2(users.isActive, true))
-    ]);
-    const userMap = new Map(familyUsers.map((u) => [u.id, u]));
-    const coaMap = new Map(allActiveCoas.map((c) => [c.id, c]));
-    const childrenMap = /* @__PURE__ */ new Map();
-    for (const c of allActiveCoas) {
-      if (c.parentId && coaMap.has(c.parentId)) {
-        const list = childrenMap.get(c.parentId) ?? [];
-        list.push(c);
-        childrenMap.set(c.parentId, list);
-      }
-    }
-    const ownSpentMap = /* @__PURE__ */ new Map();
-    for (const row of periodSums) {
-      const coa = coaMap.get(row.coaId);
-      if (!coa || coa.type === "ASSET") continue;
-      const amount = coa.type === "INCOME" ? Number(row.credit) - Number(row.debit) : Number(row.debit) - Number(row.credit);
-      ownSpentMap.set(row.coaId, Math.max(0, amount));
-    }
-    for (const row of allTimeAssetSums) {
-      const coa = coaMap.get(row.coaId);
-      if (!coa || coa.type !== "ASSET") continue;
-      ownSpentMap.set(row.coaId, Number(row.debit) - Number(row.credit));
-    }
-    const effectiveBudgetMemo = /* @__PURE__ */ new Map();
-    const computeEffectiveBudget = (id, visited = /* @__PURE__ */ new Set()) => {
-      if (effectiveBudgetMemo.has(id)) return effectiveBudgetMemo.get(id);
-      if (visited.has(id)) return 0;
-      visited.add(id);
-      const coa = coaMap.get(id);
-      if (!coa) return 0;
-      const children = childrenMap.get(id) ?? [];
-      if (children.length === 0) {
-        effectiveBudgetMemo.set(id, coa.monthlyBudget);
-        return coa.monthlyBudget;
-      }
-      const rolledUp = children.reduce(
-        (sum, ch) => sum + computeEffectiveBudget(ch.id, new Set(visited)),
-        0
-      );
-      effectiveBudgetMemo.set(id, rolledUp);
-      return rolledUp;
-    };
-    const effectiveSpentMemo = /* @__PURE__ */ new Map();
-    const computeEffectiveSpent = (id, visited = /* @__PURE__ */ new Set()) => {
-      if (effectiveSpentMemo.has(id)) return effectiveSpentMemo.get(id);
-      if (visited.has(id)) return 0;
-      visited.add(id);
-      const own = ownSpentMap.get(id) ?? 0;
-      const children = childrenMap.get(id) ?? [];
-      const childrenSpent = children.reduce(
-        (sum, ch) => sum + computeEffectiveSpent(ch.id, new Set(visited)),
-        0
-      );
-      const total = own + childrenSpent;
-      effectiveSpentMemo.set(id, total);
-      return total;
-    };
-    const filtered = params.type ? allActiveCoas.filter((c) => c.type === params.type) : allActiveCoas;
-    return filtered.map((c) => {
-      const parent = c.parentId ? coaMap.get(c.parentId) ?? null : null;
-      const children = childrenMap.get(c.id) ?? [];
-      const effectiveBudget = computeEffectiveBudget(c.id);
-      const actualSpent = computeEffectiveSpent(c.id);
-      const holder = c.fundHolderUserId ? userMap.get(c.fundHolderUserId) ?? null : null;
-      return {
-        id: c.id,
-        group_id: c.groupId,
-        code: c.code,
-        name: c.name,
-        type: c.type,
-        color_hex: c.colorHex,
-        sort_order: c.sortOrder,
-        parent_id: parent ? parent.id : null,
-        parent_name: parent ? parent.name : null,
-        monthly_budget: c.monthlyBudget,
-        effective_budget: effectiveBudget,
-        actual_spent: actualSpent,
-        remaining_budget: effectiveBudget - actualSpent,
-        is_parent: children.length > 0,
-        fund_holder_user_id: c.fundHolderUserId ?? null,
-        fund_holder_name: holder ? holder.name : null,
-        fund_holder_label: holder ? holder.memberLabel : null,
-        is_family_budget: c.isFamilyBudget
-      };
-    });
-  },
-  async createCategory(input) {
-    const defaultGroupId = input.type === "EXPENSE" ? ACCOUNTING_GROUP_IDS.EXPENSE_LIFESTYLE : input.type === "ASSET" ? ACCOUNTING_GROUP_IDS.LIQUID_ASSETS : ACCOUNTING_GROUP_IDS.EXTRA_INCOME;
-    const groupId = input.group_id ?? defaultGroupId;
-    if (input.parent_id) {
-      const [parent] = await accountingDb.select().from(accountingCoas).where(eq2(accountingCoas.id, input.parent_id));
-      if (!parent || !parent.isActive) {
-        throw new NotFoundError("Parent category not found");
-      }
-      if (parent.type !== input.type) {
-        throw new BadRequestError("Parent category must have the same account type");
-      }
-    }
-    const prefix = input.type === "EXPENSE" ? "5" : input.type === "ASSET" ? "1" : "4";
-    const suffix = String(Math.floor(1e3 + Math.random() * 8999));
-    const code = input.code?.trim() || `${prefix}-${suffix}`;
-    const id = ulid3();
-    const isPocketName = /kantong|tabungan/i.test(input.name);
-    const isSpendableCash = input.is_spendable_cash !== void 0 ? input.is_spendable_cash : input.type === "ASSET" && (input.monthly_budget > 0 || isPocketName) ? false : true;
-    const [created] = await accountingDb.insert(accountingCoas).values({
-      id,
-      groupId,
-      code,
-      name: input.name.trim(),
-      type: input.type,
-      parentId: input.parent_id ?? null,
-      monthlyBudget: input.monthly_budget,
-      colorHex: input.color_hex,
-      sortOrder: input.sort_order,
-      fundHolderUserId: input.fund_holder_user_id ?? null,
-      isFamilyBudget: input.is_family_budget ?? false,
-      isSpendableCash,
-      isActive: true
-    }).returning();
-    return created;
-  },
-  async updateCategory(id, patch) {
-    const allCoas = await accountingDb.select().from(accountingCoas);
-    const coaMap = new Map(allCoas.map((c) => [c.id, c]));
-    const target = coaMap.get(id);
-    if (!target) {
-      throw new NotFoundError("Category not found");
-    }
-    if (patch.parent_id !== void 0 && patch.parent_id !== null) {
-      if (patch.parent_id === id) {
-        throw new BadRequestError("Category cannot be its own parent");
-      }
-      const parent = coaMap.get(patch.parent_id);
-      if (!parent || !parent.isActive) {
-        throw new NotFoundError("Parent category not found");
-      }
-      if (parent.type !== target.type) {
-        throw new BadRequestError("Parent category must have the same account type");
-      }
-      let cursor = patch.parent_id;
-      const visited = /* @__PURE__ */ new Set([id]);
-      while (cursor) {
-        if (visited.has(cursor)) {
-          throw new BadRequestError("Circular parent_id hierarchy is not allowed");
-        }
-        visited.add(cursor);
-        cursor = coaMap.get(cursor)?.parentId ?? null;
-      }
-    }
-    const [updated] = await accountingDb.update(accountingCoas).set({
-      ...patch.name !== void 0 ? { name: patch.name.trim() } : {},
-      ...patch.parent_id !== void 0 ? { parentId: patch.parent_id } : {},
-      ...patch.monthly_budget !== void 0 ? { monthlyBudget: patch.monthly_budget } : {},
-      ...patch.color_hex !== void 0 ? { colorHex: patch.color_hex } : {},
-      ...patch.sort_order !== void 0 ? { sortOrder: patch.sort_order } : {},
-      ...patch.is_active !== void 0 ? { isActive: patch.is_active } : {},
-      ...patch.fund_holder_user_id !== void 0 ? { fundHolderUserId: patch.fund_holder_user_id } : {},
-      ...patch.is_family_budget !== void 0 ? { isFamilyBudget: patch.is_family_budget } : {},
-      ...patch.is_spendable_cash !== void 0 ? { isSpendableCash: patch.is_spendable_cash } : {},
-      modifiedOn: /* @__PURE__ */ new Date()
-    }).where(eq2(accountingCoas.id, id)).returning();
-    return updated;
-  },
-  async deleteCategory(id) {
-    const PROTECTED_COAS = /* @__PURE__ */ new Set([
-      "coa_01",
-      "coa_02",
-      "coa_04",
-      "coa_06",
-      "coa_07",
-      "coa_08",
-      "coa_09"
-    ]);
-    if (PROTECTED_COAS.has(id)) {
-      throw new BadRequestError("Akun sistem utama tidak dapat dinonaktifkan");
-    }
-    const [target] = await accountingDb.select().from(accountingCoas).where(eq2(accountingCoas.id, id));
-    if (!target) {
-      throw new NotFoundError("Category not found");
-    }
-    await accountingDb.update(accountingCoas).set({ isActive: false, modifiedOn: /* @__PURE__ */ new Date() }).where(eq2(accountingCoas.id, id));
-    return { id, is_active: false };
-  }
-};
-
-// apps/modules/glow-money/dashboard.service.ts
-init_accounting_db();
-import { and as and5, desc, eq as eq7, gte as gte3, lte as lte3, sql as sql8 } from "drizzle-orm";
-
-// apps/modules/glow-money/credit-card.service.ts
-init_builder();
-init_accounting_db();
-import { eq as eq3, sql as sql7 } from "drizzle-orm";
-var creditCardService = {
-  async getHotMoneySummary() {
-    const [group] = await accountingDb.select().from(accountingGroups).where(eq3(accountingGroups.id, ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT));
-    if (!group) {
-      throw new NotFoundError("CREDIT_CARD_LIMIT group not found");
-    }
-    const [balanceRow] = await accountingDb.select({
-      used: sql7`COALESCE(SUM(${accountingLedgerMutations.credit} - ${accountingLedgerMutations.debit}), 0)::bigint`
-    }).from(accountingLedgerMutations).where(eq3(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.CREDIT_CARD));
-    const totalLimit = group.meta.total_credit_limit ?? 1e7;
-    const usedBalance = Math.max(0, Number(balanceRow?.used ?? 0));
-    const availableLimit = Math.max(0, totalLimit - usedBalance);
-    const dueDay = group.meta.due_date ?? 5;
-    const now = /* @__PURE__ */ new Date();
-    const dueMonth = now.getDate() > dueDay ? now.getMonth() + 2 : now.getMonth() + 1;
-    const dueYear = dueMonth > 12 ? now.getFullYear() + 1 : now.getFullYear();
-    const normalizedMonth = dueMonth > 12 ? 1 : dueMonth;
-    const nextDueDate = `${dueYear}-${String(normalizedMonth).padStart(2, "0")}-${String(dueDay).padStart(2, "0")}`;
-    return {
-      total_limit: totalLimit,
-      used_balance: usedBalance,
-      available_limit: availableLimit,
-      next_due_date: nextDueDate,
-      billing_date: group.meta.billing_date ?? 15,
-      due_date: dueDay
-    };
-  },
-  async executeRollover(input) {
-    const hotMoney = await this.getHotMoneySummary();
-    const limitNeeded = input.principal_amount + (input.fee_paid_from === "LIMIT" ? input.fee_amount : 0);
-    if (limitNeeded > hotMoney.available_limit) {
-      throw new BadRequestError(
-        `Sisa limit CC tidak mencukupi (tersedia Rp ${hotMoney.available_limit.toLocaleString("id-ID")}, butuh Rp ${limitNeeded.toLocaleString("id-ID")})`
-      );
-    }
-    const periodKey = toPeriodKey(input.rollover_date);
-    const mutations = [
-      {
-        coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
-        debit: input.principal_amount,
-        credit: 0,
-        note: "Pelunasan tagihan CC lama"
-      },
-      {
-        coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
-        debit: 0,
-        credit: input.fee_paid_from === "LIMIT" ? input.principal_amount + input.fee_amount : input.principal_amount,
-        note: input.fee_paid_from === "LIMIT" ? "Tarikan CC baru (pokok + fee)" : "Tarikan CC baru (pokok)"
-      }
-    ];
-    if (input.fee_amount > 0) {
-      mutations.push({
-        coaId: ACCOUNTING_COA_IDS.FINANCE_FEE,
-        debit: input.fee_amount,
-        credit: 0,
-        note: "Biaya admin / fee gestun (beban riil)"
-      });
-      if (input.fee_paid_from === "BANK") {
-        mutations.push({
-          coaId: input.wallet_coa_id,
-          debit: 0,
-          credit: input.fee_amount,
-          note: "Bayar fee gestun dari bank"
-        });
-      }
-    }
-    const journalId = await accountingDb.transaction(async (tx) => {
-      if (input.fee_paid_from === "BANK" && input.fee_amount > 0) {
-        await assertSufficientAssetBalance(tx, input.wallet_coa_id, input.fee_amount);
-      }
-      return insertBalancedJournal(tx, {
-        journalDate: input.rollover_date,
-        referenceType: "CC_ROLLOVER",
-        periodKey,
-        description: input.note?.trim() || "Rollover Tagihan CC (Gestun)",
-        recordedBy: input.recorded_by ?? "Suami",
-        mutations
-      });
-    });
-    const updatedHotMoney = await this.getHotMoneySummary();
-    return { journal_id: journalId, hot_money: updatedHotMoney };
-  },
-  async recordCardExpense(input) {
-    const hotMoney = await this.getHotMoneySummary();
-    if (input.amount > hotMoney.available_limit) {
-      throw new BadRequestError("Limit kartu kredit tidak mencukupi");
-    }
-    const [expenseCoa] = await accountingDb.select().from(accountingCoas).where(eq3(accountingCoas.id, input.coa_id));
-    if (!expenseCoa || expenseCoa.type !== "EXPENSE") {
-      throw new BadRequestError("Invalid EXPENSE COA");
-    }
-    const periodKey = toPeriodKey(input.expense_date);
-    const journalId = await accountingDb.transaction(
-      (tx) => insertBalancedJournal(tx, {
-        journalDate: input.expense_date,
-        referenceType: "CC_EXPENSE",
-        periodKey,
-        description: input.note?.trim() || `Belanja CC: ${expenseCoa.name}`,
-        recordedBy: input.recorded_by ?? "Suami",
-        mutations: [
-          { coaId: input.coa_id, debit: input.amount, credit: 0, note: "Beban belanja CC" },
-          { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: 0, credit: input.amount, note: "Tagihan CC bertambah" }
-        ]
-      })
-    );
-    return { journal_id: journalId, hot_money: await this.getHotMoneySummary() };
-  },
-  async payCardBill(input) {
-    const periodKey = toPeriodKey(input.paid_date);
-    try {
-      const journalId = await accountingDb.transaction(
-        (tx) => insertBalancedJournal(tx, {
-          journalDate: input.paid_date,
-          referenceType: "CC_PAYMENT",
-          periodKey,
-          description: input.note?.trim() || "Pelunasan Tagihan Kartu Kredit",
-          recordedBy: input.recorded_by ?? "Suami",
-          idempotencyKey: input.idempotency_key ?? null,
-          mutations: [
-            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: input.amount, credit: 0, note: "Pelunasan liabilitas CC" },
-            { coaId: input.wallet_coa_id, debit: 0, credit: input.amount, note: "Kas keluar pelunasan CC" }
-          ]
-        })
-      );
-      return { journal_id: journalId, hot_money: await this.getHotMoneySummary() };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "";
-      if (msg.includes("uq_journal_idempotency") || msg.includes("duplicate key")) {
-        throw new ConflictError("Pelunasan CC duplikat terdeteksi");
-      }
-      throw err;
-    }
-  }
-};
-
 // apps/modules/glow-money/formula.service.ts
-init_accounting_db();
-import { eq as eq4, ne } from "drizzle-orm";
 var MONTH_SHORT_ID = [
   "Jan",
   "Feb",
@@ -1795,7 +1451,11 @@ function resolveActivePaydayCycle(today = /* @__PURE__ */ new Date()) {
       y -= 1;
     }
   }
-  return resolvePaydayCycle(y, m);
+  const cycle = resolvePaydayCycle(y, m);
+  if (cycle.cycle_key < "2026-12") {
+    return resolvePaydayCycle(2026, 12);
+  }
+  return cycle;
 }
 function computeFormulaMetrics(input) {
   const sisaAnggaran = input.categoryBudgets.reduce(
@@ -1833,7 +1493,7 @@ var formulaService = {
   computeFormulaMetrics,
   async getCycleAccountBalances(params) {
     const [coas, groups, allMutRows, cycleMutRows] = await Promise.all([
-      accountingDb.select().from(accountingCoas).where(eq4(accountingCoas.isActive, true)),
+      accountingDb.select().from(accountingCoas).where(eq2(accountingCoas.isActive, true)),
       accountingDb.select().from(accountingGroups),
       // Balance sheet accounts: exclude is_pre_cutoff = TRUE so Opening Balance is never double-counted
       accountingDb.select({
@@ -1846,9 +1506,9 @@ var formulaService = {
         isReversed: accountingLedgerJournals.isReversed
       }).from(accountingLedgerMutations).innerJoin(
         accountingLedgerJournals,
-        eq4(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
+        eq2(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
       ).where(
-        eq4(accountingLedgerJournals.isPreCutoff, false)
+        eq2(accountingLedgerJournals.isPreCutoff, false)
       ),
       // Budget/cycle realization: by journal_date in [start_date, end_date], EXCEPT AUTO_SALARY which binds by period_key
       accountingDb.select({
@@ -1860,9 +1520,13 @@ var formulaService = {
         journalDate: accountingLedgerJournals.journalDate
       }).from(accountingLedgerMutations).innerJoin(
         accountingLedgerJournals,
-        eq4(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
+        eq2(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
       ).where(
-        ne(accountingLedgerJournals.referenceType, "OPENING_BALANCE")
+        and2(
+          eq2(accountingLedgerJournals.isReversed, false),
+          ne(accountingLedgerJournals.referenceType, "REVERSAL"),
+          ne(accountingLedgerJournals.referenceType, "OPENING_BALANCE")
+        )
       )
     ]);
     const isPerson = params.scope === "person" && Boolean(params.userId);
@@ -1980,10 +1644,382 @@ var formulaService = {
   }
 };
 
+// apps/modules/glow-money/category.service.ts
+var categoryService = {
+  async listCategories(params) {
+    const now = /* @__PURE__ */ new Date();
+    const targetYear = params.year ?? now.getFullYear();
+    const targetMonth = params.month ?? now.getMonth() + 1;
+    const cycle = resolvePaydayCycle(targetYear, targetMonth);
+    const periodKey = cycle.cycle_key;
+    const [allActiveCoas, periodSums, allTimeAssetSums, familyUsers] = await Promise.all([
+      accountingDb.select().from(accountingCoas).where(eq3(accountingCoas.isActive, true)).orderBy(asc(accountingCoas.sortOrder), asc(accountingCoas.code)),
+      accountingDb.select({
+        coaId: accountingLedgerMutations.coaId,
+        debit: sql6`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
+        credit: sql6`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
+      }).from(accountingLedgerMutations).innerJoin(
+        accountingLedgerJournals,
+        eq3(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
+      ).where(
+        and3(
+          eq3(accountingLedgerJournals.isReversed, false),
+          ne2(accountingLedgerJournals.referenceType, "REVERSAL"),
+          ne2(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
+          or(
+            and3(
+              eq3(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+              eq3(accountingLedgerJournals.periodKey, periodKey)
+            ),
+            and3(
+              ne2(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+              gte2(accountingLedgerJournals.journalDate, cycle.start_date),
+              lte2(accountingLedgerJournals.journalDate, cycle.end_date)
+            )
+          )
+        )
+      ).groupBy(accountingLedgerMutations.coaId),
+      accountingDb.select({
+        coaId: accountingLedgerMutations.coaId,
+        debit: sql6`COALESCE(SUM(${accountingLedgerMutations.debit}), 0)::bigint`,
+        credit: sql6`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
+      }).from(accountingLedgerMutations).innerJoin(
+        accountingLedgerJournals,
+        eq3(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
+      ).where(eq3(accountingLedgerJournals.isPreCutoff, false)).groupBy(accountingLedgerMutations.coaId),
+      accountingDb.select().from(users).where(eq3(users.isActive, true))
+    ]);
+    const userMap = new Map(familyUsers.map((u) => [u.id, u]));
+    const coaMap = new Map(allActiveCoas.map((c) => [c.id, c]));
+    const childrenMap = /* @__PURE__ */ new Map();
+    for (const c of allActiveCoas) {
+      if (c.parentId && coaMap.has(c.parentId)) {
+        const list = childrenMap.get(c.parentId) ?? [];
+        list.push(c);
+        childrenMap.set(c.parentId, list);
+      }
+    }
+    const ownSpentMap = /* @__PURE__ */ new Map();
+    for (const row of periodSums) {
+      const coa = coaMap.get(row.coaId);
+      if (!coa || coa.type === "ASSET") continue;
+      const amount = coa.type === "INCOME" ? Number(row.credit) - Number(row.debit) : Number(row.debit) - Number(row.credit);
+      ownSpentMap.set(row.coaId, Math.max(0, amount));
+    }
+    for (const row of allTimeAssetSums) {
+      const coa = coaMap.get(row.coaId);
+      if (!coa || coa.type !== "ASSET") continue;
+      ownSpentMap.set(row.coaId, Number(row.debit) - Number(row.credit));
+    }
+    const effectiveBudgetMemo = /* @__PURE__ */ new Map();
+    const computeEffectiveBudget = (id, visited = /* @__PURE__ */ new Set()) => {
+      if (effectiveBudgetMemo.has(id)) return effectiveBudgetMemo.get(id);
+      if (visited.has(id)) return 0;
+      visited.add(id);
+      const coa = coaMap.get(id);
+      if (!coa) return 0;
+      const children = childrenMap.get(id) ?? [];
+      if (children.length === 0) {
+        effectiveBudgetMemo.set(id, coa.monthlyBudget);
+        return coa.monthlyBudget;
+      }
+      const rolledUp = children.reduce(
+        (sum, ch) => sum + computeEffectiveBudget(ch.id, new Set(visited)),
+        0
+      );
+      effectiveBudgetMemo.set(id, rolledUp);
+      return rolledUp;
+    };
+    const effectiveSpentMemo = /* @__PURE__ */ new Map();
+    const computeEffectiveSpent = (id, visited = /* @__PURE__ */ new Set()) => {
+      if (effectiveSpentMemo.has(id)) return effectiveSpentMemo.get(id);
+      if (visited.has(id)) return 0;
+      visited.add(id);
+      const own = ownSpentMap.get(id) ?? 0;
+      const children = childrenMap.get(id) ?? [];
+      const childrenSpent = children.reduce(
+        (sum, ch) => sum + computeEffectiveSpent(ch.id, new Set(visited)),
+        0
+      );
+      const total = own + childrenSpent;
+      effectiveSpentMemo.set(id, total);
+      return total;
+    };
+    const filtered = params.type ? allActiveCoas.filter((c) => c.type === params.type) : allActiveCoas;
+    return filtered.map((c) => {
+      const parent = c.parentId ? coaMap.get(c.parentId) ?? null : null;
+      const children = childrenMap.get(c.id) ?? [];
+      const effectiveBudget = computeEffectiveBudget(c.id);
+      const actualSpent = computeEffectiveSpent(c.id);
+      const holder = c.fundHolderUserId ? userMap.get(c.fundHolderUserId) ?? null : null;
+      return {
+        id: c.id,
+        group_id: c.groupId,
+        code: c.code,
+        name: c.name,
+        type: c.type,
+        color_hex: c.colorHex,
+        sort_order: c.sortOrder,
+        parent_id: parent ? parent.id : null,
+        parent_name: parent ? parent.name : null,
+        monthly_budget: c.monthlyBudget,
+        effective_budget: effectiveBudget,
+        actual_spent: actualSpent,
+        remaining_budget: effectiveBudget - actualSpent,
+        is_parent: children.length > 0,
+        fund_holder_user_id: c.fundHolderUserId ?? null,
+        fund_holder_name: holder ? holder.name : null,
+        fund_holder_label: holder ? holder.memberLabel : null,
+        is_family_budget: c.isFamilyBudget
+      };
+    });
+  },
+  async createCategory(input) {
+    const defaultGroupId = input.type === "EXPENSE" ? ACCOUNTING_GROUP_IDS.EXPENSE_LIFESTYLE : input.type === "ASSET" ? ACCOUNTING_GROUP_IDS.LIQUID_ASSETS : ACCOUNTING_GROUP_IDS.EXTRA_INCOME;
+    const groupId = input.group_id ?? defaultGroupId;
+    if (input.parent_id) {
+      const [parent] = await accountingDb.select().from(accountingCoas).where(eq3(accountingCoas.id, input.parent_id));
+      if (!parent || !parent.isActive) {
+        throw new NotFoundError("Parent category not found");
+      }
+      if (parent.type !== input.type) {
+        throw new BadRequestError("Parent category must have the same account type");
+      }
+    }
+    const prefix = input.type === "EXPENSE" ? "5" : input.type === "ASSET" ? "1" : "4";
+    const suffix = String(Math.floor(1e3 + Math.random() * 8999));
+    const code = input.code?.trim() || `${prefix}-${suffix}`;
+    const id = ulid3();
+    const isPocketName = /kantong|tabungan/i.test(input.name);
+    const isSpendableCash = input.is_spendable_cash !== void 0 ? input.is_spendable_cash : input.type === "ASSET" && (input.monthly_budget > 0 || isPocketName) ? false : true;
+    const [created] = await accountingDb.insert(accountingCoas).values({
+      id,
+      groupId,
+      code,
+      name: input.name.trim(),
+      type: input.type,
+      parentId: input.parent_id ?? null,
+      monthlyBudget: input.monthly_budget,
+      colorHex: input.color_hex,
+      sortOrder: input.sort_order,
+      fundHolderUserId: input.fund_holder_user_id ?? null,
+      isFamilyBudget: input.is_family_budget ?? false,
+      isSpendableCash,
+      isActive: true
+    }).returning();
+    return created;
+  },
+  async updateCategory(id, patch) {
+    const allCoas = await accountingDb.select().from(accountingCoas);
+    const coaMap = new Map(allCoas.map((c) => [c.id, c]));
+    const target = coaMap.get(id);
+    if (!target) {
+      throw new NotFoundError("Category not found");
+    }
+    if (patch.parent_id !== void 0 && patch.parent_id !== null) {
+      if (patch.parent_id === id) {
+        throw new BadRequestError("Category cannot be its own parent");
+      }
+      const parent = coaMap.get(patch.parent_id);
+      if (!parent || !parent.isActive) {
+        throw new NotFoundError("Parent category not found");
+      }
+      if (parent.type !== target.type) {
+        throw new BadRequestError("Parent category must have the same account type");
+      }
+      let cursor = patch.parent_id;
+      const visited = /* @__PURE__ */ new Set([id]);
+      while (cursor) {
+        if (visited.has(cursor)) {
+          throw new BadRequestError("Circular parent_id hierarchy is not allowed");
+        }
+        visited.add(cursor);
+        cursor = coaMap.get(cursor)?.parentId ?? null;
+      }
+    }
+    const [updated] = await accountingDb.update(accountingCoas).set({
+      ...patch.name !== void 0 ? { name: patch.name.trim() } : {},
+      ...patch.parent_id !== void 0 ? { parentId: patch.parent_id } : {},
+      ...patch.monthly_budget !== void 0 ? { monthlyBudget: patch.monthly_budget } : {},
+      ...patch.color_hex !== void 0 ? { colorHex: patch.color_hex } : {},
+      ...patch.sort_order !== void 0 ? { sortOrder: patch.sort_order } : {},
+      ...patch.is_active !== void 0 ? { isActive: patch.is_active } : {},
+      ...patch.fund_holder_user_id !== void 0 ? { fundHolderUserId: patch.fund_holder_user_id } : {},
+      ...patch.is_family_budget !== void 0 ? { isFamilyBudget: patch.is_family_budget } : {},
+      ...patch.is_spendable_cash !== void 0 ? { isSpendableCash: patch.is_spendable_cash } : {},
+      modifiedOn: /* @__PURE__ */ new Date()
+    }).where(eq3(accountingCoas.id, id)).returning();
+    return updated;
+  },
+  async deleteCategory(id) {
+    const PROTECTED_COAS = /* @__PURE__ */ new Set([
+      "coa_01",
+      "coa_02",
+      "coa_04",
+      "coa_06",
+      "coa_07",
+      "coa_08",
+      "coa_09"
+    ]);
+    if (PROTECTED_COAS.has(id)) {
+      throw new BadRequestError("Akun sistem utama tidak dapat dinonaktifkan");
+    }
+    const [target] = await accountingDb.select().from(accountingCoas).where(eq3(accountingCoas.id, id));
+    if (!target) {
+      throw new NotFoundError("Category not found");
+    }
+    await accountingDb.update(accountingCoas).set({ isActive: false, modifiedOn: /* @__PURE__ */ new Date() }).where(eq3(accountingCoas.id, id));
+    return { id, is_active: false };
+  }
+};
+
+// apps/modules/glow-money/dashboard.service.ts
+init_accounting_db();
+import { and as and6, desc, eq as eq7, gte as gte4, lte as lte4, ne as ne3, or as or2, sql as sql8 } from "drizzle-orm";
+
+// apps/modules/glow-money/credit-card.service.ts
+init_builder();
+init_accounting_db();
+import { eq as eq4, sql as sql7 } from "drizzle-orm";
+var creditCardService = {
+  async getHotMoneySummary() {
+    const [group] = await accountingDb.select().from(accountingGroups).where(eq4(accountingGroups.id, ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT));
+    if (!group) {
+      throw new NotFoundError("CREDIT_CARD_LIMIT group not found");
+    }
+    const [balanceRow] = await accountingDb.select({
+      used: sql7`COALESCE(SUM(${accountingLedgerMutations.credit} - ${accountingLedgerMutations.debit}), 0)::bigint`
+    }).from(accountingLedgerMutations).where(eq4(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.CREDIT_CARD));
+    const totalLimit = group.meta.total_credit_limit ?? 1e7;
+    const usedBalance = Math.max(0, Number(balanceRow?.used ?? 0));
+    const availableLimit = Math.max(0, totalLimit - usedBalance);
+    const dueDay = group.meta.due_date ?? 5;
+    const now = /* @__PURE__ */ new Date();
+    const dueMonth = now.getDate() > dueDay ? now.getMonth() + 2 : now.getMonth() + 1;
+    const dueYear = dueMonth > 12 ? now.getFullYear() + 1 : now.getFullYear();
+    const normalizedMonth = dueMonth > 12 ? 1 : dueMonth;
+    const nextDueDate = `${dueYear}-${String(normalizedMonth).padStart(2, "0")}-${String(dueDay).padStart(2, "0")}`;
+    return {
+      total_limit: totalLimit,
+      used_balance: usedBalance,
+      available_limit: availableLimit,
+      next_due_date: nextDueDate,
+      billing_date: group.meta.billing_date ?? 15,
+      due_date: dueDay
+    };
+  },
+  async executeRollover(input) {
+    const hotMoney = await this.getHotMoneySummary();
+    const limitNeeded = input.principal_amount + (input.fee_paid_from === "LIMIT" ? input.fee_amount : 0);
+    if (limitNeeded > hotMoney.available_limit) {
+      throw new BadRequestError(
+        `Sisa limit CC tidak mencukupi (tersedia Rp ${hotMoney.available_limit.toLocaleString("id-ID")}, butuh Rp ${limitNeeded.toLocaleString("id-ID")})`
+      );
+    }
+    const periodKey = toPeriodKey(input.rollover_date);
+    const mutations = [
+      {
+        coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
+        debit: input.principal_amount,
+        credit: 0,
+        note: "Pelunasan tagihan CC lama"
+      },
+      {
+        coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
+        debit: 0,
+        credit: input.fee_paid_from === "LIMIT" ? input.principal_amount + input.fee_amount : input.principal_amount,
+        note: input.fee_paid_from === "LIMIT" ? "Tarikan CC baru (pokok + fee)" : "Tarikan CC baru (pokok)"
+      }
+    ];
+    if (input.fee_amount > 0) {
+      mutations.push({
+        coaId: ACCOUNTING_COA_IDS.FINANCE_FEE,
+        debit: input.fee_amount,
+        credit: 0,
+        note: "Biaya admin / fee gestun (beban riil)"
+      });
+      if (input.fee_paid_from === "BANK") {
+        mutations.push({
+          coaId: input.wallet_coa_id,
+          debit: 0,
+          credit: input.fee_amount,
+          note: "Bayar fee gestun dari bank"
+        });
+      }
+    }
+    const journalId = await accountingDb.transaction(async (tx) => {
+      if (input.fee_paid_from === "BANK" && input.fee_amount > 0) {
+        await assertSufficientAssetBalance(tx, input.wallet_coa_id, input.fee_amount);
+      }
+      return insertBalancedJournal(tx, {
+        journalDate: input.rollover_date,
+        referenceType: "CC_ROLLOVER",
+        periodKey,
+        description: input.note?.trim() || "Rollover Tagihan CC (Gestun)",
+        recordedBy: input.recorded_by ?? "Suami",
+        mutations
+      });
+    });
+    const updatedHotMoney = await this.getHotMoneySummary();
+    return { journal_id: journalId, hot_money: updatedHotMoney };
+  },
+  async recordCardExpense(input) {
+    const hotMoney = await this.getHotMoneySummary();
+    if (input.amount > hotMoney.available_limit) {
+      throw new BadRequestError("Limit kartu kredit tidak mencukupi");
+    }
+    const [expenseCoa] = await accountingDb.select().from(accountingCoas).where(eq4(accountingCoas.id, input.coa_id));
+    if (!expenseCoa || expenseCoa.type !== "EXPENSE") {
+      throw new BadRequestError("Invalid EXPENSE COA");
+    }
+    const periodKey = toPeriodKey(input.expense_date);
+    const journalId = await accountingDb.transaction(
+      (tx) => insertBalancedJournal(tx, {
+        journalDate: input.expense_date,
+        referenceType: "CC_EXPENSE",
+        periodKey,
+        description: input.note?.trim() || `Belanja CC: ${expenseCoa.name}`,
+        recordedBy: input.recorded_by ?? "Suami",
+        mutations: [
+          { coaId: input.coa_id, debit: input.amount, credit: 0, note: "Beban belanja CC" },
+          { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: 0, credit: input.amount, note: "Tagihan CC bertambah" }
+        ]
+      })
+    );
+    return { journal_id: journalId, hot_money: await this.getHotMoneySummary() };
+  },
+  async payCardBill(input) {
+    const periodKey = toPeriodKey(input.paid_date);
+    try {
+      const journalId = await accountingDb.transaction(
+        (tx) => insertBalancedJournal(tx, {
+          journalDate: input.paid_date,
+          referenceType: "CC_PAYMENT",
+          periodKey,
+          description: input.note?.trim() || "Pelunasan Tagihan Kartu Kredit",
+          recordedBy: input.recorded_by ?? "Suami",
+          idempotencyKey: input.idempotency_key ?? null,
+          mutations: [
+            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: input.amount, credit: 0, note: "Pelunasan liabilitas CC" },
+            { coaId: input.wallet_coa_id, debit: 0, credit: input.amount, note: "Kas keluar pelunasan CC" }
+          ]
+        })
+      );
+      return { journal_id: journalId, hot_money: await this.getHotMoneySummary() };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("uq_journal_idempotency") || msg.includes("duplicate key")) {
+        throw new ConflictError("Pelunasan CC duplikat terdeteksi");
+      }
+      throw err;
+    }
+  }
+};
+
 // apps/modules/glow-money/salary.service.ts
 init_builder();
 init_accounting_db();
-import { and as and3, eq as eq5, gte as gte2, lte as lte2 } from "drizzle-orm";
+import { and as and4, eq as eq5, gte as gte3, lte as lte3 } from "drizzle-orm";
 var MONTH_NAMES_ID = [
   "Jan",
   "Feb",
@@ -2027,7 +2063,7 @@ var salaryService = {
     const prevYearAmount = resolveScheduledAmount(schedules, prevYearKey);
     const deltaFromPrevYear = prevYearAmount > 0 ? scheduledAmount - prevYearAmount : 0;
     const [existing] = await accountingDb.select().from(accountingLedgerJournals).where(
-      and3(
+      and4(
         eq5(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
         eq5(accountingLedgerJournals.periodKey, periodKey)
       )
@@ -2089,7 +2125,7 @@ var salaryService = {
     try {
       const journalId = await accountingDb.transaction(async (tx) => {
         const [existing] = await tx.select({ id: accountingLedgerJournals.id, isReversed: accountingLedgerJournals.isReversed }).from(accountingLedgerJournals).where(
-          and3(
+          and4(
             eq5(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
             eq5(accountingLedgerJournals.periodKey, periodKey)
           )
@@ -2150,12 +2186,12 @@ var salaryService = {
       accountingLedgerMutations,
       eq5(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
     ).where(
-      and3(
+      and4(
         eq5(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
         eq5(accountingLedgerJournals.isReversed, false),
         eq5(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.SALARY_PKWTT),
-        gte2(accountingLedgerJournals.periodKey, from),
-        lte2(accountingLedgerJournals.periodKey, to)
+        gte3(accountingLedgerJournals.periodKey, from),
+        lte3(accountingLedgerJournals.periodKey, to)
       )
     );
     const postedMap = /* @__PURE__ */ new Map();
@@ -2233,7 +2269,7 @@ var dashboardService = {
     const periodKey = activeCycle.cycle_key;
     const salary = await salaryService.ensureSalaryPosted(targetYear, targetMonth);
     const hotMoney = await creditCardService.getHotMoneySummary();
-    const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals, allowanceCycleRows] = await Promise.all([
+    const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals, allowanceCycleRows, activeOpeningRows] = await Promise.all([
       accountingDb.select().from(accountingCoas).where(eq7(accountingCoas.isActive, true)),
       categoryService.listCategories({ year: targetYear, month: targetMonth }),
       Promise.resolve().then(() => (init_auth_service(), auth_service_exports)).then((m) => m.authService.listFamilyMembers(familyCode)),
@@ -2258,14 +2294,42 @@ var dashboardService = {
       }).from(accountingLedgerJournals).innerJoin(
         accountingLedgerMutations,
         eq7(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
-      ).where(eq7(accountingLedgerJournals.periodKey, periodKey)).orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn)),
+      ).where(
+        and6(
+          eq7(accountingLedgerJournals.isReversed, false),
+          ne3(accountingLedgerJournals.referenceType, "REVERSAL"),
+          or2(
+            and6(
+              eq7(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+              eq7(accountingLedgerJournals.periodKey, periodKey)
+            ),
+            and6(
+              ne3(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+              gte4(accountingLedgerJournals.journalDate, activeCycle.start_date),
+              lte4(accountingLedgerJournals.journalDate, activeCycle.end_date)
+            )
+          )
+        )
+      ).orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn)),
       accountingDb.select({
         id: accountingLedgerJournals.id,
         journalDate: accountingLedgerJournals.journalDate,
         referenceType: accountingLedgerJournals.referenceType,
         description: accountingLedgerJournals.description,
         recordedBy: accountingLedgerJournals.recordedBy
-      }).from(accountingLedgerJournals).where(eq7(accountingLedgerJournals.periodKey, periodKey)).orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn)).limit(20),
+      }).from(accountingLedgerJournals).where(
+        and6(
+          eq7(accountingLedgerJournals.isReversed, false),
+          ne3(accountingLedgerJournals.referenceType, "REVERSAL"),
+          or2(
+            eq7(accountingLedgerJournals.periodKey, periodKey),
+            and6(
+              gte4(accountingLedgerJournals.journalDate, activeCycle.start_date),
+              lte4(accountingLedgerJournals.journalDate, activeCycle.end_date)
+            )
+          )
+        )
+      ).orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn)).limit(20),
       accountingDb.select({
         coaId: accountingLedgerMutations.coaId,
         debit: accountingLedgerMutations.debit
@@ -2273,13 +2337,19 @@ var dashboardService = {
         accountingLedgerMutations,
         eq7(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
       ).where(
-        and5(
+        and6(
           eq7(accountingLedgerJournals.referenceType, "INTERNAL_ALLOWANCE"),
           eq7(accountingLedgerJournals.isReversed, false),
-          gte3(accountingLedgerJournals.journalDate, activeCycle.start_date),
-          lte3(accountingLedgerJournals.journalDate, activeCycle.end_date)
+          gte4(accountingLedgerJournals.journalDate, activeCycle.start_date),
+          lte4(accountingLedgerJournals.journalDate, activeCycle.end_date)
         )
-      )
+      ),
+      accountingDb.select({ id: accountingLedgerJournals.id }).from(accountingLedgerJournals).where(
+        and6(
+          eq7(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
+          eq7(accountingLedgerJournals.isReversed, false)
+        )
+      ).limit(1)
     ]);
     const isPersonScope = scope === "person" && Boolean(userId);
     const coaMap = new Map(coas.map((c) => [c.id, c]));
@@ -2543,6 +2613,7 @@ var dashboardService = {
     const unifiedProjectedNetSurplus = formula.proyeksi_sisa + plannedTransferNet;
     const unifiedFormula = salary.status === "PRE_RECORDING" ? null : { ...formula, proyeksi_sisa: unifiedProjectedNetSurplus };
     return {
+      has_opening_balance: activeOpeningRows.length > 0,
       period: {
         year: targetYear,
         month: targetMonth,
@@ -2633,7 +2704,7 @@ var dashboardService = {
 // apps/modules/glow-money/transaction.service.ts
 init_builder();
 init_accounting_db();
-import { and as and6, desc as desc2, eq as eq8, inArray as inArray3, sql as sql9 } from "drizzle-orm";
+import { and as and7, desc as desc2, eq as eq8, inArray as inArray3, sql as sql9 } from "drizzle-orm";
 import { ulid as ulid4 } from "ulid";
 function addMonthsPeriod(startPeriod, offset) {
   const [yStr, mStr] = startPeriod.split("-");
@@ -2790,7 +2861,7 @@ var transactionService = {
         }
         const refId = `${plan.id}:${input.period_key}`;
         const existing = await tx.select({ id: accountingLedgerJournals.id }).from(accountingLedgerJournals).where(
-          and6(
+          and7(
             eq8(accountingLedgerJournals.referenceType, "INTERNAL_ALLOWANCE"),
             eq8(accountingLedgerJournals.referenceId, refId),
             eq8(accountingLedgerJournals.isReversed, false)
@@ -3155,13 +3226,19 @@ var transactionService = {
     return accountingDb.transaction(async (tx) => {
       const [orig] = await tx.select().from(accountingLedgerJournals).where(eq8(accountingLedgerJournals.id, journalId));
       if (!orig) {
-        throw new NotFoundError("Journal not found");
+        throw new NotFoundError("Catatan tidak ditemukan");
       }
       if (orig.isReversed) {
-        throw new BadRequestError("Jurnal ini sudah dibalik sebelumnya");
+        throw new BadRequestError("Catatan ini sudah dibatalkan sebelumnya");
       }
       if (orig.isPreCutoff) {
-        throw new BadRequestError("Jurnal pra-cut-off tidak dapat dibalik");
+        throw new BadRequestError("Catatan sebelum saldo awal tidak dapat dibatalkan");
+      }
+      if (orig.referenceType === "REVERSAL") {
+        throw new BadRequestError("Catatan pembalik tidak dapat dibatalkan lagi");
+      }
+      if (orig.referenceType === "OPENING_BALANCE") {
+        throw new BadRequestError("Saldo awal hanya bisa diubah lewat menu Saldo Awal");
       }
       const origMutations = await tx.select().from(accountingLedgerMutations).where(eq8(accountingLedgerMutations.journalId, journalId));
       const revDate = reversalDate ?? (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
@@ -3183,7 +3260,7 @@ var transactionService = {
         }))
       });
       await tx.update(accountingLedgerJournals).set({ isReversed: true }).where(eq8(accountingLedgerJournals.id, orig.id));
-      if ((orig.referenceType === "BILL_PAYMENT" || orig.referenceType === "DEBT_INSTALLMENT") && orig.referenceId) {
+      if ((orig.referenceType === "BILL_PAYMENT" || orig.referenceType === "DEBT_INSTALLMENT" || orig.referenceType === "CC_ROLLOVER") && orig.referenceId) {
         if (orig.referenceId.includes(":")) {
           const [loanId, pk] = orig.referenceId.split(":");
           const [debtGroup] = await tx.select().from(accountingGroups).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
@@ -3423,7 +3500,7 @@ var transactionService = {
 // apps/modules/glow-money/user.service.ts
 init_builder();
 init_accounting_db();
-import { and as and7, asc as asc3, eq as eq9, inArray as inArray4 } from "drizzle-orm";
+import { and as and8, asc as asc3, eq as eq9, inArray as inArray4 } from "drizzle-orm";
 import { ulid as ulid5 } from "ulid";
 var userService = {
   async listUsersWithResponsibilities(familyCode = "FAM_RAYHAN", year, month) {
@@ -3431,8 +3508,8 @@ var userService = {
     const targetYear = year ?? activeCycle.year;
     const targetMonth = month ?? activeCycle.month;
     const [memberRows, allCoas] = await Promise.all([
-      accountingDb.select().from(users).where(and7(eq9(users.familyCode, familyCode), eq9(users.isActive, true))).orderBy(asc3(users.createdOn)),
-      accountingDb.select().from(accountingCoas).where(and7(eq9(accountingCoas.familyCode, familyCode), eq9(accountingCoas.isActive, true))).orderBy(asc3(accountingCoas.sortOrder), asc3(accountingCoas.code))
+      accountingDb.select().from(users).where(and8(eq9(users.familyCode, familyCode), eq9(users.isActive, true))).orderBy(asc3(users.createdOn)),
+      accountingDb.select().from(accountingCoas).where(and8(eq9(accountingCoas.familyCode, familyCode), eq9(accountingCoas.isActive, true))).orderBy(asc3(accountingCoas.sortOrder), asc3(accountingCoas.code))
     ]);
     const members = await Promise.all(
       memberRows.map(async (u) => {
@@ -3562,7 +3639,7 @@ var userService = {
       await tx.update(accountingCoas).set({ fundHolderUserId: null, modifiedOn: /* @__PURE__ */ new Date() }).where(eq9(accountingCoas.fundHolderUserId, userId));
       if (coaIds.length > 0) {
         await tx.update(accountingCoas).set({ fundHolderUserId: userId, modifiedOn: /* @__PURE__ */ new Date() }).where(
-          and7(
+          and8(
             eq9(accountingCoas.familyCode, target.familyCode),
             inArray4(accountingCoas.id, coaIds)
           )
@@ -3798,7 +3875,7 @@ ${domain.systemPromptHint}`;
               nextMicroStep: items.nextMicroStep,
               metadata: items.metadata,
               lastTouchedAt: items.lastTouchedAt
-            }).from(items).where(and8(...conditions)).orderBy(desc3(items.lastTouchedAt));
+            }).from(items).where(and9(...conditions)).orderBy(desc3(items.lastTouchedAt));
           }
         }),
         getItemChildren: tool2({
@@ -3850,7 +3927,7 @@ ${domain.systemPromptHint}`;
               summary: items.summary,
               nextMicroStep: items.nextMicroStep,
               lastTouchedAt: items.lastTouchedAt
-            }).from(items).where(and8(...conditions)).orderBy(desc3(items.lastTouchedAt));
+            }).from(items).where(and9(...conditions)).orderBy(desc3(items.lastTouchedAt));
           }
         }),
         getItemContextTree: tool2({
@@ -4539,19 +4616,19 @@ var debtService = {
 // apps/modules/glow-money/opening-balance.service.ts
 init_builder();
 init_accounting_db();
-import { and as and9, asc as asc4, eq as eq12, inArray as inArray6, ne as ne2 } from "drizzle-orm";
+import { and as and10, asc as asc4, eq as eq12, inArray as inArray6, ne as ne4 } from "drizzle-orm";
 var openingBalanceService = {
   async getPreview(cutoffDate = "2026-12-28") {
     const [coas, activeOpening, equityGroup] = await Promise.all([
       accountingDb.select().from(accountingCoas).where(
-        and9(
+        and10(
           eq12(accountingCoas.isActive, true),
           inArray6(accountingCoas.type, ["ASSET", "LIABILITY"]),
-          ne2(accountingCoas.id, ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS)
+          ne4(accountingCoas.id, ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS)
         )
       ).orderBy(asc4(accountingCoas.type), asc4(accountingCoas.code)),
       accountingDb.select().from(accountingLedgerJournals).where(
-        and9(
+        and10(
           eq12(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
           eq12(accountingLedgerJournals.isReversed, false)
         )
@@ -4584,7 +4661,7 @@ var openingBalanceService = {
   async postOpeningBalance(input) {
     return accountingDb.transaction(async (tx) => {
       const [existingActive] = await tx.select().from(accountingLedgerJournals).where(
-        and9(
+        and10(
           eq12(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
           eq12(accountingLedgerJournals.isReversed, false)
         )
@@ -4621,9 +4698,9 @@ var openingBalanceService = {
         referenceType: accountingLedgerJournals.referenceType,
         periodKey: accountingLedgerJournals.periodKey
       }).from(accountingLedgerJournals).where(
-        and9(
-          ne2(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
-          ne2(accountingLedgerJournals.referenceType, "REVERSAL")
+        and10(
+          ne4(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
+          ne4(accountingLedgerJournals.referenceType, "REVERSAL")
         )
       );
       for (const j of allJournals) {
@@ -4940,6 +5017,11 @@ var executePlannedTransfer = defineEndpoint({
   status: http_status_default.CREATED,
   run: ({ body }) => transactionService.executePlannedTransfer(body)
 });
+var reverseJournal = defineEndpoint({
+  params: JournalIdParamSchema,
+  body: ReverseJournalSchema,
+  run: ({ params, body }) => transactionService.reverseJournal(params.id, body.reversal_date)
+});
 
 // apps/modules/glow-money/routes.ts
 var glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
@@ -4966,6 +5048,7 @@ var glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
   r.delete("/categories/:id", deleteCategory);
   r.post("/savings/transfer", transferToSavings);
   r.post("/transfers/execute", executePlannedTransfer);
+  r.post("/journals/:id/reverse", reverseJournal);
   r.post("/allowances/nafkah", transferInternalAllowance);
   r.get("/tv/family-health", getTvFamilyHealth);
   r.get("/users", listUsers);
@@ -6173,7 +6256,7 @@ var ItemContextQuerySchema = z13.object({
 
 // apps/modules/items/service.ts
 init_builder();
-import { and as and10, desc as desc4, eq as eq13, sql as sql12 } from "drizzle-orm";
+import { and as and11, desc as desc4, eq as eq13, sql as sql12 } from "drizzle-orm";
 var ItemsService = {
   list: async (filters = {}) => {
     const conditions = [];
@@ -6186,7 +6269,7 @@ var ItemsService = {
     if (filters.type) {
       conditions.push(eq13(items.type, filters.type));
     }
-    return db.select().from(items).where(conditions.length > 0 ? and10(...conditions) : void 0).orderBy(desc4(items.createdAt));
+    return db.select().from(items).where(conditions.length > 0 ? and11(...conditions) : void 0).orderBy(desc4(items.createdAt));
   },
   create: async (data) => {
     const [created] = await db.insert(items).values({
@@ -6395,6 +6478,7 @@ import { z as z14 } from "zod";
 // apps/modules/mcp/sanitizer.ts
 function sanitizeDashboard(data) {
   return {
+    has_opening_balance: data.has_opening_balance,
     period: {
       year: data.period.year,
       month: data.period.month,

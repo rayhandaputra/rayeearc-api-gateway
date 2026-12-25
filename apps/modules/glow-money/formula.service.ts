@@ -54,7 +54,11 @@ export function resolveActivePaydayCycle(today: Date = new Date()): PaydayCycle 
             y -= 1;
         }
     }
-    return resolvePaydayCycle(y, m);
+    const cycle = resolvePaydayCycle(y, m);
+    if (cycle.cycle_key < "2026-12") {
+        return resolvePaydayCycle(2026, 12);
+    }
+    return cycle;
 }
 
 export interface FormulaCalculationInput {
@@ -176,7 +180,11 @@ export const formulaService = {
                     eq(accountingLedgerJournals.id, accountingLedgerMutations.journalId),
                 )
                 .where(
-                    ne(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
+                    and(
+                        eq(accountingLedgerJournals.isReversed, false),
+                        ne(accountingLedgerJournals.referenceType, "REVERSAL"),
+                        ne(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
+                    ),
                 ),
         ]);
 

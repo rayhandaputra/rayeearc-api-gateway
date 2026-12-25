@@ -16,6 +16,7 @@ type FamilyMembersResult = Awaited<ReturnType<typeof userService.listUsersWithRe
 
 export function sanitizeDashboard(data: DashboardResult) {
     return {
+        has_opening_balance: data.has_opening_balance,
         period: {
             year: data.period.year,
             month: data.period.month,

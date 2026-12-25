@@ -16,11 +16,13 @@ import {
     CreditCardRolloverSchema,
     DashboardQuerySchema,
     ExecutePlannedTransferSchema,
+    JournalIdParamSchema,
     LoginSchema,
     OpeningBalancePreviewQuerySchema,
     PayBillSchema,
     PayInstallmentSchema,
     PostOpeningBalanceSchema,
+    ReverseJournalSchema,
     SalaryTimelineQuerySchema,
     SavingsTransferSchema,
     TvFamilyHealthQuerySchema,
@@ -250,4 +252,10 @@ export const executePlannedTransfer = defineEndpoint({
     body: ExecutePlannedTransferSchema,
     status: HttpStatusCode.CREATED,
     run: ({ body }) => transactionService.executePlannedTransfer(body),
+});
+
+export const reverseJournal = defineEndpoint({
+    params: JournalIdParamSchema,
+    body: ReverseJournalSchema,
+    run: ({ params, body }) => transactionService.reverseJournal(params.id, body.reversal_date),
 });
