@@ -1,4 +1,5 @@
 import { defineModuleRoutes } from "../../builder";
+import { loginRateLimitMiddleware, requireAuthSession } from "./auth.middleware";
 import {
     assignUserCoas,
     borrowFromSavings,
@@ -35,8 +36,10 @@ import {
     upsertSalarySchedule,
 } from "./handler";
 
-export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
-    r.post("/auth/login", loginUser);
+export const glowMoneyRoutes = defineModuleRoutes(
+    "/api",
+    (r) => {
+    r.post("/auth/login", loginRateLimitMiddleware, loginUser);
     r.post("/auth/logout", logoutUser);
     r.get("/auth/me", getMe);
     r.get("/dashboard", getDashboard);
@@ -69,4 +72,4 @@ export const glowMoneyRoutes = defineModuleRoutes("/api", (r) => {
     r.put("/users/:id/coas", assignUserCoas);
     r.get("/opening-balance/preview", getOpeningBalancePreview);
     r.post("/opening-balance/post", postOpeningBalance);
-});
+}, [requireAuthSession]);

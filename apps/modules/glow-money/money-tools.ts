@@ -60,8 +60,13 @@ export const moneyAgentTools = {
             year: z.number().int().optional(),
             month: z.number().int().min(1).max(12).optional(),
         }),
-        execute: async ({ family_code, year, month }) =>
-            userService.listUsersWithResponsibilities(family_code, year, month),
+        execute: async ({ family_code, year, month }) => {
+            const res = await userService.listUsersWithResponsibilities(family_code, year, month);
+            return {
+                ...res,
+                members: res.members.map(({ email: _email, tv_pin: _tvPin, ...rest }) => rest),
+            };
+        },
     }),
 
     recordExpense: tool({

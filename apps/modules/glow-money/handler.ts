@@ -57,13 +57,20 @@ export const getDashboard = defineEndpoint({
         ),
 });
 
+function isProdCookieEnv(): boolean {
+    const nodeEnv = typeof Bun !== "undefined" ? Bun.env.NODE_ENV : process.env.NODE_ENV;
+    const vercel = typeof Bun !== "undefined" ? Bun.env.VERCEL : process.env.VERCEL;
+    return nodeEnv === "production" || vercel === "1";
+}
+
 export const loginUser = defineEndpoint({
     body: LoginSchema,
     run: async ({ c, body }) => {
         const result = await authService.login(body.email, body.password);
+        const secure = isProdCookieEnv() ? "; Secure" : "";
         c.header(
             "Set-Cookie",
-            `rayeearc_session=${result.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}`,
+            `rayeearc_session=${result.token}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${60 * 60 * 24 * 30}`,
         );
         return result;
     },
@@ -71,7 +78,8 @@ export const loginUser = defineEndpoint({
 
 export const logoutUser = defineEndpoint({
     run: async ({ c }) => {
-        c.header("Set-Cookie", "rayeearc_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+        const secure = isProdCookieEnv() ? "; Secure" : "";
+        c.header("Set-Cookie", `rayeearc_session=; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=0`);
         return { logged_out: true };
     },
 });
@@ -79,8 +87,9 @@ export const logoutUser = defineEndpoint({
 export const getMe = defineEndpoint({
     run: ({ c }) => {
         const cookie = c.req.header("cookie") ?? "";
-        const match = cookie.match(/rayeearc_session=([^;]+)/);
-        return authService.me(match?.[1] ?? null);
+        const match = cookie.match(/(?:^|;\s*)rayeearc_session=([^;]+)/);
+        const token = match?.[1] ? decodeURIComponent(match[1]) : null;
+        return authService.me(token);
     },
 });
 
