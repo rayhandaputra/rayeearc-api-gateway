@@ -6733,6 +6733,9 @@ var Router = (app2) => {
   for (const mw of coreMiddlewares()) {
     app2.use("*", mw);
   }
+  app2.use("/glow/*", requireAuthSession);
+  app2.use("/items/*", requireAuthSession);
+  app2.use("/items", requireAuthSession);
   app2.get("/glow/bootstrap", getGlowBootstrap);
   for (const mod of MODULES) {
     app2.route(mod.prefix, mod.router);
