@@ -26,6 +26,7 @@ import {
     getTvEvents,
     getTvFamilyHealth,
     listCategories,
+    listTvDevices,
     listUsers,
     loginUser,
     logoutUser,
@@ -33,6 +34,7 @@ import {
     payInstallment,
     postOpeningBalance,
     reverseJournal,
+    revokeTvDevice,
     saveMoneyDraft,
     startTvQrAuth,
     transferInternalAllowance,
@@ -76,6 +78,8 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.post("/tv/auth/qr/approve", approveTvQrAuth);
     r.get("/tv/family-health", getTvFamilyHealth);
     r.get("/tv/events", getTvEvents);
+    r.get("/tv/devices", listTvDevices);
+    r.delete("/tv/devices/:id", revokeTvDevice);
     r.get("/users", listUsers);
     r.post("/users", createUser);
     r.patch("/users/:id", updateUser);

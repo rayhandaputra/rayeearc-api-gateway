@@ -145,8 +145,9 @@ export const transferInternalAllowance = defineEndpoint({
 
 export const getTvFamilyHealth = defineEndpoint({
     query: TvFamilyHealthQuerySchema,
-    run: ({ c, query }) => {
+    run: async ({ c, query }) => {
         const session = c.get("session") as SessionPayload | undefined;
+        await tvQrService.touchDevice(session?.sid);
         return tvService.getFamilyHealth({
             familyCode: session?.family_code ?? query.family_code,
             mode: query.mode,
@@ -158,8 +159,9 @@ export const getTvFamilyHealth = defineEndpoint({
 });
 
 export const getTvEvents = defineEndpoint({
-    run: ({ c }) => {
+    run: async ({ c }) => {
         const session = c.get("session") as SessionPayload | undefined;
+        await tvQrService.touchDevice(session?.sid);
         const afterId = c.req.query("after_id");
         return tvEventService.pollEvents(session?.family_code ?? "FAM_RAYHAN", afterId);
     },
@@ -167,7 +169,10 @@ export const getTvEvents = defineEndpoint({
 
 export const startTvQrAuth = defineEndpoint({
     status: HttpStatusCode.CREATED,
-    run: () => tvQrService.startQrSession(),
+    run: async ({ c }) => {
+        const body = (await c.req.json().catch(() => ({}))) as { device_name?: string };
+        return tvQrService.startQrSession(body.device_name);
+    },
 });
 
 export const checkTvQrStatus = defineEndpoint({
@@ -180,6 +185,23 @@ export const approveTvQrAuth = defineEndpoint({
         const body = (await c.req.json().catch(() => ({}))) as { qr_id?: string };
         const session = c.get("session") as SessionPayload;
         return tvQrService.approveQrSession((body.qr_id ?? "").trim(), session);
+    },
+});
+
+export const listTvDevices = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return tvQrService.listDevices(session?.family_code ?? "FAM_RAYHAN");
+    },
+});
+
+export const revokeTvDevice = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return tvQrService.revokeDevice(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
+        );
     },
 });
 

@@ -270,6 +270,7 @@ export const accountingTvQrSessions = pgTable(
         id: varchar("id", { length: 32 }).primaryKey(),
         secretHash: varchar("secret_hash", { length: 64 }).notNull(),
         status: varchar("status", { length: 16 }).$type<TvQrStatus>().default("PENDING").notNull(),
+        deviceName: varchar("device_name", { length: 96 }),
         familyCode: varchar("family_code", { length: 32 }),
         approvedByUserId: varchar("approved_by_user_id", { length: 26 }).references(
             () => users.id,
@@ -278,6 +279,8 @@ export const accountingTvQrSessions = pgTable(
         expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
         approvedOn: timestamp("approved_on", { withTimezone: true }),
         consumedOn: timestamp("consumed_on", { withTimezone: true }),
+        lastSeenOn: timestamp("last_seen_on", { withTimezone: true }),
+        revokedOn: timestamp("revoked_on", { withTimezone: true }),
         createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
     },
     (t) => [index("idx_accounting_tv_qr_status").on(t.status, t.expiresAt)],

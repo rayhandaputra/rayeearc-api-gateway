@@ -641,6 +641,7 @@ var init_accounting_schema = __esm({
         id: varchar("id", { length: 32 }).primaryKey(),
         secretHash: varchar("secret_hash", { length: 64 }).notNull(),
         status: varchar("status", { length: 16 }).$type().default("PENDING").notNull(),
+        deviceName: varchar("device_name", { length: 96 }),
         familyCode: varchar("family_code", { length: 32 }),
         approvedByUserId: varchar("approved_by_user_id", { length: 26 }).references(
           () => users.id,
@@ -649,6 +650,8 @@ var init_accounting_schema = __esm({
         expiresAt: timestamp2("expires_at", { withTimezone: true }).notNull(),
         approvedOn: timestamp2("approved_on", { withTimezone: true }),
         consumedOn: timestamp2("consumed_on", { withTimezone: true }),
+        lastSeenOn: timestamp2("last_seen_on", { withTimezone: true }),
+        revokedOn: timestamp2("revoked_on", { withTimezone: true }),
         createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull()
       },
       (t) => [index2("idx_accounting_tv_qr_status").on(t.status, t.expiresAt)]
@@ -864,7 +867,7 @@ var init_auth_service = __esm({
           family_members: members
         };
       },
-      issueTvSessionToken(familyCode, approvedByUserId) {
+      issueTvSessionToken(familyCode, approvedByUserId, sid) {
         const payload = {
           user_id: approvedByUserId,
           family_code: familyCode,
@@ -872,6 +875,7 @@ var init_auth_service = __esm({
           member_label: "TV",
           is_family_admin: false,
           scope: "tv_readonly",
+          ...sid ? { sid } : {},
           exp: Date.now() + 1e3 * 60 * 60 * 24 * 90
           // 90 days
         };
@@ -1543,6 +1547,188 @@ init_builder();
 // apps/modules/glow-money/auth.middleware.ts
 init_builder();
 init_auth_service();
+
+// apps/modules/glow-money/tv-qr.service.ts
+init_builder();
+init_accounting_db();
+init_auth_service();
+import { createHash as createHash2, randomBytes as randomBytes2, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { and as and2, desc, eq as eq2, gt, isNull, sql as sql5 } from "drizzle-orm";
+import { ulid as ulid2 } from "ulid";
+var QR_TTL_MS = 3 * 60 * 1e3;
+function sha256Hex(value) {
+  return createHash2("sha256").update(value, "utf8").digest("hex");
+}
+function getWebBaseUrl() {
+  const raw = (typeof Bun !== "undefined" ? Bun.env.WEB_URL || Bun.env.FRONTEND_URL : process.env.WEB_URL || process.env.FRONTEND_URL) ?? "";
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  return trimmed.length > 0 ? trimmed : null;
+}
+var tvQrService = {
+  async startQrSession(deviceName) {
+    const qrId = `tvqr_${ulid2()}`;
+    const deviceSecret = randomBytes2(24).toString("hex");
+    const expiresAt = new Date(Date.now() + QR_TTL_MS);
+    const cleanDeviceName = deviceName?.trim().slice(0, 96) || "Android TV";
+    await accountingDb.insert(accountingTvQrSessions).values({
+      id: qrId,
+      secretHash: sha256Hex(deviceSecret),
+      status: "PENDING",
+      deviceName: cleanDeviceName,
+      expiresAt
+    });
+    return {
+      qr_id: qrId,
+      device_secret: deviceSecret,
+      expires_at: expiresAt.toISOString(),
+      pair_path: `/glow/tv-pair?code=${qrId}`,
+      web_base_url: getWebBaseUrl()
+    };
+  },
+  async approveQrSession(qrId, session) {
+    if (session.scope === "tv_readonly") {
+      throw new ForbiddenError("Sesi TV tidak dapat menyetujui perangkat lain");
+    }
+    const [updated] = await accountingDb.update(accountingTvQrSessions).set({
+      status: "APPROVED",
+      familyCode: session.family_code,
+      approvedByUserId: session.user_id,
+      approvedOn: /* @__PURE__ */ new Date()
+    }).where(
+      and2(
+        eq2(accountingTvQrSessions.id, qrId),
+        eq2(accountingTvQrSessions.status, "PENDING"),
+        gt(accountingTvQrSessions.expiresAt, sql5`NOW()`)
+      )
+    ).returning();
+    if (!updated) {
+      const [existing] = await accountingDb.select({
+        status: accountingTvQrSessions.status,
+        expiresAt: accountingTvQrSessions.expiresAt
+      }).from(accountingTvQrSessions).where(eq2(accountingTvQrSessions.id, qrId));
+      if (!existing) {
+        throw new NotFoundError("Kode QR tidak ditemukan");
+      }
+      if (existing.expiresAt <= /* @__PURE__ */ new Date()) {
+        throw new BadRequestError("Kode QR sudah kedaluwarsa, silakan buat ulang di TV");
+      }
+      throw new ConflictError("Kode QR sudah digunakan");
+    }
+    return {
+      qr_id: qrId,
+      status: "APPROVED",
+      family_code: session.family_code
+    };
+  },
+  async checkQrStatus(qrId, deviceSecret) {
+    const [row] = await accountingDb.select().from(accountingTvQrSessions).where(eq2(accountingTvQrSessions.id, qrId));
+    if (!row) {
+      throw new NotFoundError("Sesi QR tidak ditemukan");
+    }
+    const presented = Buffer.from(sha256Hex(deviceSecret), "utf8");
+    const stored = Buffer.from(row.secretHash, "utf8");
+    if (presented.length !== stored.length || !timingSafeEqual2(presented, stored)) {
+      throw new UnauthorizedError("Secret perangkat TV tidak valid");
+    }
+    if (row.status === "CONSUMED") {
+      return { status: "CONSUMED", token: null, family_code: null };
+    }
+    if (row.expiresAt <= /* @__PURE__ */ new Date()) {
+      return { status: "EXPIRED", token: null, family_code: null };
+    }
+    if (row.status === "PENDING") {
+      return {
+        status: "PENDING",
+        expires_at: row.expiresAt.toISOString(),
+        token: null,
+        family_code: null
+      };
+    }
+    const now = /* @__PURE__ */ new Date();
+    const [consumed] = await accountingDb.update(accountingTvQrSessions).set({ status: "CONSUMED", consumedOn: now, lastSeenOn: now }).where(
+      and2(
+        eq2(accountingTvQrSessions.id, qrId),
+        eq2(accountingTvQrSessions.status, "APPROVED")
+      )
+    ).returning();
+    if (!consumed || !consumed.familyCode || !consumed.approvedByUserId) {
+      return { status: "CONSUMED", token: null, family_code: null };
+    }
+    const token = authService.issueTvSessionToken(
+      consumed.familyCode,
+      consumed.approvedByUserId,
+      consumed.id
+    );
+    return {
+      status: "APPROVED",
+      token,
+      family_code: consumed.familyCode
+    };
+  },
+  async isSessionActive(sid) {
+    const [row] = await accountingDb.select({
+      revokedOn: accountingTvQrSessions.revokedOn,
+      status: accountingTvQrSessions.status
+    }).from(accountingTvQrSessions).where(eq2(accountingTvQrSessions.id, sid));
+    if (!row) return false;
+    return row.status === "CONSUMED" && row.revokedOn === null;
+  },
+  async touchDevice(sid) {
+    if (!sid) return;
+    try {
+      await accountingDb.update(accountingTvQrSessions).set({ lastSeenOn: /* @__PURE__ */ new Date() }).where(
+        and2(
+          eq2(accountingTvQrSessions.id, sid),
+          isNull(accountingTvQrSessions.revokedOn)
+        )
+      );
+    } catch {
+    }
+  },
+  async listDevices(familyCode) {
+    const rows = await accountingDb.select({
+      id: accountingTvQrSessions.id,
+      deviceName: accountingTvQrSessions.deviceName,
+      approvedOn: accountingTvQrSessions.approvedOn,
+      lastSeenOn: accountingTvQrSessions.lastSeenOn,
+      approvedByName: users.name
+    }).from(accountingTvQrSessions).leftJoin(users, eq2(accountingTvQrSessions.approvedByUserId, users.id)).where(
+      and2(
+        eq2(accountingTvQrSessions.familyCode, familyCode),
+        eq2(accountingTvQrSessions.status, "CONSUMED"),
+        isNull(accountingTvQrSessions.revokedOn)
+      )
+    ).orderBy(desc(accountingTvQrSessions.approvedOn));
+    const nowMs = Date.now();
+    return rows.map((r) => {
+      const lastSeenMs = r.lastSeenOn?.getTime() ?? 0;
+      const isOnline = lastSeenMs > 0 && nowMs - lastSeenMs <= 2e4;
+      return {
+        id: r.id,
+        device_name: r.deviceName || "Android TV",
+        approved_by: r.approvedByName || "Anggota Keluarga",
+        approved_on: r.approvedOn?.toISOString() ?? null,
+        last_seen_on: r.lastSeenOn?.toISOString() ?? null,
+        is_online: isOnline
+      };
+    });
+  },
+  async revokeDevice(id, familyCode) {
+    const [updated] = await accountingDb.update(accountingTvQrSessions).set({ revokedOn: /* @__PURE__ */ new Date() }).where(
+      and2(
+        eq2(accountingTvQrSessions.id, id),
+        eq2(accountingTvQrSessions.familyCode, familyCode),
+        isNull(accountingTvQrSessions.revokedOn)
+      )
+    ).returning({ id: accountingTvQrSessions.id });
+    if (!updated) {
+      throw new NotFoundError("Perangkat TV tidak ditemukan atau sudah diputus");
+    }
+    return { id: updated.id, revoked: true };
+  }
+};
+
+// apps/modules/glow-money/auth.middleware.ts
 var LOCAL_DEV_HOSTS = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 function getEnv(key) {
   return typeof Bun !== "undefined" ? Bun.env[key] : process.env[key];
@@ -1641,8 +1827,16 @@ var requireAuthSession = async (c, next) => {
     }
     return c.json(fail("Unauthorized: login required"), http_status_default.UNAUTHORIZED);
   }
-  if (session.scope === "tv_readonly" && !TV_READONLY_ALLOWED_PATHS.has(c.req.path)) {
-    return c.json(fail("Forbidden: TV session is read-only for TV dashboard"), http_status_default.FORBIDDEN);
+  if (session.scope === "tv_readonly") {
+    if (!TV_READONLY_ALLOWED_PATHS.has(c.req.path)) {
+      return c.json(fail("Forbidden: TV session is read-only for TV dashboard"), http_status_default.FORBIDDEN);
+    }
+    if (session.sid) {
+      const active = await tvQrService.isSessionActive(session.sid);
+      if (!active) {
+        return c.json(fail("Unauthorized: TV device session has been revoked"), http_status_default.UNAUTHORIZED);
+      }
+    }
   }
   c.set("session", session);
   await next();
@@ -1926,121 +2120,6 @@ var CategoryIdParamSchema = z4.object({
 
 // apps/modules/glow-money/handler.ts
 init_auth_service();
-
-// apps/modules/glow-money/tv-qr.service.ts
-init_builder();
-init_accounting_db();
-init_auth_service();
-import { createHash as createHash2, randomBytes as randomBytes2, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-import { and as and2, eq as eq2, gt, sql as sql5 } from "drizzle-orm";
-import { ulid as ulid2 } from "ulid";
-var QR_TTL_MS = 3 * 60 * 1e3;
-function sha256Hex(value) {
-  return createHash2("sha256").update(value, "utf8").digest("hex");
-}
-function getWebBaseUrl() {
-  const raw = (typeof Bun !== "undefined" ? Bun.env.WEB_URL || Bun.env.FRONTEND_URL : process.env.WEB_URL || process.env.FRONTEND_URL) ?? "";
-  const trimmed = raw.trim().replace(/\/+$/, "");
-  return trimmed.length > 0 ? trimmed : null;
-}
-var tvQrService = {
-  async startQrSession() {
-    const qrId = `tvqr_${ulid2()}`;
-    const deviceSecret = randomBytes2(24).toString("hex");
-    const expiresAt = new Date(Date.now() + QR_TTL_MS);
-    await accountingDb.insert(accountingTvQrSessions).values({
-      id: qrId,
-      secretHash: sha256Hex(deviceSecret),
-      status: "PENDING",
-      expiresAt
-    });
-    return {
-      qr_id: qrId,
-      device_secret: deviceSecret,
-      expires_at: expiresAt.toISOString(),
-      pair_path: `/glow/tv-pair?code=${qrId}`,
-      web_base_url: getWebBaseUrl()
-    };
-  },
-  async approveQrSession(qrId, session) {
-    if (session.scope === "tv_readonly") {
-      throw new ForbiddenError("Sesi TV tidak dapat menyetujui perangkat lain");
-    }
-    const [updated] = await accountingDb.update(accountingTvQrSessions).set({
-      status: "APPROVED",
-      familyCode: session.family_code,
-      approvedByUserId: session.user_id,
-      approvedOn: /* @__PURE__ */ new Date()
-    }).where(
-      and2(
-        eq2(accountingTvQrSessions.id, qrId),
-        eq2(accountingTvQrSessions.status, "PENDING"),
-        gt(accountingTvQrSessions.expiresAt, sql5`NOW()`)
-      )
-    ).returning();
-    if (!updated) {
-      const [existing] = await accountingDb.select({
-        status: accountingTvQrSessions.status,
-        expiresAt: accountingTvQrSessions.expiresAt
-      }).from(accountingTvQrSessions).where(eq2(accountingTvQrSessions.id, qrId));
-      if (!existing) {
-        throw new NotFoundError("Kode QR tidak ditemukan");
-      }
-      if (existing.expiresAt <= /* @__PURE__ */ new Date()) {
-        throw new BadRequestError("Kode QR sudah kedaluwarsa, silakan buat ulang di TV");
-      }
-      throw new ConflictError("Kode QR sudah digunakan");
-    }
-    return {
-      qr_id: qrId,
-      status: "APPROVED",
-      family_code: session.family_code
-    };
-  },
-  async checkQrStatus(qrId, deviceSecret) {
-    const [row] = await accountingDb.select().from(accountingTvQrSessions).where(eq2(accountingTvQrSessions.id, qrId));
-    if (!row) {
-      throw new NotFoundError("Sesi QR tidak ditemukan");
-    }
-    const presented = Buffer.from(sha256Hex(deviceSecret), "utf8");
-    const stored = Buffer.from(row.secretHash, "utf8");
-    if (presented.length !== stored.length || !timingSafeEqual2(presented, stored)) {
-      throw new UnauthorizedError("Secret perangkat TV tidak valid");
-    }
-    if (row.status === "CONSUMED") {
-      return { status: "CONSUMED", token: null, family_code: null };
-    }
-    if (row.expiresAt <= /* @__PURE__ */ new Date()) {
-      return { status: "EXPIRED", token: null, family_code: null };
-    }
-    if (row.status === "PENDING") {
-      return {
-        status: "PENDING",
-        expires_at: row.expiresAt.toISOString(),
-        token: null,
-        family_code: null
-      };
-    }
-    const [consumed] = await accountingDb.update(accountingTvQrSessions).set({ status: "CONSUMED", consumedOn: /* @__PURE__ */ new Date() }).where(
-      and2(
-        eq2(accountingTvQrSessions.id, qrId),
-        eq2(accountingTvQrSessions.status, "APPROVED")
-      )
-    ).returning();
-    if (!consumed || !consumed.familyCode || !consumed.approvedByUserId) {
-      return { status: "CONSUMED", token: null, family_code: null };
-    }
-    const token = authService.issueTvSessionToken(
-      consumed.familyCode,
-      consumed.approvedByUserId
-    );
-    return {
-      status: "APPROVED",
-      token,
-      family_code: consumed.familyCode
-    };
-  }
-};
 
 // apps/modules/agent/constant.ts
 import { z as z5 } from "zod";
@@ -2643,7 +2722,7 @@ var categoryService = {
 
 // apps/modules/glow-money/dashboard.service.ts
 init_accounting_db();
-import { and as and7, desc, eq as eq8, gte as gte4, lte as lte4, ne as ne3, or as or2, sql as sql9 } from "drizzle-orm";
+import { and as and7, desc as desc2, eq as eq8, gte as gte4, lte as lte4, ne as ne3, or as or2, sql as sql9 } from "drizzle-orm";
 
 // apps/modules/glow-money/credit-card.service.ts
 init_builder();
@@ -3078,7 +3157,7 @@ var dashboardService = {
             )
           )
         )
-      ).orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn)),
+      ).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)),
       accountingDb.select({
         id: accountingLedgerJournals.id,
         journalDate: accountingLedgerJournals.journalDate,
@@ -3097,7 +3176,7 @@ var dashboardService = {
             )
           )
         )
-      ).orderBy(desc(accountingLedgerJournals.journalDate), desc(accountingLedgerJournals.createdOn)).limit(20),
+      ).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)).limit(20),
       accountingDb.select({
         coaId: accountingLedgerMutations.coaId,
         debit: accountingLedgerMutations.debit
@@ -3482,7 +3561,7 @@ import { and as and9, eq as eq10, gt as gt2, sql as sql11 } from "drizzle-orm";
 // apps/modules/glow-money/transaction.service.ts
 init_builder();
 init_accounting_db();
-import { and as and8, desc as desc2, eq as eq9, inArray as inArray3, sql as sql10 } from "drizzle-orm";
+import { and as and8, desc as desc3, eq as eq9, inArray as inArray3, sql as sql10 } from "drizzle-orm";
 import { ulid as ulid5 } from "ulid";
 function addMonthsPeriod(startPeriod, offset) {
   const [yStr, mStr] = startPeriod.split("-");
@@ -3805,14 +3884,14 @@ var transactionService = {
         if (bill) {
           const payAmount2 = input.amount ?? bill.amount;
           const periodKey2 = input.period_key ?? bill.period_key;
-          const desc6 = input.description?.trim() || bill.title;
+          const desc7 = input.description?.trim() || bill.title;
           const idemKey2 = input.idempotency_key || `pay:${bill.id}:${periodKey2}`;
           let journalId2;
           if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
             const feeAmt = input.fee_amount ?? 0;
             const feeMode = input.fee_paid_from ?? "LIMIT";
             const mutations = [
-              { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount2, credit: 0, note: `Bayar ${desc6}` },
+              { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount2, credit: 0, note: `Bayar ${desc7}` },
               {
                 coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
                 debit: 0,
@@ -3832,7 +3911,7 @@ var transactionService = {
               referenceType: "CC_ROLLOVER",
               referenceId: bill.id,
               periodKey: periodKey2,
-              description: desc6,
+              description: desc7,
               recordedBy: input.recorded_by ?? "Suami",
               idempotencyKey: idemKey2,
               mutations
@@ -3844,11 +3923,11 @@ var transactionService = {
               referenceType: "BILL_PAYMENT",
               referenceId: bill.id,
               periodKey: periodKey2,
-              description: desc6,
+              description: desc7,
               recordedBy: input.recorded_by ?? "Suami",
               idempotencyKey: idemKey2,
               mutations: [
-                { coaId: bill.coa_id, debit: payAmount2, credit: 0, note: `Bayar tagihan ${desc6}` },
+                { coaId: bill.coa_id, debit: payAmount2, credit: 0, note: `Bayar tagihan ${desc7}` },
                 { coaId: sourceCoaId, debit: 0, credit: payAmount2, note: "Pembayaran tagihan" }
               ]
             });
@@ -3876,14 +3955,14 @@ var transactionService = {
         }
         const payAmount = input.amount ?? plan.per_month;
         const instNum = Math.max(1, plan.schedule.indexOf(periodKey) + 1);
-        const desc5 = input.description?.trim() || `${plan.title} (${instNum}/${plan.tenor})`;
+        const desc6 = input.description?.trim() || `${plan.title} (${instNum}/${plan.tenor})`;
         const idemKey = input.idempotency_key || `pay:${plan.loan_journal_id}:${periodKey}`;
         let journalId;
         if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
           const feeAmt = input.fee_amount ?? 0;
           const feeMode = input.fee_paid_from ?? "LIMIT";
           const mutations = [
-            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount, credit: 0, note: `Bayar ${desc5}` },
+            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount, credit: 0, note: `Bayar ${desc6}` },
             {
               coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
               debit: 0,
@@ -3903,7 +3982,7 @@ var transactionService = {
             referenceType: "CC_ROLLOVER",
             referenceId: `${plan.loan_journal_id}:${periodKey}`,
             periodKey,
-            description: desc5,
+            description: desc6,
             recordedBy: input.recorded_by ?? "Suami",
             idempotencyKey: idemKey,
             mutations
@@ -3940,7 +4019,7 @@ var transactionService = {
               coaId: targetLiabilityCoa,
               debit: principalAmt,
               credit: 0,
-              note: `Pokok ${desc5}`
+              note: `Pokok ${desc6}`
             });
           }
           if (totalExpenseFee > 0) {
@@ -3948,7 +4027,7 @@ var transactionService = {
               coaId: ACCOUNTING_COA_IDS.FINANCE_FEE,
               debit: totalExpenseFee,
               credit: 0,
-              note: interestAmt > 0 ? `Bunga/Admin ${desc5}` : `Admin ${desc5}`
+              note: interestAmt > 0 ? `Bunga/Admin ${desc6}` : `Admin ${desc6}`
             });
           }
           await assertSufficientAssetBalance(tx, sourceCoaId, principalAmt + totalExpenseFee);
@@ -3963,7 +4042,7 @@ var transactionService = {
             referenceType: "BILL_PAYMENT",
             referenceId: `${plan.loan_journal_id}:${periodKey}`,
             periodKey,
-            description: desc5,
+            description: desc6,
             recordedBy: input.recorded_by ?? "Suami",
             idempotencyKey: idemKey,
             mutations
@@ -3975,7 +4054,7 @@ var transactionService = {
             referenceType: "DEBT_INSTALLMENT",
             referenceId: `${plan.loan_journal_id}:${periodKey}`,
             periodKey,
-            description: desc5,
+            description: desc6,
             recordedBy: input.recorded_by ?? "Suami",
             idempotencyKey: idemKey,
             mutations: [
@@ -4140,7 +4219,7 @@ var transactionService = {
           inArray3(accountingLedgerJournals.referenceType, ["BILL_PAYMENT", "DEBT_INSTALLMENT"]),
           eq9(accountingLedgerJournals.isReversed, false)
         )
-      ).orderBy(desc2(accountingLedgerJournals.journalDate));
+      ).orderBy(desc3(accountingLedgerJournals.journalDate));
       const agg = /* @__PURE__ */ new Map();
       for (const row of paidJournals) {
         if (row.debit <= 0) continue;
@@ -4461,7 +4540,7 @@ var moneyDraftService = {
 
 // apps/modules/glow-money/tv-event.service.ts
 init_accounting_db();
-import { and as and10, asc as asc3, desc as desc3, eq as eq11, gt as gt3, lt, sql as sql12 } from "drizzle-orm";
+import { and as and10, asc as asc3, desc as desc4, eq as eq11, gt as gt3, lt, sql as sql12 } from "drizzle-orm";
 import { ulid as ulid6 } from "ulid";
 var DEFAULT_TTL_SECONDS = 60;
 var tvEventService = {
@@ -4496,7 +4575,7 @@ var tvEventService = {
           eq11(accountingTvEvents.familyCode, familyCode),
           gt3(accountingTvEvents.expiresAt, sql12`NOW()`)
         )
-      ).orderBy(desc3(accountingTvEvents.id)).limit(1);
+      ).orderBy(desc4(accountingTvEvents.id)).limit(1);
       return {
         latest_id: latest?.id ?? "",
         events: []
@@ -5666,8 +5745,9 @@ var transferInternalAllowance = defineEndpoint({
 });
 var getTvFamilyHealth = defineEndpoint({
   query: TvFamilyHealthQuerySchema,
-  run: ({ c, query }) => {
+  run: async ({ c, query }) => {
     const session = c.get("session");
+    await tvQrService.touchDevice(session?.sid);
     return tvService.getFamilyHealth({
       familyCode: session?.family_code ?? query.family_code,
       mode: query.mode,
@@ -5678,15 +5758,19 @@ var getTvFamilyHealth = defineEndpoint({
   }
 });
 var getTvEvents = defineEndpoint({
-  run: ({ c }) => {
+  run: async ({ c }) => {
     const session = c.get("session");
+    await tvQrService.touchDevice(session?.sid);
     const afterId = c.req.query("after_id");
     return tvEventService.pollEvents(session?.family_code ?? "FAM_RAYHAN", afterId);
   }
 });
 var startTvQrAuth = defineEndpoint({
   status: http_status_default.CREATED,
-  run: () => tvQrService.startQrSession()
+  run: async ({ c }) => {
+    const body = await c.req.json().catch(() => ({}));
+    return tvQrService.startQrSession(body.device_name);
+  }
 });
 var checkTvQrStatus = defineEndpoint({
   run: ({ c }) => tvQrService.checkQrStatus(c.req.query("id") ?? "", c.req.query("secret") ?? "")
@@ -5696,6 +5780,21 @@ var approveTvQrAuth = defineEndpoint({
     const body = await c.req.json().catch(() => ({}));
     const session = c.get("session");
     return tvQrService.approveQrSession((body.qr_id ?? "").trim(), session);
+  }
+});
+var listTvDevices = defineEndpoint({
+  run: ({ c }) => {
+    const session = c.get("session");
+    return tvQrService.listDevices(session?.family_code ?? "FAM_RAYHAN");
+  }
+});
+var revokeTvDevice = defineEndpoint({
+  run: ({ c }) => {
+    const session = c.get("session");
+    return tvQrService.revokeDevice(
+      c.req.param("id") ?? "",
+      session?.family_code ?? "FAM_RAYHAN"
+    );
   }
 });
 var listUsers = defineEndpoint({
@@ -5945,6 +6044,8 @@ var glowMoneyRoutes = defineModuleRoutes(
     r.post("/tv/auth/qr/approve", approveTvQrAuth);
     r.get("/tv/family-health", getTvFamilyHealth);
     r.get("/tv/events", getTvEvents);
+    r.get("/tv/devices", listTvDevices);
+    r.delete("/tv/devices/:id", revokeTvDevice);
     r.get("/users", listUsers);
     r.post("/users", createUser);
     r.patch("/users/:id", updateUser);
@@ -7155,7 +7256,7 @@ var ItemContextQuerySchema = z12.object({
 
 // apps/modules/items/service.ts
 init_builder();
-import { and as and14, desc as desc4, eq as eq17, sql as sql14 } from "drizzle-orm";
+import { and as and14, desc as desc5, eq as eq17, sql as sql14 } from "drizzle-orm";
 var ItemsService = {
   list: async (filters = {}) => {
     const conditions = [];
@@ -7168,7 +7269,7 @@ var ItemsService = {
     if (filters.type) {
       conditions.push(eq17(items.type, filters.type));
     }
-    return db.select().from(items).where(conditions.length > 0 ? and14(...conditions) : void 0).orderBy(desc4(items.createdAt));
+    return db.select().from(items).where(conditions.length > 0 ? and14(...conditions) : void 0).orderBy(desc5(items.createdAt));
   },
   create: async (data) => {
     const [created] = await db.insert(items).values({

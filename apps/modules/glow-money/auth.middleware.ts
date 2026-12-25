@@ -1,6 +1,7 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { fail, HttpStatusCode } from "../../builder";
 import { type SessionPayload, verifySessionToken } from "./auth.service";
+import { tvQrService } from "./tv-qr.service";
 
 const LOCAL_DEV_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
@@ -127,8 +128,16 @@ export const requireAuthSession: MiddlewareHandler = async (c, next) => {
         return c.json(fail("Unauthorized: login required"), HttpStatusCode.UNAUTHORIZED);
     }
 
-    if (session.scope === "tv_readonly" && !TV_READONLY_ALLOWED_PATHS.has(c.req.path)) {
-        return c.json(fail("Forbidden: TV session is read-only for TV dashboard"), HttpStatusCode.FORBIDDEN);
+    if (session.scope === "tv_readonly") {
+        if (!TV_READONLY_ALLOWED_PATHS.has(c.req.path)) {
+            return c.json(fail("Forbidden: TV session is read-only for TV dashboard"), HttpStatusCode.FORBIDDEN);
+        }
+        if (session.sid) {
+            const active = await tvQrService.isSessionActive(session.sid);
+            if (!active) {
+                return c.json(fail("Unauthorized: TV device session has been revoked"), HttpStatusCode.UNAUTHORIZED);
+            }
+        }
     }
 
     c.set("session", session);

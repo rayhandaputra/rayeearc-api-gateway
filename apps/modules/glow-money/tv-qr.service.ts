@@ -1,8 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { ulid } from "ulid";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError } from "../../builder";
-import { accountingDb, accountingTvQrSessions } from "../../core/database/accounting-db";
+import { accountingDb, accountingTvQrSessions, users } from "../../core/database/accounting-db";
 import { authService, type SessionPayload } from "./auth.service";
 
 const QR_TTL_MS = 3 * 60 * 1000; // 3 minutes
@@ -21,15 +21,17 @@ function getWebBaseUrl(): string | null {
 }
 
 export const tvQrService = {
-    async startQrSession() {
+    async startQrSession(deviceName?: string) {
         const qrId = `tvqr_${ulid()}`;
         const deviceSecret = randomBytes(24).toString("hex");
         const expiresAt = new Date(Date.now() + QR_TTL_MS);
+        const cleanDeviceName = deviceName?.trim().slice(0, 96) || "Android TV";
 
         await accountingDb.insert(accountingTvQrSessions).values({
             id: qrId,
             secretHash: sha256Hex(deviceSecret),
             status: "PENDING",
+            deviceName: cleanDeviceName,
             expiresAt,
         });
 
@@ -123,9 +125,10 @@ export const tvQrService = {
         }
 
         // Atomic single-use claim: APPROVED -> CONSUMED
+        const now = new Date();
         const [consumed] = await accountingDb
             .update(accountingTvQrSessions)
-            .set({ status: "CONSUMED", consumedOn: new Date() })
+            .set({ status: "CONSUMED", consumedOn: now, lastSeenOn: now })
             .where(
                 and(
                     eq(accountingTvQrSessions.id, qrId),
@@ -141,6 +144,7 @@ export const tvQrService = {
         const token = authService.issueTvSessionToken(
             consumed.familyCode,
             consumed.approvedByUserId,
+            consumed.id,
         );
 
         return {
@@ -148,5 +152,89 @@ export const tvQrService = {
             token,
             family_code: consumed.familyCode,
         };
+    },
+
+    async isSessionActive(sid: string): Promise<boolean> {
+        const [row] = await accountingDb
+            .select({
+                revokedOn: accountingTvQrSessions.revokedOn,
+                status: accountingTvQrSessions.status,
+            })
+            .from(accountingTvQrSessions)
+            .where(eq(accountingTvQrSessions.id, sid));
+
+        if (!row) return false;
+        return row.status === "CONSUMED" && row.revokedOn === null;
+    },
+
+    async touchDevice(sid?: string | null) {
+        if (!sid) return;
+        try {
+            await accountingDb
+                .update(accountingTvQrSessions)
+                .set({ lastSeenOn: new Date() })
+                .where(
+                    and(
+                        eq(accountingTvQrSessions.id, sid),
+                        isNull(accountingTvQrSessions.revokedOn),
+                    ),
+                );
+        } catch {
+            // Non-critical heartbeat update
+        }
+    },
+
+    async listDevices(familyCode: string) {
+        const rows = await accountingDb
+            .select({
+                id: accountingTvQrSessions.id,
+                deviceName: accountingTvQrSessions.deviceName,
+                approvedOn: accountingTvQrSessions.approvedOn,
+                lastSeenOn: accountingTvQrSessions.lastSeenOn,
+                approvedByName: users.name,
+            })
+            .from(accountingTvQrSessions)
+            .leftJoin(users, eq(accountingTvQrSessions.approvedByUserId, users.id))
+            .where(
+                and(
+                    eq(accountingTvQrSessions.familyCode, familyCode),
+                    eq(accountingTvQrSessions.status, "CONSUMED"),
+                    isNull(accountingTvQrSessions.revokedOn),
+                ),
+            )
+            .orderBy(desc(accountingTvQrSessions.approvedOn));
+
+        const nowMs = Date.now();
+        return rows.map((r) => {
+            const lastSeenMs = r.lastSeenOn?.getTime() ?? 0;
+            const isOnline = lastSeenMs > 0 && nowMs - lastSeenMs <= 20_000;
+            return {
+                id: r.id,
+                device_name: r.deviceName || "Android TV",
+                approved_by: r.approvedByName || "Anggota Keluarga",
+                approved_on: r.approvedOn?.toISOString() ?? null,
+                last_seen_on: r.lastSeenOn?.toISOString() ?? null,
+                is_online: isOnline,
+            };
+        });
+    },
+
+    async revokeDevice(id: string, familyCode: string) {
+        const [updated] = await accountingDb
+            .update(accountingTvQrSessions)
+            .set({ revokedOn: new Date() })
+            .where(
+                and(
+                    eq(accountingTvQrSessions.id, id),
+                    eq(accountingTvQrSessions.familyCode, familyCode),
+                    isNull(accountingTvQrSessions.revokedOn),
+                ),
+            )
+            .returning({ id: accountingTvQrSessions.id });
+
+        if (!updated) {
+            throw new NotFoundError("Perangkat TV tidak ditemukan atau sudah diputus");
+        }
+        return { id: updated.id, revoked: true };
     },
 };

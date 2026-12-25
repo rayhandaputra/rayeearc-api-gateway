@@ -49,6 +49,7 @@ export interface SessionPayload {
     member_label: string;
     is_family_admin: boolean;
     scope?: "full" | "tv_readonly";
+    sid?: string;
     exp: number;
 }
 
@@ -155,7 +156,7 @@ export const authService = {
         };
     },
 
-    issueTvSessionToken(familyCode: string, approvedByUserId: string): string {
+    issueTvSessionToken(familyCode: string, approvedByUserId: string, sid?: string): string {
         const payload: SessionPayload = {
             user_id: approvedByUserId,
             family_code: familyCode,
@@ -163,6 +164,7 @@ export const authService = {
             member_label: "TV",
             is_family_admin: false,
             scope: "tv_readonly",
+            ...(sid ? { sid } : {}),
             exp: Date.now() + 1000 * 60 * 60 * 24 * 90, // 90 days
         };
         return signToken(payload);
