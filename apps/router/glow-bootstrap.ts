@@ -1,4 +1,5 @@
 import { defineEndpoint } from "../builder";
+import { verifySessionToken } from "../modules/glow-money/auth.service";
 import { GlowCalendarService } from "../modules/glow-calendar/service";
 import { GlowFitnessService } from "../modules/glow-fitness/service";
 import { GlowGroceriesService } from "../modules/glow-groceries/service";
@@ -17,7 +18,12 @@ const formatShortDate = (iso: unknown) => {
 };
 
 export const getGlowBootstrap = defineEndpoint({
-    run: async ({ query }) => {
+    run: async ({ c, query }) => {
+        const cookie = c.req.header("cookie") ?? "";
+        const match = cookie.match(/(?:^|;\s*)rayeearc_session=([^;]+)/);
+        const token = match?.[1] ? decodeURIComponent(match[1]) : null;
+        const session = verifySessionToken(token);
+
         const [
             today,
             workRows,
@@ -36,7 +42,9 @@ export const getGlowBootstrap = defineEndpoint({
             GlowSelfCareService.listRoutines(),
             GlowFitnessService.list(),
             GlowNotebookService.list(),
-            dashboardService.getDashboard(),
+            session
+                ? dashboardService.getDashboard(undefined, undefined, "month", "family", undefined, session.family_code)
+                : Promise.resolve(null),
             GlowDailyLogModel.findAll(),
         ]);
 

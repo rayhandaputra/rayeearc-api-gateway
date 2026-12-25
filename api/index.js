@@ -4408,9 +4408,11 @@ var loginUser = defineEndpoint({
   run: async ({ c, body }) => {
     const result = await authService.login(body.email, body.password);
     const secure = isProdCookieEnv() ? "; Secure" : "";
+    const maxAge = 60 * 60 * 24 * 30;
+    const expires = new Date(Date.now() + maxAge * 1e3).toUTCString();
     c.header(
       "Set-Cookie",
-      `rayeearc_session=${result.token}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${60 * 60 * 24 * 30}`
+      `rayeearc_session=${result.token}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${maxAge}; Expires=${expires}`
     );
     return result;
   }
@@ -4418,7 +4420,10 @@ var loginUser = defineEndpoint({
 var logoutUser = defineEndpoint({
   run: async ({ c }) => {
     const secure = isProdCookieEnv() ? "; Secure" : "";
-    c.header("Set-Cookie", `rayeearc_session=; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=0`);
+    c.header(
+      "Set-Cookie",
+      `rayeearc_session=; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`
+    );
     return { logged_out: true };
   }
 });
@@ -6455,6 +6460,7 @@ var systemRoutes = defineModuleRoutes("/", (r) => {
 
 // apps/router/glow-bootstrap.ts
 init_builder();
+init_auth_service();
 var formatShortDate = (iso) => {
   if (!iso) return "";
   const d = new Date(String(iso));
@@ -6462,7 +6468,11 @@ var formatShortDate = (iso) => {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 };
 var getGlowBootstrap = defineEndpoint({
-  run: async ({ query }) => {
+  run: async ({ c, query }) => {
+    const cookie = c.req.header("cookie") ?? "";
+    const match = cookie.match(/(?:^|;\s*)rayeearc_session=([^;]+)/);
+    const token = match?.[1] ? decodeURIComponent(match[1]) : null;
+    const session = verifySessionToken(token);
     const [
       today,
       workRows,
@@ -6481,7 +6491,7 @@ var getGlowBootstrap = defineEndpoint({
       GlowSelfCareService.listRoutines(),
       GlowFitnessService.list(),
       GlowNotebookService.list(),
-      dashboardService.getDashboard(),
+      session ? dashboardService.getDashboard(void 0, void 0, "month", "family", void 0, session.family_code) : Promise.resolve(null),
       GlowDailyLogModel.findAll()
     ]);
     const mapWork = (r) => ({

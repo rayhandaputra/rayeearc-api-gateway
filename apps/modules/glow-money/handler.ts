@@ -66,9 +66,11 @@ export const loginUser = defineEndpoint({
     run: async ({ c, body }) => {
         const result = await authService.login(body.email, body.password);
         const secure = isProdCookieEnv() ? "; Secure" : "";
+        const maxAge = 60 * 60 * 24 * 30;
+        const expires = new Date(Date.now() + maxAge * 1000).toUTCString();
         c.header(
             "Set-Cookie",
-            `rayeearc_session=${result.token}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${60 * 60 * 24 * 30}`,
+            `rayeearc_session=${result.token}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${maxAge}; Expires=${expires}`,
         );
         return result;
     },
@@ -77,7 +79,10 @@ export const loginUser = defineEndpoint({
 export const logoutUser = defineEndpoint({
     run: async ({ c }) => {
         const secure = isProdCookieEnv() ? "; Secure" : "";
-        c.header("Set-Cookie", `rayeearc_session=; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=0`);
+        c.header(
+            "Set-Cookie",
+            `rayeearc_session=; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`,
+        );
         return { logged_out: true };
     },
 });
