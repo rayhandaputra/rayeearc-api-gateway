@@ -8,6 +8,7 @@ import { dashboardService } from "./dashboard.service";
 import { moneyDraftService } from "./money-draft.service";
 import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
+import { tvEventService } from "./tv-event.service";
 import { userService } from "./user.service";
 
 const KIND_LABELS = {
@@ -389,6 +390,99 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                 ok: true,
                 draft: savedDraft,
             };
+        },
+    }),
+
+    controlTvDisplay: tool({
+        description:
+            "Kontrol tampilan dan suara Jarvis di Android TV keluarga (pindah menu, buka detail anggaran/cicilan, mode privasi angka, refresh data, atau bacakan teks di TV). Tidak mengubah data keuangan.",
+        inputSchema: z.object({
+            action: z.enum([
+                "switch_page",
+                "open_budget_detail",
+                "open_bill_schedule",
+                "speak",
+                "set_privacy",
+                "refresh",
+            ]),
+            page: z.enum(["overview", "bills", "budgets", "members"]).optional(),
+            query: z.string().max(80).optional(),
+            speech_text: z.string().max(240).optional(),
+            hide_amounts: z.boolean().optional(),
+        }),
+        execute: async (input) => {
+            if (input.action === "switch_page") {
+                const page = input.page ?? "overview";
+                await tvEventService.emit({
+                    familyCode,
+                    eventType: "SWITCH_PAGE",
+                    payload: { page },
+                    createdByUserId: userId,
+                });
+                return { ok: true, pesan: `Layar TV diarahkan ke menu ${page}.` };
+            }
+            if (input.action === "open_budget_detail") {
+                const query = input.query?.trim() ?? "";
+                await tvEventService.emit({
+                    familyCode,
+                    eventType: "OPEN_BUDGET_DETAIL",
+                    payload: { query },
+                    createdByUserId: userId,
+                });
+                return {
+                    ok: true,
+                    pesan: query
+                        ? `Membuka rincian anggaran '${query}' di TV.`
+                        : "Membuka halaman anggaran di TV.",
+                };
+            }
+            if (input.action === "open_bill_schedule") {
+                const query = input.query?.trim() ?? "";
+                await tvEventService.emit({
+                    familyCode,
+                    eventType: "OPEN_BILL_SCHEDULE",
+                    payload: { query },
+                    createdByUserId: userId,
+                });
+                return {
+                    ok: true,
+                    pesan: query
+                        ? `Membuka jadwal cicilan '${query}' di TV.`
+                        : "Membuka halaman tagihan di TV.",
+                };
+            }
+            if (input.action === "set_privacy") {
+                const hide = input.hide_amounts ?? true;
+                await tvEventService.emit({
+                    familyCode,
+                    eventType: "SET_PRIVACY",
+                    payload: { hide_amounts: hide },
+                    createdByUserId: userId,
+                });
+                return {
+                    ok: true,
+                    pesan: hide
+                        ? "Nominal di layar TV disembunyikan."
+                        : "Nominal di layar TV ditampilkan kembali.",
+                };
+            }
+            if (input.action === "speak") {
+                const text = input.speech_text?.trim() || "Laporan keuangan keluarga siap, Tuan Rayhan.";
+                await tvEventService.emit({
+                    familyCode,
+                    eventType: "SPEAK",
+                    payload: { text },
+                    createdByUserId: userId,
+                });
+                return { ok: true, pesan: "Perintah suara Jarvis dikirim ke TV." };
+            }
+            await tvEventService.emit({
+                familyCode,
+                eventType: "REFRESH",
+                payload: {},
+                createdByUserId: userId,
+            });
+            return { ok: true, pesan: "TV diminta menyegarkan data terbaru." };
         },
     }),
     };

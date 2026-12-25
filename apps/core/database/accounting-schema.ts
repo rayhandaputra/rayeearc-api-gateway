@@ -282,3 +282,29 @@ export const accountingTvQrSessions = pgTable(
     },
     (t) => [index("idx_accounting_tv_qr_status").on(t.status, t.expiresAt)],
 );
+
+export type TvEventType =
+    | "DATA_UPDATED"
+    | "SALARY_CONFIRMED"
+    | "SWITCH_PAGE"
+    | "OPEN_BUDGET_DETAIL"
+    | "OPEN_BILL_SCHEDULE"
+    | "SET_PRIVACY"
+    | "REFRESH"
+    | "SPEAK";
+
+export const accountingTvEvents = pgTable(
+    "accounting_tv_events",
+    {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        eventType: varchar("event_type", { length: 32 }).$type<TvEventType>().notNull(),
+        payload: jsonb("payload").$type<Record<string, unknown>>().default({}).notNull(),
+        createdByUserId: varchar("created_by_user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_accounting_tv_events_family_id").on(t.familyCode, t.id)],
+);

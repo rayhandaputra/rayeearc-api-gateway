@@ -68,6 +68,7 @@ const PUBLIC_AUTH_PATHS = new Set([
 
 const TV_READONLY_ALLOWED_PATHS = new Set([
     "/api/tv/family-health",
+    "/api/tv/events",
     "/api/auth/logout",
 ]);
 

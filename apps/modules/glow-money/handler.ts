@@ -46,8 +46,23 @@ import { debtService } from "./debt.service";
 import { openingBalanceService } from "./opening-balance.service";
 import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
+import { tvEventService } from "./tv-event.service";
 import { tvService } from "./tv.service";
 import { userService } from "./user.service";
+
+async function notifyTv(
+    c: Parameters<import("hono").Handler>[0],
+    eventType: "DATA_UPDATED" | "SALARY_CONFIRMED" = "DATA_UPDATED",
+    payload?: Record<string, unknown>,
+) {
+    const session = c.get("session") as SessionPayload | undefined;
+    await tvEventService.emitSafe({
+        familyCode: session?.family_code ?? "FAM_RAYHAN",
+        eventType,
+        payload,
+        createdByUserId: session?.user_id ?? null,
+    });
+}
 
 export const getDashboard = defineEndpoint({
     query: DashboardQuerySchema,
@@ -121,7 +136,11 @@ export const getMe = defineEndpoint({
 export const transferInternalAllowance = defineEndpoint({
     body: AllowanceTransferSchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => transactionService.transferInternalAllowance(body),
+    run: async ({ c, body }) => {
+        const res = await transactionService.transferInternalAllowance(body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const getTvFamilyHealth = defineEndpoint({
@@ -135,6 +154,14 @@ export const getTvFamilyHealth = defineEndpoint({
             year: query.year,
             month: query.month,
         });
+    },
+});
+
+export const getTvEvents = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const afterId = c.req.query("after_id");
+        return tvEventService.pollEvents(session?.family_code ?? "FAM_RAYHAN", afterId);
     },
 });
 
@@ -193,7 +220,11 @@ export const getOpeningBalancePreview = defineEndpoint({
 export const postOpeningBalance = defineEndpoint({
     body: PostOpeningBalanceSchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => openingBalanceService.postOpeningBalance(body),
+    run: async ({ c, body }) => {
+        const res = await openingBalanceService.postOpeningBalance(body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const getSalaryTimeline = defineEndpoint({
@@ -210,19 +241,33 @@ export const upsertSalarySchedule = defineEndpoint({
 export const confirmSalary = defineEndpoint({
     body: ConfirmSalarySchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => salaryService.confirmSalary(body),
+    run: async ({ c, body }) => {
+        const res = await salaryService.confirmSalary(body);
+        await notifyTv(c, "SALARY_CONFIRMED", {
+            message: "Perhatian, Tuan Rayhan. Gaji siklus ini sudah dikonfirmasi masuk.",
+        });
+        return res;
+    },
 });
 
 export const createExpense = defineEndpoint({
     body: CreateExpenseSchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => transactionService.createExpense(body),
+    run: async ({ c, body }) => {
+        const res = await transactionService.createExpense(body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const createIncome = defineEndpoint({
     body: CreateIncomeSchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => transactionService.createIncome(body),
+    run: async ({ c, body }) => {
+        const res = await transactionService.createIncome(body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const getBills = defineEndpoint({
@@ -238,7 +283,11 @@ export const createBill = defineEndpoint({
 
 export const payBill = defineEndpoint({
     body: PayBillSchema,
-    run: ({ body }) => transactionService.payBill(body),
+    run: async ({ c, body }) => {
+        const res = await transactionService.payBill(body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const updateBill = defineEndpoint({
@@ -255,18 +304,30 @@ export const deleteBill = defineEndpoint({
 export const borrowFromSavings = defineEndpoint({
     body: BorrowSavingsSchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => debtService.borrowFromSavings(body),
+    run: async ({ c, body }) => {
+        const res = await debtService.borrowFromSavings(body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const payInstallment = defineEndpoint({
     body: PayInstallmentSchema,
-    run: ({ body }) => debtService.payInstallment(body),
+    run: async ({ c, body }) => {
+        const res = await debtService.payInstallment(body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const executeCreditCardRollover = defineEndpoint({
     body: CreditCardRolloverSchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => creditCardService.executeRollover(body),
+    run: async ({ c, body }) => {
+        const res = await creditCardService.executeRollover(body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const listCategories = defineEndpoint({
@@ -299,19 +360,31 @@ export const deleteCategory = defineEndpoint({
 export const transferToSavings = defineEndpoint({
     body: SavingsTransferSchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => transactionService.transferToSavings(body),
+    run: async ({ c, body }) => {
+        const res = await transactionService.transferToSavings(body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const executePlannedTransfer = defineEndpoint({
     body: ExecutePlannedTransferSchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => transactionService.executePlannedTransfer(body),
+    run: async ({ c, body }) => {
+        const res = await transactionService.executePlannedTransfer(body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const reverseJournal = defineEndpoint({
     params: JournalIdParamSchema,
     body: ReverseJournalSchema,
-    run: ({ params, body }) => transactionService.reverseJournal(params.id, body.reversal_date),
+    run: async ({ c, params, body }) => {
+        const res = await transactionService.reverseJournal(params.id, body.reversal_date);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const chatWithMoneyAgent = async (c: Parameters<import("hono").Handler>[0]) => {
@@ -333,15 +406,17 @@ export const chatWithMoneyAgent = async (c: Parameters<import("hono").Handler>[0
 
 export const saveMoneyDraft = defineEndpoint({
     status: HttpStatusCode.CREATED,
-    run: ({ c }) => {
+    run: async ({ c }) => {
         const session = c.get("session") as
             | { family_code?: string; user_id?: string }
             | undefined;
-        return moneyDraftService.saveDraft(
+        const res = await moneyDraftService.saveDraft(
             c.req.param("id") ?? "",
             session?.family_code ?? "FAM_RAYHAN",
             session?.user_id ?? "usr_husband",
         );
+        await notifyTv(c);
+        return res;
     },
 });
 

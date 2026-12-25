@@ -23,6 +23,7 @@ import {
     getMe,
     getOpeningBalancePreview,
     getSalaryTimeline,
+    getTvEvents,
     getTvFamilyHealth,
     listCategories,
     listUsers,
@@ -74,6 +75,7 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.get("/tv/auth/qr/status", checkTvQrStatus);
     r.post("/tv/auth/qr/approve", approveTvQrAuth);
     r.get("/tv/family-health", getTvFamilyHealth);
+    r.get("/tv/events", getTvEvents);
     r.get("/users", listUsers);
     r.post("/users", createUser);
     r.patch("/users/:id", updateUser);
