@@ -1,6 +1,62 @@
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { fail, HttpStatusCode } from "../../builder";
-import { verifySessionToken } from "./auth.service";
+import { type SessionPayload, verifySessionToken } from "./auth.service";
+
+const LOCAL_DEV_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+function getEnv(key: string): string | undefined {
+    return typeof Bun !== "undefined" ? Bun.env[key] : process.env[key];
+}
+
+function extractHostname(hostHeader?: string | null): string {
+    if (!hostHeader) return "";
+    const trimmed = hostHeader.trim().toLowerCase();
+    if (trimmed.startsWith("[")) {
+        const endBracket = trimmed.indexOf("]");
+        return endBracket > 0 ? trimmed.slice(0, endBracket + 1) : "";
+    }
+    return trimmed.split(":")[0] ?? "";
+}
+
+export function isDevNoAuthAllowed(c: Context): boolean {
+    if (getEnv("DEV_NO_AUTH") !== "true") return false;
+    if (getEnv("NODE_ENV") === "production") return false;
+    if (getEnv("VERCEL") || getEnv("VERCEL_ENV") || getEnv("VERCEL_URL")) return false;
+
+    const dbUrl = getEnv("DATABASE_URL");
+    if (!dbUrl) return false;
+    try {
+        const dbName = new URL(dbUrl).pathname.replace(/^\/+/, "");
+        if (dbName !== "rayeearc_restore_test") return false;
+    } catch {
+        return false;
+    }
+
+    const reqHostname = (() => {
+        try {
+            return new URL(c.req.url).hostname.toLowerCase();
+        } catch {
+            return "";
+        }
+    })();
+    const hostHeader = extractHostname(c.req.header("host"));
+    const fwdHost = extractHostname(c.req.header("x-forwarded-host"));
+
+    if (!LOCAL_DEV_HOSTS.has(reqHostname)) return false;
+    if (hostHeader && !LOCAL_DEV_HOSTS.has(hostHeader)) return false;
+    if (fwdHost && !LOCAL_DEV_HOSTS.has(fwdHost)) return false;
+
+    return true;
+}
+
+export const DEV_DEFAULT_SESSION: SessionPayload = {
+    user_id: "usr_husband",
+    family_code: "FAM_RAYHAN",
+    name: "Rayhan",
+    member_label: "Suami",
+    is_family_admin: true,
+    exp: Number.MAX_SAFE_INTEGER,
+};
 
 const PUBLIC_AUTH_PATHS = new Set([
     "/api/auth/login",
@@ -55,6 +111,11 @@ export const requireAuthSession: MiddlewareHandler = async (c, next) => {
     const session = verifySessionToken(token);
 
     if (!session) {
+        if (isDevNoAuthAllowed(c)) {
+            c.set("session", DEV_DEFAULT_SESSION);
+            await next();
+            return;
+        }
         return c.json(fail("Unauthorized: login required"), HttpStatusCode.UNAUTHORIZED);
     }
 

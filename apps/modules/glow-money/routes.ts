@@ -3,6 +3,7 @@ import { loginRateLimitMiddleware, requireAuthSession } from "./auth.middleware"
 import {
     assignUserCoas,
     borrowFromSavings,
+    chatWithMoneyAgent,
     confirmSalary,
     createBill,
     createCategory,
@@ -72,4 +73,5 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.put("/users/:id/coas", assignUserCoas);
     r.get("/opening-balance/preview", getOpeningBalancePreview);
     r.post("/opening-balance/post", postOpeningBalance);
+    r.post("/money/agent/chat", chatWithMoneyAgent);
 }, [requireAuthSession]);

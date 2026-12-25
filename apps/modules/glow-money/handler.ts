@@ -34,6 +34,9 @@ import {
     UserListQuerySchema,
 } from "./constant";
 import { authService } from "./auth.service";
+import { DEV_DEFAULT_SESSION, isDevNoAuthAllowed } from "./auth.middleware";
+import { AgentChatSchema } from "../agent/constant";
+import { moneyAgentService } from "./money-agent.service";
 import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
@@ -85,11 +88,26 @@ export const logoutUser = defineEndpoint({
 });
 
 export const getMe = defineEndpoint({
-    run: ({ c }) => {
+    run: async ({ c }) => {
         const cookie = c.req.header("cookie") ?? "";
         const match = cookie.match(/(?:^|;\s*)rayeearc_session=([^;]+)/);
         const token = match?.[1] ? decodeURIComponent(match[1]) : null;
-        return authService.me(token);
+        const me = await authService.me(token);
+        if (!me.authenticated && isDevNoAuthAllowed(c)) {
+            const members = await authService.listFamilyMembers(DEV_DEFAULT_SESSION.family_code);
+            return {
+                authenticated: true,
+                user: {
+                    id: DEV_DEFAULT_SESSION.user_id,
+                    name: DEV_DEFAULT_SESSION.name,
+                    member_label: DEV_DEFAULT_SESSION.member_label,
+                    family_code: DEV_DEFAULT_SESSION.family_code,
+                    is_family_admin: DEV_DEFAULT_SESSION.is_family_admin,
+                },
+                family_members: members,
+            };
+        }
+        return me;
     },
 });
 
@@ -268,3 +286,14 @@ export const reverseJournal = defineEndpoint({
     body: ReverseJournalSchema,
     run: ({ params, body }) => transactionService.reverseJournal(params.id, body.reversal_date),
 });
+
+export const chatWithMoneyAgent = async (c: Parameters<import("hono").Handler>[0]) => {
+    try {
+        const rawBody = await c.req.json();
+        const body = AgentChatSchema.parse(rawBody);
+        return await moneyAgentService.chat(body);
+    } catch (err) {
+        const { handleEndpointError } = await import("../../builder");
+        return handleEndpointError(c, err);
+    }
+};

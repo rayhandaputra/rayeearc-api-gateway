@@ -1,10 +1,21 @@
 import { tool } from "ai";
+import { and, eq } from "drizzle-orm";
+import { ulid } from "ulid";
 import { z } from "zod";
+import { accountingCoas, accountingDb } from "../../core/database/accounting-db";
 import { categoryService } from "./category.service";
 import { dashboardService } from "./dashboard.service";
 import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
 import { userService } from "./user.service";
+
+const KIND_LABELS = {
+    EXPENSE: "Uang Keluar",
+    INCOME: "Uang Masuk",
+    TRANSFER: "Pindah Uang",
+    PAY_BILL: "Bayar Tagihan / Cicilan",
+    PAY_ALLOWANCE: "Transfer Jatah / Nafkah",
+} as const;
 
 export const moneyAgentTools = {
     getFinanceDashboard: tool({
@@ -69,127 +80,89 @@ export const moneyAgentTools = {
         },
     }),
 
-    recordExpense: tool({
+    createTransactionDraft: tool({
         description:
-            "Record a family or personal expense (supports gross_amount and discount_amount promo tracking) in IDR integers.",
+            "Create a non-persisted transaction draft card (EXPENSE, INCOME, TRANSFER, PAY_BILL, or PAY_ALLOWANCE) for user confirmation. Does NOT write to the database.",
         inputSchema: z.object({
-            coa_id: z.string(),
-            wallet_coa_id: z.string().default("coa_01"),
-            gross_amount: z.number().int().positive(),
+            kind: z.enum(["EXPENSE", "INCOME", "TRANSFER", "PAY_BILL", "PAY_ALLOWANCE"]),
+            amount: z.number().int().positive(),
             discount_amount: z.number().int().min(0).default(0),
-            expense_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-            note: z.string().optional(),
+            account_coa_id: z.string().min(1),
+            target_coa_id: z.string().min(1).optional(),
+            bill_or_installment_id: z.string().min(1).optional(),
+            payment_type: z.enum(["DEBT_INSTALLMENT", "BILL_PAYMENT", "CC_ROLLOVER"]).optional(),
+            period_key: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+            planned_transfer_id: z.string().min(1).optional(),
+            transaction_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+            note: z.string().max(240).optional(),
         }),
-        execute: async (input) => transactionService.createExpense(input),
-    }),
-
-    recordIncome: tool({
-        description: "Record actual income (e.g., bonus, BSU, side income) in IDR integers.",
-        inputSchema: z.object({
-            coa_id: z.string().default("coa_03"),
-            wallet_coa_id: z.string().default("coa_01"),
-            amount: z.number().int().positive(),
-            income_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-            note: z.string().optional(),
-        }),
-        execute: async (input) => transactionService.createIncome(input),
-    }),
-
-    createOrUpdateCategory: tool({
-        description:
-            "Create a new category/wallet/pocket or update an existing one (name, monthly_budget, parent_id, fund_holder_user_id, is_family_budget).",
-        inputSchema: z.object({
-            id: z.string().optional(),
-            name: z.string().min(1),
-            type: z.enum(["EXPENSE", "INCOME", "ASSET"]).optional(),
-            parent_id: z.string().nullable().optional(),
-            monthly_budget: z.number().int().min(0).optional(),
-            color_hex: z.string().optional(),
-            fund_holder_user_id: z.string().nullable().optional(),
-            is_family_budget: z.boolean().optional(),
-        }),
-        execute: async ({ id, ...rest }) => {
-            if (id) {
-                return categoryService.updateCategory(id, rest);
+        execute: async (input) => {
+            if (input.discount_amount > input.amount) {
+                return { ok: false, error: "Diskon tidak boleh lebih besar dari nominal." };
             }
-            return categoryService.createCategory({
-                name: rest.name,
-                type: rest.type ?? "EXPENSE",
-                parent_id: rest.parent_id,
-                monthly_budget: rest.monthly_budget ?? 0,
-                color_hex: rest.color_hex ?? "#6B7280",
-                sort_order: 0,
-                fund_holder_user_id: rest.fund_holder_user_id,
-                is_family_budget: rest.is_family_budget,
-            });
+
+            const [account] = await accountingDb
+                .select({
+                    id: accountingCoas.id,
+                    name: accountingCoas.name,
+                    type: accountingCoas.type,
+                    isActive: accountingCoas.isActive,
+                })
+                .from(accountingCoas)
+                .where(and(eq(accountingCoas.id, input.account_coa_id), eq(accountingCoas.isActive, true)));
+
+            if (!account) {
+                return { ok: false, error: `Rekening ${input.account_coa_id} tidak ditemukan atau tidak aktif.` };
+            }
+
+            let targetName: string | null = null;
+            if (input.target_coa_id) {
+                const [target] = await accountingDb
+                    .select({
+                        id: accountingCoas.id,
+                        name: accountingCoas.name,
+                        type: accountingCoas.type,
+                        isActive: accountingCoas.isActive,
+                    })
+                    .from(accountingCoas)
+                    .where(and(eq(accountingCoas.id, input.target_coa_id), eq(accountingCoas.isActive, true)));
+
+                if (!target) {
+                    return { ok: false, error: `Kategori/tujuan ${input.target_coa_id} tidak ditemukan atau tidak aktif.` };
+                }
+                if (input.kind === "TRANSFER" && target.id === account.id) {
+                    return { ok: false, error: "Rekening asal dan tujuan transfer tidak boleh sama." };
+                }
+                targetName = target.name;
+            } else if (input.kind === "EXPENSE" || input.kind === "INCOME" || input.kind === "TRANSFER") {
+                return { ok: false, error: "Kategori atau rekening tujuan wajib dipilih." };
+            }
+
+            if (input.kind === "PAY_BILL" && (!input.bill_or_installment_id || !input.period_key)) {
+                return { ok: false, error: "ID tagihan/cicilan dan periode (YYYY-MM) wajib diisi." };
+            }
+
+            return {
+                ok: true,
+                draft: {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT" as const,
+                    kind: input.kind,
+                    kind_label: KIND_LABELS[input.kind],
+                    amount: input.amount,
+                    discount_amount: input.discount_amount,
+                    account_coa_id: account.id,
+                    account_name: account.name,
+                    target_coa_id: input.target_coa_id ?? null,
+                    category_name: targetName ?? (input.kind === "PAY_BILL" ? "Tagihan / Cicilan" : "-"),
+                    bill_or_installment_id: input.bill_or_installment_id ?? null,
+                    payment_type: input.payment_type ?? null,
+                    period_key: input.period_key ?? input.transaction_date.slice(0, 7),
+                    planned_transfer_id: input.planned_transfer_id ?? null,
+                    transaction_date: input.transaction_date,
+                    note: input.note?.trim() || null,
+                },
+            };
         },
-    }),
-
-    assignCategoryHolder: tool({
-        description: "Assign a list of COA IDs (wallets/budgets) to a specific family user.",
-        inputSchema: z.object({
-            user_id: z.string(),
-            coa_ids: z.array(z.string()),
-        }),
-        execute: async ({ user_id, coa_ids }) => userService.assignCoasToUser(user_id, coa_ids),
-    }),
-
-    createBillOrInstallment: tool({
-        description:
-            "Create a recurring monthly bill or a finite installment plan (supports PER_MONTH or TOTAL mode).",
-        inputSchema: z.object({
-            kind: z.enum(["RECURRING_BILL", "INSTALLMENT"]).default("RECURRING_BILL"),
-            title: z.string().min(1),
-            amount: z.number().int().positive().optional(),
-            due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-            input_mode: z.enum(["PER_MONTH", "TOTAL"]).optional(),
-            monthly_amount: z.number().int().positive().optional(),
-            total_amount: z.number().int().positive().optional(),
-            remaining_months: z.number().int().min(1).max(120).optional(),
-            start_period: z.string().regex(/^\d{4}-\d{2}$/).optional(),
-            end_period: z.string().regex(/^\d{4}-\d{2}$/).optional(),
-            due_day: z.number().int().min(1).max(31).optional(),
-            coa_id: z.string().nullable().optional(),
-        }),
-        execute: async (input) => transactionService.createBill(input),
-    }),
-
-    payBillOrInstallment: tool({
-        description: "Pay an unpaid bill or installment from a selected wallet or credit card.",
-        inputSchema: z.object({
-            bill_or_installment_id: z.string(),
-            type: z.enum(["DEBT_INSTALLMENT", "BILL_PAYMENT", "CC_ROLLOVER"]).default("BILL_PAYMENT"),
-            period_key: z.string().regex(/^\d{4}-\d{2}$/),
-            amount: z.number().int().positive(),
-            source_coa_id: z.string().default("coa_01"),
-            paid_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-            description: z.string().optional(),
-        }),
-        execute: async (input) => transactionService.payBill(input),
-    }),
-
-    transferBetweenWallets: tool({
-        description: "Transfer funds between two ASSET wallets or allocated pockets.",
-        inputSchema: z.object({
-            from_coa_id: z.string(),
-            to_coa_id: z.string(),
-            amount: z.number().int().positive(),
-            journal_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-            description: z.string().optional(),
-        }),
-        execute: async (input) => transactionService.transferToSavings(input),
-    }),
-
-    transferInternalAllowance: tool({
-        description:
-            "Send internal family allowance (Nafkah) between family members without double-counting at family consolidation level.",
-        inputSchema: z.object({
-            from_coa_id: z.string(),
-            to_coa_id: z.string(),
-            amount: z.number().int().positive(),
-            journal_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-            description: z.string().optional(),
-        }),
-        execute: async (input) => transactionService.transferInternalAllowance(input),
     }),
 };
