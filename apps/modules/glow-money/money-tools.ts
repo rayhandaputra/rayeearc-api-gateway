@@ -5,6 +5,7 @@ import { z } from "zod";
 import { accountingCoas, accountingDb } from "../../core/database/accounting-db";
 import { categoryService } from "./category.service";
 import { dashboardService } from "./dashboard.service";
+import { moneyDraftService } from "./money-draft.service";
 import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
 import { userService } from "./user.service";
@@ -257,7 +258,7 @@ export const moneyAgentTools = {
 
     createTransactionDraft: tool({
         description:
-            "Buat kartu draf transaksi memakai NAMA rekening dan NAMA kategori yang disebut pengguna (contoh: account_name='Bank Payroll', category_name='Bensin'). Server akan mencocokkan nama secara otomatis. Tidak menulis ke database.",
+            "WAJIB langsung dipanggil saat pengguna menyebut nominal, rekening, dan kebutuhan/kategori (mis. 'beli bensin 50rb pakai Bank Payroll' -> account_name='Bank Payroll', category_name='bensin'). JANGAN bertanya kategori jika pengguna sudah menyebut kata kebutuhannya; server yang mencocokkan nama. Tidak menulis ke database.",
         inputSchema: z.object({
             kind: z.enum(["EXPENSE", "INCOME", "TRANSFER", "PAY_BILL", "PAY_ALLOWANCE"]),
             amount: z.number().int().positive(),
@@ -357,27 +358,29 @@ export const moneyAgentTools = {
                 }
             }
 
+            const savedDraft = await moneyDraftService.createDraft({
+                draft_id: `drf_${ulid()}`,
+                status: "DRAFT" as const,
+                kind: input.kind,
+                kind_label: KIND_LABELS[input.kind],
+                amount: input.amount,
+                jumlah_teks: formatRp(input.amount),
+                discount_amount: input.discount_amount,
+                account_coa_id: account.id,
+                account_name: account.name,
+                target_coa_id: targetCoa?.id ?? null,
+                category_name: resolvedLabel,
+                bill_or_installment_id: resolvedBillId,
+                payment_type: resolvedPaymentType,
+                period_key: resolvedPeriodKey,
+                planned_transfer_id: input.planned_transfer_id ?? null,
+                transaction_date: input.transaction_date,
+                note: input.note?.trim() || null,
+            });
+
             return {
                 ok: true,
-                draft: {
-                    draft_id: `drf_${ulid()}`,
-                    status: "DRAFT" as const,
-                    kind: input.kind,
-                    kind_label: KIND_LABELS[input.kind],
-                    amount: input.amount,
-                    jumlah_teks: formatRp(input.amount),
-                    discount_amount: input.discount_amount,
-                    account_coa_id: account.id,
-                    account_name: account.name,
-                    target_coa_id: targetCoa?.id ?? null,
-                    category_name: resolvedLabel,
-                    bill_or_installment_id: resolvedBillId,
-                    payment_type: resolvedPaymentType,
-                    period_key: resolvedPeriodKey,
-                    planned_transfer_id: input.planned_transfer_id ?? null,
-                    transaction_date: input.transaction_date,
-                    note: input.note?.trim() || null,
-                },
+                draft: savedDraft,
             };
         },
     }),

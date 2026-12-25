@@ -216,3 +216,48 @@ export const accountingLedgerMutations = pgTable(
         index("idx_accounting_mutations_owner").on(t.ownerScope, t.ownerUserId),
     ],
 );
+
+export type DraftStatus = "DRAFT" | "SAVING" | "SAVED" | "CANCELLED";
+
+export interface AiDraftPayload {
+    draft_id: string;
+    status: "DRAFT";
+    kind: "EXPENSE" | "INCOME" | "TRANSFER" | "PAY_BILL" | "PAY_ALLOWANCE";
+    kind_label: string;
+    amount: number;
+    jumlah_teks: string;
+    discount_amount: number;
+    account_coa_id: string;
+    account_name: string;
+    target_coa_id: string | null;
+    category_name: string;
+    bill_or_installment_id: string | null;
+    payment_type: "DEBT_INSTALLMENT" | "BILL_PAYMENT" | "CC_ROLLOVER" | null;
+    period_key: string | null;
+    planned_transfer_id: string | null;
+    transaction_date: string;
+    note: string | null;
+    expires_at: string;
+}
+
+export const accountingAiDrafts = pgTable(
+    "accounting_ai_drafts",
+    {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        createdByUserId: varchar("created_by_user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        status: varchar("status", { length: 16 }).$type<DraftStatus>().default("DRAFT").notNull(),
+        payload: jsonb("payload").$type<AiDraftPayload>().notNull(),
+        journalId: varchar("journal_id", { length: 26 }).references(
+            () => accountingLedgerJournals.id,
+            { onDelete: "set null" },
+        ),
+        expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+        consumedOn: timestamp("consumed_on", { withTimezone: true }),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+        modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_accounting_ai_drafts_status").on(t.status, t.expiresAt)],
+);

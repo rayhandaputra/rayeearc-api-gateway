@@ -3,6 +3,7 @@ import { loginRateLimitMiddleware, requireAuthSession } from "./auth.middleware"
 import {
     assignUserCoas,
     borrowFromSavings,
+    cancelMoneyDraft,
     chatWithMoneyAgent,
     confirmSalary,
     createBill,
@@ -29,6 +30,7 @@ import {
     payInstallment,
     postOpeningBalance,
     reverseJournal,
+    saveMoneyDraft,
     transferInternalAllowance,
     transferToSavings,
     updateBill,
@@ -74,4 +76,6 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.get("/opening-balance/preview", getOpeningBalancePreview);
     r.post("/opening-balance/post", postOpeningBalance);
     r.post("/money/agent/chat", chatWithMoneyAgent);
+    r.post("/money/drafts/:id/save", saveMoneyDraft);
+    r.post("/money/drafts/:id/cancel", cancelMoneyDraft);
 }, [requireAuthSession]);

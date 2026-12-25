@@ -37,6 +37,7 @@ import { authService } from "./auth.service";
 import { DEV_DEFAULT_SESSION, isDevNoAuthAllowed } from "./auth.middleware";
 import { AgentChatSchema } from "../agent/constant";
 import { moneyAgentService } from "./money-agent.service";
+import { moneyDraftService } from "./money-draft.service";
 import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
@@ -297,3 +298,12 @@ export const chatWithMoneyAgent = async (c: Parameters<import("hono").Handler>[0
         return handleEndpointError(c, err);
     }
 };
+
+export const saveMoneyDraft = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: ({ c }) => moneyDraftService.saveDraft(c.req.param("id") ?? ""),
+});
+
+export const cancelMoneyDraft = defineEndpoint({
+    run: ({ c }) => moneyDraftService.cancelDraft(c.req.param("id") ?? ""),
+});
