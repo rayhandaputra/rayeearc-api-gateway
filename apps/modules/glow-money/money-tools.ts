@@ -106,7 +106,10 @@ async function matchCoaByNameOrId(
     };
 }
 
-export const moneyAgentTools = {
+export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: string }) {
+    const familyCode = ctx?.family_code ?? "FAM_RAYHAN";
+    const userId = ctx?.user_id ?? "usr_husband";
+    return {
     getFinanceDashboard: tool({
         description:
             "Ambil ringkasan kondisi keuangan keluarga atau per anggota (Uang Bebas, uang di rekening, sudah ada jatahnya, tagihan, dan status gaji) dengan teks angka siap pakai.",
@@ -358,25 +361,29 @@ export const moneyAgentTools = {
                 }
             }
 
-            const savedDraft = await moneyDraftService.createDraft({
-                draft_id: `drf_${ulid()}`,
-                status: "DRAFT" as const,
-                kind: input.kind,
-                kind_label: KIND_LABELS[input.kind],
-                amount: input.amount,
-                jumlah_teks: formatRp(input.amount),
-                discount_amount: input.discount_amount,
-                account_coa_id: account.id,
-                account_name: account.name,
-                target_coa_id: targetCoa?.id ?? null,
-                category_name: resolvedLabel,
-                bill_or_installment_id: resolvedBillId,
-                payment_type: resolvedPaymentType,
-                period_key: resolvedPeriodKey,
-                planned_transfer_id: input.planned_transfer_id ?? null,
-                transaction_date: input.transaction_date,
-                note: input.note?.trim() || null,
-            });
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT" as const,
+                    kind: input.kind,
+                    kind_label: KIND_LABELS[input.kind],
+                    amount: input.amount,
+                    jumlah_teks: formatRp(input.amount),
+                    discount_amount: input.discount_amount,
+                    account_coa_id: account.id,
+                    account_name: account.name,
+                    target_coa_id: targetCoa?.id ?? null,
+                    category_name: resolvedLabel,
+                    bill_or_installment_id: resolvedBillId,
+                    payment_type: resolvedPaymentType,
+                    period_key: resolvedPeriodKey,
+                    planned_transfer_id: input.planned_transfer_id ?? null,
+                    transaction_date: input.transaction_date,
+                    note: input.note?.trim() || null,
+                },
+                familyCode,
+                userId,
+            );
 
             return {
                 ok: true,
@@ -384,4 +391,7 @@ export const moneyAgentTools = {
             };
         },
     }),
-};
+    };
+}
+
+export const moneyAgentTools = createMoneyAgentTools();

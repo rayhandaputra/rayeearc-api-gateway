@@ -1,5 +1,5 @@
 import { and, eq, gt, sql } from "drizzle-orm";
-import { BadRequestError, ConflictError, NotFoundError } from "../../builder";
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "../../builder";
 import {
     accountingAiDrafts,
     accountingCoas,
@@ -34,8 +34,8 @@ export const moneyDraftService = {
         return fullDraft;
     },
 
-    async saveDraft(draftId: string, familyCode = "FAM_RAYHAN") {
-        // Atomic single-use claim: only 1 concurrent request can transition DRAFT -> SAVING
+    async saveDraft(draftId: string, familyCode = "FAM_RAYHAN", userId: string) {
+        // Atomic single-use claim: only creator in same family can transition DRAFT -> SAVING
         const [claimed] = await accountingDb
             .update(accountingAiDrafts)
             .set({ status: "SAVING", modifiedOn: new Date() })
@@ -43,6 +43,7 @@ export const moneyDraftService = {
                 and(
                     eq(accountingAiDrafts.id, draftId),
                     eq(accountingAiDrafts.familyCode, familyCode),
+                    eq(accountingAiDrafts.createdByUserId, userId),
                     eq(accountingAiDrafts.status, "DRAFT"),
                     gt(accountingAiDrafts.expiresAt, sql`NOW()`),
                 ),
@@ -54,6 +55,7 @@ export const moneyDraftService = {
                 .select({
                     status: accountingAiDrafts.status,
                     expiresAt: accountingAiDrafts.expiresAt,
+                    createdByUserId: accountingAiDrafts.createdByUserId,
                 })
                 .from(accountingAiDrafts)
                 .where(
@@ -65,6 +67,9 @@ export const moneyDraftService = {
 
             if (!existing) {
                 throw new NotFoundError("Draf tidak ditemukan");
+            }
+            if (existing.createdByUserId !== userId) {
+                throw new ForbiddenError("Draf ini hanya bisa disimpan oleh pengguna yang membuatnya");
             }
             if (existing.status === "SAVED") {
                 throw new ConflictError("Draf sudah disimpan sebelumnya (sekali pakai)");
@@ -180,7 +185,7 @@ export const moneyDraftService = {
         }
     },
 
-    async cancelDraft(draftId: string, familyCode = "FAM_RAYHAN") {
+    async cancelDraft(draftId: string, familyCode = "FAM_RAYHAN", userId: string) {
         const [updated] = await accountingDb
             .update(accountingAiDrafts)
             .set({ status: "CANCELLED", consumedOn: new Date(), modifiedOn: new Date() })
@@ -188,12 +193,25 @@ export const moneyDraftService = {
                 and(
                     eq(accountingAiDrafts.id, draftId),
                     eq(accountingAiDrafts.familyCode, familyCode),
+                    eq(accountingAiDrafts.createdByUserId, userId),
                     eq(accountingAiDrafts.status, "DRAFT"),
                 ),
             )
             .returning({ id: accountingAiDrafts.id });
 
         if (!updated) {
+            const [existing] = await accountingDb
+                .select({ createdByUserId: accountingAiDrafts.createdByUserId })
+                .from(accountingAiDrafts)
+                .where(
+                    and(
+                        eq(accountingAiDrafts.id, draftId),
+                        eq(accountingAiDrafts.familyCode, familyCode),
+                    ),
+                );
+            if (existing && existing.createdByUserId !== userId) {
+                throw new ForbiddenError("Draf ini hanya bisa dibatalkan oleh pengguna yang membuatnya");
+            }
             throw new ConflictError("Draf sudah dipakai atau dibatalkan");
         }
         return { draft_id: draftId, status: "CANCELLED" as const };

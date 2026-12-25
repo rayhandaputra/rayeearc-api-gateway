@@ -2,7 +2,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { stepCountIs, streamText } from "ai";
 import { AI_CONFIG } from "../../core";
 import type { AgentChatInput } from "../agent/constant";
-import { moneyAgentTools } from "./money-tools";
+import { createMoneyAgentTools } from "./money-tools";
 
 const MONEY_AGENT_SYSTEM_PROMPT = [
     "Kamu adalah asisten keuangan keluarga untuk orang awam.",
@@ -24,7 +24,10 @@ const openai = createOpenAI({
 });
 
 export const moneyAgentService = {
-    chat: async ({ messages }: AgentChatInput): Promise<Response> => {
+    chat: async (
+        { messages }: AgentChatInput,
+        ctx?: { family_code?: string; user_id?: string },
+    ): Promise<Response> => {
         const result = streamText({
             model: openai(AI_CONFIG.model),
             system: MONEY_AGENT_SYSTEM_PROMPT,
@@ -34,7 +37,7 @@ export const moneyAgentService = {
                 openai: { reasoningEffort: "low" },
             },
             stopWhen: stepCountIs(5),
-            tools: moneyAgentTools,
+            tools: createMoneyAgentTools(ctx),
         });
 
         return result.toUIMessageStreamResponse();

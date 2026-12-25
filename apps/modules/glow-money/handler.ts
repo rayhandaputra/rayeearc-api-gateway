@@ -292,7 +292,13 @@ export const chatWithMoneyAgent = async (c: Parameters<import("hono").Handler>[0
     try {
         const rawBody = await c.req.json();
         const body = AgentChatSchema.parse(rawBody);
-        return await moneyAgentService.chat(body);
+        const session = c.get("session") as
+            | { family_code?: string; user_id?: string }
+            | undefined;
+        return await moneyAgentService.chat(body, {
+            family_code: session?.family_code ?? "FAM_RAYHAN",
+            user_id: session?.user_id ?? "usr_husband",
+        });
     } catch (err) {
         const { handleEndpointError } = await import("../../builder");
         return handleEndpointError(c, err);
@@ -301,9 +307,27 @@ export const chatWithMoneyAgent = async (c: Parameters<import("hono").Handler>[0
 
 export const saveMoneyDraft = defineEndpoint({
     status: HttpStatusCode.CREATED,
-    run: ({ c }) => moneyDraftService.saveDraft(c.req.param("id") ?? ""),
+    run: ({ c }) => {
+        const session = c.get("session") as
+            | { family_code?: string; user_id?: string }
+            | undefined;
+        return moneyDraftService.saveDraft(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
+            session?.user_id ?? "usr_husband",
+        );
+    },
 });
 
 export const cancelMoneyDraft = defineEndpoint({
-    run: ({ c }) => moneyDraftService.cancelDraft(c.req.param("id") ?? ""),
+    run: ({ c }) => {
+        const session = c.get("session") as
+            | { family_code?: string; user_id?: string }
+            | undefined;
+        return moneyDraftService.cancelDraft(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
+            session?.user_id ?? "usr_husband",
+        );
+    },
 });
