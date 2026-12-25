@@ -1,7 +1,30 @@
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { and, asc, eq } from "drizzle-orm";
+import { argon2id, argon2Verify } from "hash-wasm";
 import { UnauthorizedError } from "../../builder";
 import { accountingDb, users } from "../../core/database/accounting-db";
+
+export async function hashPassword(password: string): Promise<string> {
+    if (typeof Bun !== "undefined" && Bun.password) {
+        return Bun.password.hash(password);
+    }
+    return argon2id({
+        password,
+        salt: randomBytes(16),
+        parallelism: 1,
+        iterations: 2,
+        memorySize: 65536,
+        hashLength: 32,
+        outputType: "encoded",
+    });
+}
+
+export async function verifyPassword(password: string, hash: string): Promise<boolean> {
+    if (typeof Bun !== "undefined" && Bun.password) {
+        return Bun.password.verify(password, hash);
+    }
+    return argon2Verify({ password, hash });
+}
 
 const EPHEMERAL_FALLBACK = randomBytes(32).toString("hex");
 
@@ -67,7 +90,7 @@ export const authService = {
             throw new UnauthorizedError("Invalid email or password");
         }
 
-        const valid = await Bun.password.verify(password, user.passwordHash);
+        const valid = await verifyPassword(password, user.passwordHash);
         if (!valid) {
             throw new UnauthorizedError("Invalid email or password");
         }

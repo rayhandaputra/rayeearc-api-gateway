@@ -719,10 +719,33 @@ var init_accounting_db = __esm({
 var auth_service_exports = {};
 __export(auth_service_exports, {
   authService: () => authService,
+  hashPassword: () => hashPassword,
+  verifyPassword: () => verifyPassword,
   verifySessionToken: () => verifySessionToken
 });
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { and, asc, eq } from "drizzle-orm";
+import { argon2id, argon2Verify } from "hash-wasm";
+async function hashPassword(password) {
+  if (typeof Bun !== "undefined" && Bun.password) {
+    return Bun.password.hash(password);
+  }
+  return argon2id({
+    password,
+    salt: randomBytes(16),
+    parallelism: 1,
+    iterations: 2,
+    memorySize: 65536,
+    hashLength: 32,
+    outputType: "encoded"
+  });
+}
+async function verifyPassword(password, hash) {
+  if (typeof Bun !== "undefined" && Bun.password) {
+    return Bun.password.verify(password, hash);
+  }
+  return argon2Verify({ password, hash });
+}
 function getSessionSecret() {
   const authSecret = (typeof Bun !== "undefined" ? Bun.env.AUTH_SECRET : process.env.AUTH_SECRET)?.trim() ?? "";
   if (authSecret.length >= 16) {
@@ -770,7 +793,7 @@ var init_auth_service = __esm({
         if (!user) {
           throw new UnauthorizedError("Invalid email or password");
         }
-        const valid = await Bun.password.verify(password, user.passwordHash);
+        const valid = await verifyPassword(password, user.passwordHash);
         if (!valid) {
           throw new UnauthorizedError("Invalid email or password");
         }
@@ -4422,6 +4445,7 @@ var moneyDraftService = {
 // apps/modules/glow-money/user.service.ts
 init_builder();
 init_accounting_db();
+init_auth_service();
 import { and as and10, asc as asc3, eq as eq11, inArray as inArray4 } from "drizzle-orm";
 import { ulid as ulid6 } from "ulid";
 var userService = {
@@ -4493,7 +4517,7 @@ var userService = {
     if (existing) {
       throw new ConflictError("Email sudah terdaftar");
     }
-    const passwordHash = await Bun.password.hash(input.password);
+    const passwordHash = await hashPassword(input.password);
     const id = `usr_${ulid6()}`;
     const [created] = await accountingDb.insert(users).values({
       id,
@@ -4520,7 +4544,7 @@ var userService = {
     if (!target) {
       throw new NotFoundError("User not found");
     }
-    const passwordHash = patch.password ? await Bun.password.hash(patch.password) : void 0;
+    const passwordHash = patch.password ? await hashPassword(patch.password) : void 0;
     const [updated] = await accountingDb.update(users).set({
       ...patch.name !== void 0 ? { name: patch.name.trim() } : {},
       ...patch.member_label !== void 0 ? { memberLabel: patch.member_label.trim() } : {},

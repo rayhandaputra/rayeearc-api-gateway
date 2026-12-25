@@ -2,6 +2,7 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { ulid } from "ulid";
 import { ConflictError, NotFoundError } from "../../builder";
 import { accountingCoas, accountingDb, users } from "../../core/database/accounting-db";
+import { hashPassword } from "./auth.service";
 import { dashboardService } from "./dashboard.service";
 import { resolveActivePaydayCycle } from "./formula.service";
 
@@ -107,7 +108,7 @@ export const userService = {
             throw new ConflictError("Email sudah terdaftar");
         }
 
-        const passwordHash = await Bun.password.hash(input.password);
+        const passwordHash = await hashPassword(input.password);
         const id = `usr_${ulid()}`;
 
         const [created] = await accountingDb
@@ -153,7 +154,7 @@ export const userService = {
         }
 
         const passwordHash = patch.password
-            ? await Bun.password.hash(patch.password)
+            ? await hashPassword(patch.password)
             : undefined;
 
         const [updated] = await accountingDb
