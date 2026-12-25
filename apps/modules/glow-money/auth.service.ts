@@ -1,11 +1,23 @@
-import { createHmac, timingSafeEqual } from "crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { and, asc, eq } from "drizzle-orm";
 import { UnauthorizedError } from "../../builder";
 import { accountingDb, users } from "../../core/database/accounting-db";
 
-const SESSION_SECRET =
-    (typeof Bun !== "undefined" ? Bun.env.AUTH_SECRET : process.env.AUTH_SECRET) ||
-    "rayeearc-family-finance-dev-secret";
+const EPHEMERAL_FALLBACK = randomBytes(32).toString("hex");
+
+function getSessionSecret(): string {
+    const authSecret =
+        (typeof Bun !== "undefined" ? Bun.env.AUTH_SECRET : process.env.AUTH_SECRET)?.trim() ?? "";
+    if (authSecret.length >= 16) {
+        return authSecret;
+    }
+    const dbUrl =
+        (typeof Bun !== "undefined" ? Bun.env.DATABASE_URL : process.env.DATABASE_URL)?.trim() ?? "";
+    if (dbUrl.length > 0) {
+        return createHmac("sha256", "rayeearc-session-key-v1").update(dbUrl).digest("hex");
+    }
+    return EPHEMERAL_FALLBACK;
+}
 
 export interface SessionPayload {
     user_id: string;
@@ -18,7 +30,7 @@ export interface SessionPayload {
 
 function signToken(payload: SessionPayload): string {
     const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-    const sig = createHmac("sha256", SESSION_SECRET).update(body).digest("base64url");
+    const sig = createHmac("sha256", getSessionSecret()).update(body).digest("base64url");
     return `${body}.${sig}`;
 }
 
@@ -27,7 +39,7 @@ export function verifySessionToken(token?: string | null): SessionPayload | null
     const [body, sig] = token.split(".");
     if (!body || !sig) return null;
 
-    const expected = createHmac("sha256", SESSION_SECRET).update(body).digest("base64url");
+    const expected = createHmac("sha256", getSessionSecret()).update(body).digest("base64url");
     const sigBuf = Buffer.from(sig);
     const expBuf = Buffer.from(expected);
     if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {

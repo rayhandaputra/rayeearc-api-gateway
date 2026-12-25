@@ -56,7 +56,6 @@ export const userService = {
                     member_label: u.memberLabel,
                     family_code: u.familyCode,
                     is_family_admin: u.isFamilyAdmin,
-                    tv_pin: u.tvPin,
                     responsibilities: {
                         total_liquid_assets: dash.summary.total_liquid_assets,
                         total_expense_budget: dash.summary.total_expense_budget,

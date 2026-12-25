@@ -1,5 +1,5 @@
 import { defineModuleRoutes } from "../../builder";
-import { requireAuthSession } from "./auth.middleware";
+import { loginRateLimitMiddleware, requireAuthSession } from "./auth.middleware";
 import {
     assignUserCoas,
     borrowFromSavings,
@@ -38,7 +38,7 @@ import {
 export const glowMoneyRoutes = defineModuleRoutes(
     "/api",
     (r) => {
-    r.post("/auth/login", loginUser);
+    r.post("/auth/login", loginRateLimitMiddleware, loginUser);
     r.post("/auth/logout", logoutUser);
     r.get("/auth/me", getMe);
     r.get("/dashboard", getDashboard);
