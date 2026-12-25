@@ -5271,6 +5271,8 @@ var openingBalanceService = {
 };
 
 // apps/modules/glow-money/tv.service.ts
+init_accounting_db();
+import { eq as eq15 } from "drizzle-orm";
 var tvService = {
   async getFamilyHealth(params) {
     const dash = await dashboardService.getDashboard(
@@ -5338,6 +5340,42 @@ var tvService = {
         holder_label: sub.is_family_budget ? "Bersama" : sub.fund_holder_label ?? "Keluarga"
       }))
     }));
+    const [debtGroup] = await accountingDb.select().from(accountingGroups).where(eq15(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+    const planByLoanId = new Map(
+      (debtGroup?.meta?.installments ?? []).map((p) => [p.loan_journal_id, p])
+    );
+    const enrichedBills = dash.active_bills_and_installments.map((b) => {
+      const plan = b.loan_journal_id ? planByLoanId.get(b.loan_journal_id) : void 0;
+      if (!plan) {
+        return {
+          ...b,
+          schedule_rows: [
+            {
+              index: 1,
+              tenor: 1,
+              period_key: b.period_key,
+              due_date: b.due_date,
+              amount: b.amount,
+              is_paid: b.status !== "unpaid"
+            }
+          ]
+        };
+      }
+      const paidSet = new Set(plan.paid_periods ?? []);
+      const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
+      return {
+        ...b,
+        tenor: plan.tenor,
+        schedule_rows: plan.schedule.map((pk, idx) => ({
+          index: idx + 1,
+          tenor: plan.tenor,
+          period_key: pk,
+          due_date: `${pk}-${dueDayStr}`,
+          amount: plan.per_month,
+          is_paid: paidSet.has(pk)
+        }))
+      };
+    });
     return {
       family_code: params.familyCode,
       mode: params.mode,
@@ -5368,7 +5406,7 @@ var tvService = {
         ...memberSummaries
       ],
       budget_allocations: allBudgets,
-      active_bills: dash.active_bills_and_installments
+      active_bills: enrichedBills
     };
   }
 };
@@ -6877,18 +6915,18 @@ var ItemContextQuerySchema = z12.object({
 
 // apps/modules/items/service.ts
 init_builder();
-import { and as and13, desc as desc3, eq as eq15, sql as sql13 } from "drizzle-orm";
+import { and as and13, desc as desc3, eq as eq16, sql as sql13 } from "drizzle-orm";
 var ItemsService = {
   list: async (filters = {}) => {
     const conditions = [];
     if (filters.status) {
-      conditions.push(eq15(items.status, filters.status));
+      conditions.push(eq16(items.status, filters.status));
     }
     if (filters.domainId) {
-      conditions.push(eq15(items.domainId, filters.domainId));
+      conditions.push(eq16(items.domainId, filters.domainId));
     }
     if (filters.type) {
-      conditions.push(eq15(items.type, filters.type));
+      conditions.push(eq16(items.type, filters.type));
     }
     return db.select().from(items).where(conditions.length > 0 ? and13(...conditions) : void 0).orderBy(desc3(items.createdAt));
   },
@@ -6907,7 +6945,7 @@ var ItemsService = {
     return created;
   },
   findOrFail: async (id) => {
-    const [item] = await db.select().from(items).where(eq15(items.id, id)).limit(1);
+    const [item] = await db.select().from(items).where(eq16(items.id, id)).limit(1);
     if (!item) {
       throw new NotFoundError(`Item ${id} not found`);
     }
@@ -6918,7 +6956,7 @@ var ItemsService = {
     const [updated] = await db.update(items).set({
       ...data,
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq15(items.id, id)).returning();
+    }).where(eq16(items.id, id)).returning();
     if (!updated) {
       throw new NotFoundError(`Item ${id} not found`);
     }
@@ -6926,8 +6964,8 @@ var ItemsService = {
   },
   remove: async (id) => {
     await ItemsService.findOrFail(id);
-    await db.delete(items).where(eq15(items.parentId, id));
-    await db.delete(items).where(eq15(items.id, id));
+    await db.delete(items).where(eq16(items.parentId, id));
+    await db.delete(items).where(eq16(items.id, id));
     return { id, deleted: true };
   },
   getContextTree: async (itemId, maxDepth = 5) => {

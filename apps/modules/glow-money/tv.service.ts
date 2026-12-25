@@ -1,3 +1,6 @@
+import { eq } from "drizzle-orm";
+import { accountingDb, accountingGroups } from "../../core/database/accounting-db";
+import { ACCOUNTING_GROUP_IDS } from "./constant";
 import { dashboardService } from "./dashboard.service";
 
 export const tvService = {
@@ -90,6 +93,47 @@ export const tvService = {
                 })),
             }));
 
+        const [debtGroup] = await accountingDb
+            .select()
+            .from(accountingGroups)
+            .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+        const planByLoanId = new Map(
+            (debtGroup?.meta?.installments ?? []).map((p) => [p.loan_journal_id, p]),
+        );
+
+        const enrichedBills = dash.active_bills_and_installments.map((b) => {
+            const plan = b.loan_journal_id ? planByLoanId.get(b.loan_journal_id) : undefined;
+            if (!plan) {
+                return {
+                    ...b,
+                    schedule_rows: [
+                        {
+                            index: 1,
+                            tenor: 1,
+                            period_key: b.period_key,
+                            due_date: b.due_date,
+                            amount: b.amount,
+                            is_paid: b.status !== "unpaid",
+                        },
+                    ],
+                };
+            }
+            const paidSet = new Set(plan.paid_periods ?? []);
+            const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
+            return {
+                ...b,
+                tenor: plan.tenor,
+                schedule_rows: plan.schedule.map((pk, idx) => ({
+                    index: idx + 1,
+                    tenor: plan.tenor,
+                    period_key: pk,
+                    due_date: `${pk}-${dueDayStr}`,
+                    amount: plan.per_month,
+                    is_paid: paidSet.has(pk),
+                })),
+            };
+        });
+
         return {
             family_code: params.familyCode,
             mode: params.mode,
@@ -122,7 +166,7 @@ export const tvService = {
                 ...memberSummaries,
             ],
             budget_allocations: allBudgets,
-            active_bills: dash.active_bills_and_installments,
+            active_bills: enrichedBills,
         };
     },
 };
