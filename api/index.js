@@ -1823,7 +1823,8 @@ function computeFormulaMetrics(input) {
     dana_aman: danaAman,
     pemasukan_belum_diterima: input.unreceivedProjectedIncome,
     proyeksi_sisa: proyeksiSisa,
-    kekayaan_bersih: kekayaanBersih
+    kekayaan_bersih: kekayaanBersih,
+    total_pos_bersama: input.totalPosBersama ?? 0
   };
 }
 var formulaService = {
@@ -1933,26 +1934,39 @@ var formulaService = {
     const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
     const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
     let unpaidBillsAndInstallments = 0;
+    let sharedUnpaidBillsAndInstallments = 0;
     for (const b of billsGroup?.meta.bills ?? []) {
       if (b.coa_id === ACCOUNTING_COA_IDS.CREDIT_CARD) continue;
       if (b.due_date >= params.cycle.start_date && b.due_date <= params.cycle.end_date) {
         if (!isPerson || b.holder_user_id === params.userId) {
           unpaidBillsAndInstallments += b.amount;
+        } else if (!b.holder_user_id) {
+          sharedUnpaidBillsAndInstallments += b.amount;
         }
       }
     }
     for (const plan of debtGroup?.meta.installments ?? []) {
-      if (isPerson && plan.holder_user_id !== params.userId) continue;
       const paidSet = new Set(plan.paid_periods ?? []);
       const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
       for (const pk of plan.schedule) {
         if (paidSet.has(pk)) continue;
         const dueDate = `${pk}-${dueDayStr}`;
         if (dueDate >= params.cycle.start_date && dueDate <= params.cycle.end_date) {
-          unpaidBillsAndInstallments += plan.per_month;
+          if (!isPerson || plan.holder_user_id === params.userId) {
+            unpaidBillsAndInstallments += plan.per_month;
+          } else if (!plan.holder_user_id) {
+            sharedUnpaidBillsAndInstallments += plan.per_month;
+          }
         }
       }
     }
+    const sharedBudgetsTotal = isPerson ? coas.filter((c) => (c.isFamilyBudget || !c.fundHolderUserId) && c.monthlyBudget > 0).reduce((sum, c) => {
+      const used = c.type === "EXPENSE" ? spentByCoa.get(c.id) ?? 0 : c.type === "ASSET" ? pocketOutByCoa.get(c.id) ?? 0 : 0;
+      return sum + Math.max(0, c.monthlyBudget - used);
+    }, 0) : 0;
+    const ccCoa = coaMap.get(ACCOUNTING_COA_IDS.CREDIT_CARD);
+    const sharedCcDebt = isPerson && (!ccCoa?.fundHolderUserId || ccCoa.isFamilyBudget) ? Math.max(0, balMap.get(ACCOUNTING_COA_IDS.CREDIT_CARD) ?? 0) : 0;
+    const totalPosBersama = isPerson ? sharedBudgetsTotal + sharedUnpaidBillsAndInstallments + sharedCcDebt : 0;
     return {
       spendableCash,
       savingsAssets,
@@ -1960,7 +1974,8 @@ var formulaService = {
       unpaidCreditCardDebt: unpaidCcDebt,
       otherLiabilities,
       categoryBudgets,
-      pockets
+      pockets,
+      totalPosBersama
     };
   }
 };
@@ -2510,6 +2525,19 @@ var dashboardService = {
         status: transferredAmount >= pt.amount ? "sudah ditransfer" : "belum ditransfer"
       };
     });
+    let plannedTransferNet = 0;
+    if (isPersonScope && userId) {
+      for (const pt of plannedTransfers) {
+        const remaining = Math.max(0, pt.amount - pt.transferred_amount);
+        if (remaining <= 0) continue;
+        if (coaMap.get(pt.source_coa_id)?.fundHolderUserId === userId) {
+          plannedTransferNet -= remaining;
+        }
+        if (coaMap.get(pt.target_coa_id)?.fundHolderUserId === userId) {
+          plannedTransferNet += remaining;
+        }
+      }
+    }
     return {
       period: {
         year: targetYear,
@@ -2531,7 +2559,8 @@ var dashboardService = {
         planned_expense_budget: totalExpenseBudget,
         planned_bills_and_installments: formula.tagihan_belum_dibayar,
         planned_savings_allocation: formula.dana_kantong,
-        projected_net_surplus: formula.proyeksi_sisa
+        planned_transfer_net: plannedTransferNet,
+        projected_net_surplus: formula.proyeksi_sisa + plannedTransferNet
       },
       summary: {
         safe_to_spend: salary.status === "PRE_RECORDING" ? 0 : formulaSafeToSpend,
@@ -6395,7 +6424,8 @@ function sanitizeDashboard(data) {
       dana_aman: data.formula.dana_aman,
       pemasukan_belum_diterima: data.formula.pemasukan_belum_diterima,
       proyeksi_sisa: data.formula.proyeksi_sisa,
-      kekayaan_bersih: data.formula.kekayaan_bersih
+      kekayaan_bersih: data.formula.kekayaan_bersih,
+      total_pos_bersama: data.formula.total_pos_bersama
     } : null,
     projection: data.projection ? {
       period_key: data.projection.period_key,
@@ -6403,6 +6433,7 @@ function sanitizeDashboard(data) {
       planned_expense_budget: data.projection.planned_expense_budget,
       planned_bills_and_installments: data.projection.planned_bills_and_installments,
       planned_savings_allocation: data.projection.planned_savings_allocation,
+      planned_transfer_net: data.projection.planned_transfer_net,
       projected_net_surplus: data.projection.projected_net_surplus
     } : null,
     summary: {

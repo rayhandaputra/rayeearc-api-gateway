@@ -66,6 +66,7 @@ export interface FormulaCalculationInput {
     categoryBudgets: Array<{ budget: number; spent: number }>;
     pockets: Array<{ allocated: number; outFromCash: number }>;
     unreceivedProjectedIncome: number; // Pemasukan yang belum diterima (gaji PROJECTED)
+    totalPosBersama?: number;
 }
 
 export interface FormulaCalculationResult {
@@ -81,6 +82,7 @@ export interface FormulaCalculationResult {
     pemasukan_belum_diterima: number;
     proyeksi_sisa: number;
     kekayaan_bersih: number;
+    total_pos_bersama: number;
 }
 
 /**
@@ -122,6 +124,7 @@ export function computeFormulaMetrics(input: FormulaCalculationInput): FormulaCa
         pemasukan_belum_diterima: input.unreceivedProjectedIncome,
         proyeksi_sisa: proyeksiSisa,
         kekayaan_bersih: kekayaanBersih,
+        total_pos_bersama: input.totalPosBersama ?? 0,
     };
 }
 
@@ -276,27 +279,55 @@ export const formulaService = {
         const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
 
         let unpaidBillsAndInstallments = 0;
+        let sharedUnpaidBillsAndInstallments = 0;
         for (const b of billsGroup?.meta.bills ?? []) {
             if (b.coa_id === ACCOUNTING_COA_IDS.CREDIT_CARD) continue; // Never double-count CC bill
             if (b.due_date >= params.cycle.start_date && b.due_date <= params.cycle.end_date) {
                 if (!isPerson || b.holder_user_id === params.userId) {
                     unpaidBillsAndInstallments += b.amount;
+                } else if (!b.holder_user_id) {
+                    sharedUnpaidBillsAndInstallments += b.amount;
                 }
             }
         }
 
         for (const plan of debtGroup?.meta.installments ?? []) {
-            if (isPerson && plan.holder_user_id !== params.userId) continue;
             const paidSet = new Set(plan.paid_periods ?? []);
             const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
             for (const pk of plan.schedule) {
                 if (paidSet.has(pk)) continue;
                 const dueDate = `${pk}-${dueDayStr}`;
                 if (dueDate >= params.cycle.start_date && dueDate <= params.cycle.end_date) {
-                    unpaidBillsAndInstallments += plan.per_month;
+                    if (!isPerson || plan.holder_user_id === params.userId) {
+                        unpaidBillsAndInstallments += plan.per_month;
+                    } else if (!plan.holder_user_id) {
+                        sharedUnpaidBillsAndInstallments += plan.per_month;
+                    }
                 }
             }
         }
+
+        const sharedBudgetsTotal = isPerson
+            ? coas
+                  .filter((c) => (c.isFamilyBudget || !c.fundHolderUserId) && c.monthlyBudget > 0)
+                  .reduce((sum, c) => {
+                      const used =
+                          c.type === "EXPENSE"
+                              ? (spentByCoa.get(c.id) ?? 0)
+                              : c.type === "ASSET"
+                                ? (pocketOutByCoa.get(c.id) ?? 0)
+                                : 0;
+                      return sum + Math.max(0, c.monthlyBudget - used);
+                  }, 0)
+            : 0;
+        const ccCoa = coaMap.get(ACCOUNTING_COA_IDS.CREDIT_CARD);
+        const sharedCcDebt =
+            isPerson && (!ccCoa?.fundHolderUserId || ccCoa.isFamilyBudget)
+                ? Math.max(0, balMap.get(ACCOUNTING_COA_IDS.CREDIT_CARD) ?? 0)
+                : 0;
+        const totalPosBersama = isPerson
+            ? sharedBudgetsTotal + sharedUnpaidBillsAndInstallments + sharedCcDebt
+            : 0;
 
         return {
             spendableCash,
@@ -306,6 +337,7 @@ export const formulaService = {
             otherLiabilities,
             categoryBudgets,
             pockets,
+            totalPosBersama,
         };
     },
 };

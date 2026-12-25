@@ -51,6 +51,7 @@ export function sanitizeDashboard(data: DashboardResult) {
                   pemasukan_belum_diterima: data.formula.pemasukan_belum_diterima,
                   proyeksi_sisa: data.formula.proyeksi_sisa,
                   kekayaan_bersih: data.formula.kekayaan_bersih,
+                  total_pos_bersama: data.formula.total_pos_bersama,
               }
             : null,
         projection: data.projection
@@ -60,6 +61,7 @@ export function sanitizeDashboard(data: DashboardResult) {
                   planned_expense_budget: data.projection.planned_expense_budget,
                   planned_bills_and_installments: data.projection.planned_bills_and_installments,
                   planned_savings_allocation: data.projection.planned_savings_allocation,
+                  planned_transfer_net: data.projection.planned_transfer_net,
                   projected_net_surplus: data.projection.projected_net_surplus,
               }
             : null,

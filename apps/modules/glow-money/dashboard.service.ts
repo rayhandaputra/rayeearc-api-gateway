@@ -454,6 +454,20 @@ export const dashboardService = {
             };
         });
 
+        let plannedTransferNet = 0;
+        if (isPersonScope && userId) {
+            for (const pt of plannedTransfers) {
+                const remaining = Math.max(0, pt.amount - pt.transferred_amount);
+                if (remaining <= 0) continue;
+                if (coaMap.get(pt.source_coa_id)?.fundHolderUserId === userId) {
+                    plannedTransferNet -= remaining;
+                }
+                if (coaMap.get(pt.target_coa_id)?.fundHolderUserId === userId) {
+                    plannedTransferNet += remaining;
+                }
+            }
+        }
+
         return {
             period: {
                 year: targetYear,
@@ -478,7 +492,8 @@ export const dashboardService = {
                           planned_expense_budget: totalExpenseBudget,
                           planned_bills_and_installments: formula.tagihan_belum_dibayar,
                           planned_savings_allocation: formula.dana_kantong,
-                          projected_net_surplus: formula.proyeksi_sisa,
+                          planned_transfer_net: plannedTransferNet,
+                          projected_net_surplus: formula.proyeksi_sisa + plannedTransferNet,
                       },
             summary: {
                 safe_to_spend: salary.status === "PRE_RECORDING" ? 0 : formulaSafeToSpend,

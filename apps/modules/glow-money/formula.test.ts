@@ -136,4 +136,47 @@ describe("Phase 2 Formula & Payday Cycle", () => {
         expect(resolvePaydayCycle(2027, 1).label).toBe("28 Jan 2027 - 27 Feb 2027");
         expect(resolvePaydayCycle(2026, 12).label).toBe("28 Des 2026 - 27 Jan 2027");
     });
+
+    it("enforces family projection reconciliation: proyeksi Suami + proyeksi Istri - pos Bersama = proyeksi Keluarga", () => {
+        const husband = computeFormulaMetrics({
+            spendableCash: 0,
+            savingsAssets: 0,
+            unpaidBillsAndInstallments: 0,
+            unpaidCreditCardDebt: 0,
+            otherLiabilities: 0,
+            categoryBudgets: [{ budget: 400000, spent: 0 }],
+            pockets: [],
+            unreceivedProjectedIncome: 5497000,
+            totalPosBersama: 3989133,
+        });
+        const wife = computeFormulaMetrics({
+            spendableCash: 0,
+            savingsAssets: 0,
+            unpaidBillsAndInstallments: 0,
+            unpaidCreditCardDebt: 0,
+            otherLiabilities: 0,
+            categoryBudgets: [{ budget: 1000000, spent: 0 }],
+            pockets: [],
+            unreceivedProjectedIncome: 0,
+            totalPosBersama: 3989133,
+        });
+        const family = computeFormulaMetrics({
+            spendableCash: 0,
+            savingsAssets: 0,
+            unpaidBillsAndInstallments: 837133,
+            unpaidCreditCardDebt: 0,
+            otherLiabilities: 0,
+            categoryBudgets: [{ budget: 3565000, spent: 0 }],
+            pockets: [{ allocated: 987000, outFromCash: 0 }],
+            unreceivedProjectedIncome: 5497000,
+        });
+
+        const proyeksiSuami = husband.proyeksi_sisa - 1000000;
+        const proyeksiIstri = wife.proyeksi_sisa + 1000000;
+        expect(proyeksiSuami).toBe(4097000);
+        expect(proyeksiIstri).toBe(0);
+        expect(husband.total_pos_bersama).toBe(3989133);
+        expect(proyeksiSuami + proyeksiIstri - husband.total_pos_bersama).toBe(family.proyeksi_sisa);
+        expect(family.proyeksi_sisa).toBe(107867);
+    });
 });
