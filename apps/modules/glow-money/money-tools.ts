@@ -23,6 +23,88 @@ function formatRp(amount: number): string {
     return rounded < 0 ? `Kurang Rp ${abs}` : `Rp ${abs}`;
 }
 
+type CoaMatchRow = {
+    id: string;
+    name: string;
+    type: string;
+    parentId: string | null;
+};
+
+async function matchCoaByNameOrId(
+    nameQuery?: string,
+    idFallback?: string,
+    allowedTypes?: string[],
+): Promise<
+    | { ok: true; coa: CoaMatchRow }
+    | { ok: false; error: string; choices?: string[] }
+> {
+    const rows = await accountingDb
+        .select({
+            id: accountingCoas.id,
+            name: accountingCoas.name,
+            type: accountingCoas.type,
+            parentId: accountingCoas.parentId,
+        })
+        .from(accountingCoas)
+        .where(
+            and(
+                eq(accountingCoas.familyCode, "FAM_RAYHAN"),
+                eq(accountingCoas.isActive, true),
+            ),
+        );
+
+    const pool = allowedTypes
+        ? rows.filter((r) => allowedTypes.includes(r.type))
+        : rows;
+
+    if (idFallback) {
+        const byId = pool.find((r) => r.id === idFallback);
+        if (byId) return { ok: true, coa: byId };
+    }
+
+    const q = (nameQuery ?? "").trim().toLowerCase();
+    if (!q) {
+        return {
+            ok: false,
+            error: "Nama rekening atau kategori belum disebutkan.",
+            choices: pool.slice(0, 8).map((r) => r.name),
+        };
+    }
+
+    const exact = pool.filter((r) => r.name.toLowerCase() === q);
+    if (exact.length === 1) return { ok: true, coa: exact[0]! };
+
+    const partial = pool.filter((r) => r.name.toLowerCase().includes(q));
+    if (partial.length === 1) return { ok: true, coa: partial[0]! };
+    if (partial.length > 1) {
+        return {
+            ok: false,
+            error: `Ada ${partial.length} pilihan yang cocok: ${partial.map((r) => r.name).join(", ")}. Mana yang dimaksud?`,
+            choices: partial.map((r) => r.name),
+        };
+    }
+
+    const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+    const tokenMatches =
+        tokens.length > 0
+            ? pool.filter((r) => tokens.every((t) => r.name.toLowerCase().includes(t)))
+            : [];
+    if (tokenMatches.length === 1) return { ok: true, coa: tokenMatches[0]! };
+    if (tokenMatches.length > 1) {
+        return {
+            ok: false,
+            error: `Ada ${tokenMatches.length} pilihan yang cocok: ${tokenMatches.map((r) => r.name).join(", ")}. Mana yang dimaksud?`,
+            choices: tokenMatches.map((r) => r.name),
+        };
+    }
+
+    return {
+        ok: false,
+        error: `Tidak ditemukan pilihan bernama "${nameQuery}". Pilihan yang tersedia: ${pool.slice(0, 8).map((r) => r.name).join(", ")}.`,
+        choices: pool.slice(0, 8).map((r) => r.name),
+    };
+}
+
 export const moneyAgentTools = {
     getFinanceDashboard: tool({
         description:
@@ -73,7 +155,6 @@ export const moneyAgentTools = {
         execute: async ({ type, year, month }) => {
             const rows = await categoryService.listCategories({ type, year, month });
             return rows.map((r) => ({
-                id: r.id,
                 nama: r.name,
                 tipe: r.type,
                 induk: r.parent_name ?? null,
@@ -85,24 +166,54 @@ export const moneyAgentTools = {
     }),
 
     getBillsAndInstallments: tool({
-        description: "Ambil daftar tagihan dan cicilan yang belum dibayar atau sudah dibayar.",
+        description:
+            "Ambil daftar tagihan dan cicilan. Default hanya siklus aktif agar sama dengan layar. Set include_all_periods=true HANYA jika pengguna meminta semua bulan.",
         inputSchema: z.object({
             status: z.enum(["unpaid", "paid"]).default("unpaid"),
+            include_all_periods: z.boolean().default(false),
+            year: z.number().int().optional(),
+            month: z.number().int().min(1).max(12).optional(),
         }),
-        execute: async ({ status }) => {
+        execute: async ({ status, include_all_periods, year, month }) => {
+            if (!include_all_periods) {
+                const dash = await dashboardService.getDashboard(
+                    year,
+                    month,
+                    "month",
+                    "family",
+                    undefined,
+                    "FAM_RAYHAN",
+                );
+                const items = dash.active_bills_and_installments.filter((item) =>
+                    status === "unpaid" ? !item.is_paid : item.is_paid,
+                );
+                const total = items.reduce((sum, item) => sum + item.amount, 0);
+                return {
+                    cakupan: `Siklus aktif (${dash.period.cycle_label})`,
+                    status: status === "unpaid" ? "Belum dibayar" : "Sudah dibayar",
+                    total_teks: formatRp(total),
+                    jumlah_item: items.length,
+                    daftar: items.map((item) => ({
+                        judul: item.title,
+                        jumlah_teks: formatRp(item.amount),
+                        jatuh_tempo: item.due_date,
+                        periode: item.period_key,
+                    })),
+                };
+            }
+
             const res = await transactionService.getBills(status);
             const daftar = res.grouped.flatMap((g) =>
                 g.items.map((item) => ({
-                    id: item.id,
                     judul: item.title,
                     jumlah_teks: formatRp(item.amount),
                     jatuh_tempo: item.due_date,
                     periode: item.period_key,
-                    jenis_pembayaran: item.payment_type,
                 })),
             );
             const total = res.grouped.reduce((sum, g) => sum + g.total_amount, 0);
             return {
+                cakupan: "Semua bulan",
                 status: status === "unpaid" ? "Belum dibayar" : "Sudah dibayar",
                 total_teks: formatRp(total),
                 jumlah_item: daftar.length,
@@ -146,13 +257,16 @@ export const moneyAgentTools = {
 
     createTransactionDraft: tool({
         description:
-            "Buat kartu draf transaksi (Uang Keluar, Uang Masuk, Pindah Uang, Bayar Tagihan/Cicilan, atau Transfer Jatah) untuk dikonfirmasi pengguna. Tidak menulis ke database.",
+            "Buat kartu draf transaksi memakai NAMA rekening dan NAMA kategori yang disebut pengguna (contoh: account_name='Bank Payroll', category_name='Bensin'). Server akan mencocokkan nama secara otomatis. Tidak menulis ke database.",
         inputSchema: z.object({
             kind: z.enum(["EXPENSE", "INCOME", "TRANSFER", "PAY_BILL", "PAY_ALLOWANCE"]),
             amount: z.number().int().positive(),
             discount_amount: z.number().int().min(0).default(0),
-            account_coa_id: z.string().min(1),
+            account_name: z.string().min(1).optional(),
+            account_coa_id: z.string().min(1).optional(),
+            category_name: z.string().min(1).optional(),
             target_coa_id: z.string().min(1).optional(),
+            bill_name: z.string().min(1).optional(),
             bill_or_installment_id: z.string().min(1).optional(),
             payment_type: z.enum(["DEBT_INSTALLMENT", "BILL_PAYMENT", "CC_ROLLOVER"]).optional(),
             period_key: z.string().regex(/^\d{4}-\d{2}$/).optional(),
@@ -165,45 +279,82 @@ export const moneyAgentTools = {
                 return { ok: false, error: "Diskon tidak boleh lebih besar dari nominal." };
             }
 
-            const [account] = await accountingDb
-                .select({
-                    id: accountingCoas.id,
-                    name: accountingCoas.name,
-                    type: accountingCoas.type,
-                    isActive: accountingCoas.isActive,
-                })
-                .from(accountingCoas)
-                .where(and(eq(accountingCoas.id, input.account_coa_id), eq(accountingCoas.isActive, true)));
-
-            if (!account) {
-                return { ok: false, error: "Rekening sumber tidak ditemukan." };
+            const accountMatch = await matchCoaByNameOrId(
+                input.account_name,
+                input.account_coa_id,
+                ["ASSET", "LIABILITY"],
+            );
+            if (!accountMatch.ok) {
+                return accountMatch;
             }
+            const account = accountMatch.coa;
 
-            let targetName: string | null = null;
-            if (input.target_coa_id) {
-                const [target] = await accountingDb
-                    .select({
-                        id: accountingCoas.id,
-                        name: accountingCoas.name,
-                        type: accountingCoas.type,
-                        isActive: accountingCoas.isActive,
-                    })
-                    .from(accountingCoas)
-                    .where(and(eq(accountingCoas.id, input.target_coa_id), eq(accountingCoas.isActive, true)));
-
-                if (!target) {
-                    return { ok: false, error: "Kategori atau rekening tujuan tidak ditemukan." };
+            let targetCoa: CoaMatchRow | null = null;
+            if (input.kind === "EXPENSE" || input.kind === "INCOME" || input.kind === "TRANSFER") {
+                const targetTypes =
+                    input.kind === "EXPENSE"
+                        ? ["EXPENSE"]
+                        : input.kind === "INCOME"
+                          ? ["INCOME"]
+                          : ["ASSET"];
+                const targetMatch = await matchCoaByNameOrId(
+                    input.category_name,
+                    input.target_coa_id,
+                    targetTypes,
+                );
+                if (!targetMatch.ok) {
+                    return targetMatch;
                 }
-                if (input.kind === "TRANSFER" && target.id === account.id) {
+                targetCoa = targetMatch.coa;
+                if (input.kind === "TRANSFER" && targetCoa.id === account.id) {
                     return { ok: false, error: "Rekening asal dan tujuan tidak boleh sama." };
                 }
-                targetName = target.name;
-            } else if (input.kind === "EXPENSE" || input.kind === "INCOME" || input.kind === "TRANSFER") {
-                return { ok: false, error: "Kategori atau rekening tujuan wajib dipilih." };
             }
 
-            if (input.kind === "PAY_BILL" && (!input.bill_or_installment_id || !input.period_key)) {
-                return { ok: false, error: "Tagihan atau cicilan yang dipilih belum lengkap." };
+            let resolvedBillId = input.bill_or_installment_id ?? null;
+            let resolvedPaymentType = input.payment_type ?? null;
+            let resolvedPeriodKey = input.period_key ?? input.transaction_date.slice(0, 7);
+            let resolvedLabel = targetCoa?.name ?? "-";
+
+            if (input.kind === "PAY_BILL") {
+                const dash = await dashboardService.getDashboard(
+                    undefined,
+                    undefined,
+                    "month",
+                    "family",
+                    undefined,
+                    "FAM_RAYHAN",
+                );
+                const unpaid = dash.active_bills_and_installments.filter((b) => !b.is_paid);
+                if (!resolvedBillId && input.bill_name) {
+                    const bq = input.bill_name.trim().toLowerCase();
+                    const matches = unpaid.filter((b) => b.title.toLowerCase().includes(bq));
+                    if (matches.length === 0) {
+                        return {
+                            ok: false,
+                            error: `Tagihan "${input.bill_name}" tidak ditemukan di siklus aktif. Pilihan: ${unpaid.map((u) => u.title).join(", ") || "tidak ada"}.`,
+                        };
+                    }
+                    if (matches.length > 1) {
+                        return {
+                            ok: false,
+                            error: `Ada beberapa tagihan yang cocok: ${matches.map((m) => m.title).join(", ")}. Mana yang dimaksud?`,
+                            choices: matches.map((m) => m.title),
+                        };
+                    }
+                    resolvedBillId = matches[0]!.id;
+                    resolvedPaymentType = matches[0]!.payment_type as
+                        | "DEBT_INSTALLMENT"
+                        | "BILL_PAYMENT"
+                        | "CC_ROLLOVER";
+                    resolvedPeriodKey = matches[0]!.period_key;
+                    resolvedLabel = matches[0]!.title;
+                } else if (!resolvedBillId) {
+                    return {
+                        ok: false,
+                        error: `Sebutkan nama tagihan yang ingin dibayar. Pilihan di siklus aktif: ${unpaid.map((u) => u.title).join(", ") || "tidak ada"}.`,
+                    };
+                }
             }
 
             return {
@@ -218,11 +369,11 @@ export const moneyAgentTools = {
                     discount_amount: input.discount_amount,
                     account_coa_id: account.id,
                     account_name: account.name,
-                    target_coa_id: input.target_coa_id ?? null,
-                    category_name: targetName ?? (input.kind === "PAY_BILL" ? "Tagihan / Cicilan" : "-"),
-                    bill_or_installment_id: input.bill_or_installment_id ?? null,
-                    payment_type: input.payment_type ?? null,
-                    period_key: input.period_key ?? input.transaction_date.slice(0, 7),
+                    target_coa_id: targetCoa?.id ?? null,
+                    category_name: resolvedLabel,
+                    bill_or_installment_id: resolvedBillId,
+                    payment_type: resolvedPaymentType,
+                    period_key: resolvedPeriodKey,
                     planned_transfer_id: input.planned_transfer_id ?? null,
                     transaction_date: input.transaction_date,
                     note: input.note?.trim() || null,
