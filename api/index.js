@@ -5482,9 +5482,7 @@ function createMoneyAgentTools(ctx) {
         category_name: z6.string().optional(),
         gali_lobang_category_name: z6.string().optional(),
         transaction_date: z6.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        note: z6.string().max(240).optional(),
-        gali_lobang_category_name: z6.string().min(1).optional(),
-        gali_lobang_target_period: z6.string().regex(/^\d{4}-\d{2}$/).optional()
+        note: z6.string().max(240).optional()
       }),
       execute: async (input) => {
         let expenseCoaId = null;
