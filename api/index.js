@@ -5205,6 +5205,24 @@ var KIND_LABELS = {
   CC_ROLLOVER: "Rollover Kartu Kredit",
   UPSERT_SALARY_SCHEDULE: "Atur Jadwal Gaji"
 };
+async function resolveHolderByName(holderName, familyCode) {
+  if (!holderName) return { ok: true, userId: void 0, label: "" };
+  const q = holderName.trim().toLowerCase();
+  if (q === "keluarga" || q === "bersama" || q === "none" || q === "null") {
+    return { ok: true, userId: null, label: "Keluarga" };
+  }
+  const members = await accountingDb.select({ id: users.id, name: users.name, label: users.memberLabel }).from(users).where(and13(eq15(users.familyCode, familyCode), eq15(users.isActive, true)));
+  const match = members.find(
+    (m) => m.name.toLowerCase().includes(q) || m.label.toLowerCase().includes(q)
+  );
+  if (!match) {
+    return {
+      ok: false,
+      error: `Pengelola "${holderName}" tidak ditemukan. Pilihan: Keluarga, ${members.map((m) => `${m.name} (${m.label})`).join(", ")}.`
+    };
+  }
+  return { ok: true, userId: match.id, label: `${match.name} (${match.label})` };
+}
 function formatRp(amount) {
   const rounded = Math.round(amount);
   const abs = Math.abs(rounded).toLocaleString("id-ID");
@@ -5915,6 +5933,7 @@ function createMoneyAgentTools(ctx) {
         monthly_budget: z6.number().int().min(0).default(0),
         type: z6.enum(["EXPENSE", "INCOME", "ASSET"]).default("EXPENSE"),
         parent_category_name: z6.string().optional(),
+        holder_name: z6.string().optional(),
         is_family_budget: z6.boolean().default(false),
         note: z6.string().max(240).optional()
       }),
@@ -5931,6 +5950,8 @@ function createMoneyAgentTools(ctx) {
           parentId = pMatch.coa.id;
           parentName = pMatch.coa.name;
         }
+        const holderMatch = await resolveHolderByName(input.holder_name, familyCode);
+        if (!holderMatch.ok) return holderMatch;
         const savedDraft = await moneyDraftService.createDraft(
           {
             draft_id: `drf_${ulid9()}`,
@@ -5946,13 +5967,14 @@ function createMoneyAgentTools(ctx) {
             parent_coa_id: parentId,
             category_type: input.type,
             category_name: input.name.trim(),
+            fund_holder_user_id: holderMatch.userId ?? null,
             is_family_budget: input.is_family_budget,
             bill_or_installment_id: null,
             payment_type: null,
             period_key: (/* @__PURE__ */ new Date()).toISOString().slice(0, 7),
             planned_transfer_id: null,
             transaction_date: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
-            note: input.note?.trim() || `${input.type} \xB7 ${input.is_family_budget ? "Pos Bersama" : "Pribadi"}`
+            note: input.note?.trim() || `${input.type} \xB7 ${holderMatch.label || "Keluarga"} \xB7 ${input.is_family_budget ? "Pos Bersama" : "Pribadi"}`
           },
           familyCode,
           userId
@@ -5967,6 +5989,7 @@ function createMoneyAgentTools(ctx) {
         new_name: z6.string().min(1).max(120).optional(),
         new_monthly_budget: z6.number().int().min(0).optional(),
         parent_category_name: z6.string().optional(),
+        holder_name: z6.string().optional(),
         is_family_budget: z6.boolean().optional()
       }),
       execute: async (input) => {
@@ -5986,6 +6009,8 @@ function createMoneyAgentTools(ctx) {
           if (!pMatch.ok) return pMatch;
           parentId = pMatch.coa.id;
         }
+        const holderMatch = await resolveHolderByName(input.holder_name, familyCode);
+        if (!holderMatch.ok) return holderMatch;
         const amt = input.new_monthly_budget ?? 0;
         const savedDraft = await moneyDraftService.createDraft(
           {
@@ -6002,6 +6027,7 @@ function createMoneyAgentTools(ctx) {
             parent_coa_id: parentId,
             category_name: input.new_name?.trim() || cMatch.coa.name,
             patch_title: input.new_name?.trim() || null,
+            ...holderMatch.userId !== void 0 ? { fund_holder_user_id: holderMatch.userId } : {},
             is_family_budget: input.is_family_budget,
             bill_or_installment_id: null,
             payment_type: null,

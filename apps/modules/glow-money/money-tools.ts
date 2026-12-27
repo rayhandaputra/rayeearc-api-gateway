@@ -2,7 +2,7 @@ import { tool } from "ai";
 import { and, eq } from "drizzle-orm";
 import { ulid } from "ulid";
 import { z } from "zod";
-import { accountingCoas, accountingDb } from "../../core/database/accounting-db";
+import { accountingCoas, accountingDb, users } from "../../core/database/accounting-db";
 import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
@@ -32,6 +32,28 @@ const KIND_LABELS = {
     CC_ROLLOVER: "Rollover Kartu Kredit",
     UPSERT_SALARY_SCHEDULE: "Atur Jadwal Gaji",
 } as const;
+
+async function resolveHolderByName(holderName: string | undefined, familyCode: string) {
+    if (!holderName) return { ok: true as const, userId: undefined as string | null | undefined, label: "" };
+    const q = holderName.trim().toLowerCase();
+    if (q === "keluarga" || q === "bersama" || q === "none" || q === "null") {
+        return { ok: true as const, userId: null, label: "Keluarga" };
+    }
+    const members = await accountingDb
+        .select({ id: users.id, name: users.name, label: users.memberLabel })
+        .from(users)
+        .where(and(eq(users.familyCode, familyCode), eq(users.isActive, true)));
+    const match = members.find(
+        (m) => m.name.toLowerCase().includes(q) || m.label.toLowerCase().includes(q),
+    );
+    if (!match) {
+        return {
+            ok: false as const,
+            error: `Pengelola "${holderName}" tidak ditemukan. Pilihan: Keluarga, ${members.map((m) => `${m.name} (${m.label})`).join(", ")}.`,
+        };
+    }
+    return { ok: true as const, userId: match.id, label: `${match.name} (${match.label})` };
+}
 
 function formatRp(amount: number): string {
     const rounded = Math.round(amount);
@@ -827,6 +849,7 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
             monthly_budget: z.number().int().min(0).default(0),
             type: z.enum(["EXPENSE", "INCOME", "ASSET"]).default("EXPENSE"),
             parent_category_name: z.string().optional(),
+            holder_name: z.string().optional(),
             is_family_budget: z.boolean().default(false),
             note: z.string().max(240).optional(),
         }),
@@ -843,6 +866,8 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                 parentId = pMatch.coa.id;
                 parentName = pMatch.coa.name;
             }
+            const holderMatch = await resolveHolderByName(input.holder_name, familyCode);
+            if (!holderMatch.ok) return holderMatch;
             const savedDraft = await moneyDraftService.createDraft(
                 {
                     draft_id: `drf_${ulid()}`,
@@ -858,6 +883,7 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                     parent_coa_id: parentId,
                     category_type: input.type,
                     category_name: input.name.trim(),
+                    fund_holder_user_id: holderMatch.userId ?? null,
                     is_family_budget: input.is_family_budget,
                     bill_or_installment_id: null,
                     payment_type: null,
@@ -866,7 +892,7 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                     transaction_date: new Date().toISOString().slice(0, 10),
                     note:
                         input.note?.trim() ||
-                        `${input.type} · ${input.is_family_budget ? "Pos Bersama" : "Pribadi"}`,
+                        `${input.type} · ${holderMatch.label || "Keluarga"} · ${input.is_family_budget ? "Pos Bersama" : "Pribadi"}`,
                 },
                 familyCode,
                 userId,
@@ -883,6 +909,7 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
             new_name: z.string().min(1).max(120).optional(),
             new_monthly_budget: z.number().int().min(0).optional(),
             parent_category_name: z.string().optional(),
+            holder_name: z.string().optional(),
             is_family_budget: z.boolean().optional(),
         }),
         execute: async (input) => {
@@ -902,6 +929,8 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                 if (!pMatch.ok) return pMatch;
                 parentId = pMatch.coa.id;
             }
+            const holderMatch = await resolveHolderByName(input.holder_name, familyCode);
+            if (!holderMatch.ok) return holderMatch;
             const amt = input.new_monthly_budget ?? 0;
             const savedDraft = await moneyDraftService.createDraft(
                 {
@@ -918,6 +947,9 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                     parent_coa_id: parentId,
                     category_name: input.new_name?.trim() || cMatch.coa.name,
                     patch_title: input.new_name?.trim() || null,
+                    ...(holderMatch.userId !== undefined
+                        ? { fund_holder_user_id: holderMatch.userId }
+                        : {}),
                     is_family_budget: input.is_family_budget,
                     bill_or_installment_id: null,
                     payment_type: null,
