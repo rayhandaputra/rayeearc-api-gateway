@@ -64,6 +64,8 @@ export interface ScheduledBillEntry {
     holder_user_id?: string | null;
     due_date: string; // YYYY-MM-DD
     period_key: string; // YYYY-MM
+    bill_type?: "REGULAR" | "ARREARS";
+    note?: string | null;
 }
 
 export const users = pgTable(
@@ -310,4 +312,28 @@ export const accountingTvEvents = pgTable(
         createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
     },
     (t) => [index("idx_accounting_tv_events_family_id").on(t.familyCode, t.id)],
+);
+
+export const accountingBudgetAdjustments = pgTable(
+    "accounting_budget_adjustments",
+    {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        periodKey: varchar("period_key", { length: 7 }).notNull(),
+        coaId: varchar("coa_id", { length: 26 })
+            .references(() => accountingCoas.id, { onDelete: "cascade" })
+            .notNull(),
+        deltaAmount: bigint("delta_amount", { mode: "number" }).notNull(),
+        reason: text("reason").notNull(),
+        sourceBillId: varchar("source_bill_id", { length: 64 }),
+        journalId: varchar("journal_id", { length: 26 }).references(
+            () => accountingLedgerJournals.id,
+            { onDelete: "cascade" },
+        ),
+        createdByUserId: varchar("created_by_user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_budget_adj_family_period").on(t.familyCode, t.periodKey, t.coaId)],
 );

@@ -300,13 +300,21 @@ export const getBills = defineEndpoint({
 export const createBill = defineEndpoint({
     body: CreateBillSchema,
     status: HttpStatusCode.CREATED,
-    run: ({ body }) => transactionService.createBill(body),
+    run: async ({ c, body }) => {
+        const res = await transactionService.createBill(body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const payBill = defineEndpoint({
     body: PayBillSchema,
     run: async ({ c, body }) => {
-        const res = await transactionService.payBill(body);
+        const session = c.get("session") as SessionPayload | undefined;
+        const res = await transactionService.payBill({
+            ...body,
+            created_by_user_id: session?.user_id,
+        });
         await notifyTv(c);
         return res;
     },
@@ -315,12 +323,20 @@ export const payBill = defineEndpoint({
 export const updateBill = defineEndpoint({
     params: BillIdParamSchema,
     body: UpdateBillOrInstallmentSchema,
-    run: ({ params, body }) => transactionService.updateBillOrInstallment(params.id, body),
+    run: async ({ c, params, body }) => {
+        const res = await transactionService.updateBillOrInstallment(params.id, body);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const deleteBill = defineEndpoint({
     params: BillIdParamSchema,
-    run: ({ params }) => transactionService.deleteBillOrInstallment(params.id),
+    run: async ({ c, params }) => {
+        const res = await transactionService.deleteBillOrInstallment(params.id);
+        await notifyTv(c);
+        return res;
+    },
 });
 
 export const borrowFromSavings = defineEndpoint({

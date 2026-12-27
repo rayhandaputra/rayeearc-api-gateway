@@ -2,6 +2,7 @@ import { and, asc, eq, gte, lte, ne, or, sql } from "drizzle-orm";
 import { ulid } from "ulid";
 import { BadRequestError, NotFoundError } from "../../builder";
 import {
+    accountingBudgetAdjustments,
     accountingCoas,
     accountingDb,
     accountingLedgerJournals,
@@ -32,6 +33,8 @@ export interface CategoryBudgetItem {
     fund_holder_name: string | null;
     fund_holder_label: string | null;
     is_family_budget: boolean;
+    adjustment_amount: number;
+    adjustment_reasons: string[];
 }
 
 export const categoryService = {
@@ -46,7 +49,7 @@ export const categoryService = {
         const cycle = resolvePaydayCycle(targetYear, targetMonth);
         const periodKey = cycle.cycle_key;
 
-        const [allActiveCoas, periodSums, allTimeAssetSums, familyUsers] = await Promise.all([
+        const [allActiveCoas, periodSums, allTimeAssetSums, familyUsers, periodAdjustments] = await Promise.all([
             accountingDb
                 .select()
                 .from(accountingCoas)
@@ -96,9 +99,21 @@ export const categoryService = {
                 .where(eq(accountingLedgerJournals.isPreCutoff, false))
                 .groupBy(accountingLedgerMutations.coaId),
             accountingDb.select().from(users).where(eq(users.isActive, true)),
+            accountingDb
+                .select()
+                .from(accountingBudgetAdjustments)
+                .where(eq(accountingBudgetAdjustments.periodKey, periodKey)),
         ]);
 
         const userMap = new Map(familyUsers.map((u) => [u.id, u]));
+        const adjSumMap = new Map<string, number>();
+        const adjReasonMap = new Map<string, string[]>();
+        for (const adj of periodAdjustments) {
+            adjSumMap.set(adj.coaId, (adjSumMap.get(adj.coaId) ?? 0) + Number(adj.deltaAmount));
+            const reasons = adjReasonMap.get(adj.coaId) ?? [];
+            reasons.push(adj.reason);
+            adjReasonMap.set(adj.coaId, reasons);
+        }
 
         const coaMap = new Map(allActiveCoas.map((c) => [c.id, c]));
         const childrenMap = new Map<string, typeof allActiveCoas>();
@@ -137,16 +152,20 @@ export const categoryService = {
 
             const children = childrenMap.get(id) ?? [];
             if (children.length === 0) {
-                effectiveBudgetMemo.set(id, coa.monthlyBudget);
-                return coa.monthlyBudget;
+                const adj = adjSumMap.get(id) ?? 0;
+                const val = Math.max(0, coa.monthlyBudget + adj);
+                effectiveBudgetMemo.set(id, val);
+                return val;
             }
 
             const rolledUp = children.reduce(
                 (sum, ch) => sum + computeEffectiveBudget(ch.id, new Set(visited)),
                 0,
             );
-            effectiveBudgetMemo.set(id, rolledUp);
-            return rolledUp;
+            const selfAdj = adjSumMap.get(id) ?? 0;
+            const total = Math.max(0, rolledUp + selfAdj);
+            effectiveBudgetMemo.set(id, total);
+            return total;
         };
 
         const effectiveSpentMemo = new Map<string, number>();
@@ -196,6 +215,13 @@ export const categoryService = {
                 fund_holder_name: holder ? holder.name : null,
                 fund_holder_label: holder ? holder.memberLabel : null,
                 is_family_budget: c.isFamilyBudget,
+                adjustment_amount:
+                    (adjSumMap.get(c.id) ?? 0) +
+                    children.reduce((s, ch) => s + (adjSumMap.get(ch.id) ?? 0), 0),
+                adjustment_reasons: [
+                    ...(adjReasonMap.get(c.id) ?? []),
+                    ...children.flatMap((ch) => adjReasonMap.get(ch.id) ?? []),
+                ],
             };
         });
     },

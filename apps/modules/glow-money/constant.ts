@@ -165,11 +165,13 @@ export const BillsQuerySchema = z.object({
 });
 
 export const CreateBillSchema = z.object({
-    kind: z.enum(["RECURRING_BILL", "INSTALLMENT"]).default("RECURRING_BILL"),
+    kind: z.enum(["RECURRING_BILL", "INSTALLMENT", "ARREARS"]).default("RECURRING_BILL"),
     title: z.string().min(1).max(255),
-    // RECURRING_BILL fields
+    // RECURRING_BILL & ARREARS fields
     amount: z.number().int().positive().optional(),
     due_date: DateSchema.optional(),
+    holder_user_id: z.string().min(1).max(26).nullable().optional(),
+    note: z.string().max(300).nullable().optional(),
     // INSTALLMENT fields
     input_mode: z.enum(["PER_MONTH", "TOTAL"]).optional().default("PER_MONTH"),
     monthly_amount: z.number().int().positive().optional(),
@@ -224,6 +226,12 @@ export const PayBillSchema = z.object({
     paid_date: DateSchema,
     description: z.string().max(500).optional(),
     recorded_by: RecordedBySchema,
+    gali_lobang: z
+        .object({
+            source_coa_id: z.string().min(1).max(26),
+            target_period_key: PeriodKeySchema,
+        })
+        .optional(),
 });
 
 export const SavingsTransferSchema = z.object({

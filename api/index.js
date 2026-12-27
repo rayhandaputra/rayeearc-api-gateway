@@ -481,6 +481,7 @@ var init_databases = __esm({
 var accounting_schema_exports = {};
 __export(accounting_schema_exports, {
   accountingAiDrafts: () => accountingAiDrafts,
+  accountingBudgetAdjustments: () => accountingBudgetAdjustments,
   accountingCoas: () => accountingCoas,
   accountingGroups: () => accountingGroups,
   accountingLedgerJournals: () => accountingLedgerJournals,
@@ -504,7 +505,7 @@ import {
   uniqueIndex,
   varchar
 } from "drizzle-orm/pg-core";
-var users, accountingGroups, accountingCoas, accountingLedgerJournals, accountingLedgerMutations, accountingAiDrafts, accountingTvQrSessions, accountingTvEvents;
+var users, accountingGroups, accountingCoas, accountingLedgerJournals, accountingLedgerMutations, accountingAiDrafts, accountingTvQrSessions, accountingTvEvents, accountingBudgetAdjustments;
 var init_accounting_schema = __esm({
   "apps/core/database/accounting-schema.ts"() {
     "use strict";
@@ -670,6 +671,27 @@ var init_accounting_schema = __esm({
         createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull()
       },
       (t) => [index2("idx_accounting_tv_events_family_id").on(t.familyCode, t.id)]
+    );
+    accountingBudgetAdjustments = pgTable(
+      "accounting_budget_adjustments",
+      {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        periodKey: varchar("period_key", { length: 7 }).notNull(),
+        coaId: varchar("coa_id", { length: 26 }).references(() => accountingCoas.id, { onDelete: "cascade" }).notNull(),
+        deltaAmount: bigint("delta_amount", { mode: "number" }).notNull(),
+        reason: text2("reason").notNull(),
+        sourceBillId: varchar("source_bill_id", { length: 64 }),
+        journalId: varchar("journal_id", { length: 26 }).references(
+          () => accountingLedgerJournals.id,
+          { onDelete: "cascade" }
+        ),
+        createdByUserId: varchar("created_by_user_id", { length: 26 }).references(() => users.id, {
+          onDelete: "set null"
+        }),
+        createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull()
+      },
+      (t) => [index2("idx_budget_adj_family_period").on(t.familyCode, t.periodKey, t.coaId)]
     );
   }
 });
@@ -1990,11 +2012,13 @@ var BillsQuerySchema = z4.object({
   status: z4.enum(["unpaid", "paid"]).default("unpaid")
 });
 var CreateBillSchema = z4.object({
-  kind: z4.enum(["RECURRING_BILL", "INSTALLMENT"]).default("RECURRING_BILL"),
+  kind: z4.enum(["RECURRING_BILL", "INSTALLMENT", "ARREARS"]).default("RECURRING_BILL"),
   title: z4.string().min(1).max(255),
-  // RECURRING_BILL fields
+  // RECURRING_BILL & ARREARS fields
   amount: z4.number().int().positive().optional(),
   due_date: DateSchema.optional(),
+  holder_user_id: z4.string().min(1).max(26).nullable().optional(),
+  note: z4.string().max(300).nullable().optional(),
   // INSTALLMENT fields
   input_mode: z4.enum(["PER_MONTH", "TOTAL"]).optional().default("PER_MONTH"),
   monthly_amount: z4.number().int().positive().optional(),
@@ -2043,7 +2067,11 @@ var PayBillSchema = z4.object({
   fee_paid_from: z4.enum(["LIMIT", "BANK"]).optional().default("LIMIT"),
   paid_date: DateSchema,
   description: z4.string().max(500).optional(),
-  recorded_by: RecordedBySchema
+  recorded_by: RecordedBySchema,
+  gali_lobang: z4.object({
+    source_coa_id: z4.string().min(1).max(26),
+    target_period_key: PeriodKeySchema
+  }).optional()
 });
 var SavingsTransferSchema = z4.object({
   from_coa_id: z4.string().min(1).max(26),
@@ -2499,7 +2527,7 @@ var categoryService = {
     const targetMonth = params.month ?? now.getMonth() + 1;
     const cycle = resolvePaydayCycle(targetYear, targetMonth);
     const periodKey = cycle.cycle_key;
-    const [allActiveCoas, periodSums, allTimeAssetSums, familyUsers] = await Promise.all([
+    const [allActiveCoas, periodSums, allTimeAssetSums, familyUsers, periodAdjustments] = await Promise.all([
       accountingDb.select().from(accountingCoas).where(eq5(accountingCoas.isActive, true)).orderBy(asc2(accountingCoas.sortOrder), asc2(accountingCoas.code)),
       accountingDb.select({
         coaId: accountingLedgerMutations.coaId,
@@ -2534,9 +2562,18 @@ var categoryService = {
         accountingLedgerJournals,
         eq5(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
       ).where(eq5(accountingLedgerJournals.isPreCutoff, false)).groupBy(accountingLedgerMutations.coaId),
-      accountingDb.select().from(users).where(eq5(users.isActive, true))
+      accountingDb.select().from(users).where(eq5(users.isActive, true)),
+      accountingDb.select().from(accountingBudgetAdjustments).where(eq5(accountingBudgetAdjustments.periodKey, periodKey))
     ]);
     const userMap = new Map(familyUsers.map((u) => [u.id, u]));
+    const adjSumMap = /* @__PURE__ */ new Map();
+    const adjReasonMap = /* @__PURE__ */ new Map();
+    for (const adj of periodAdjustments) {
+      adjSumMap.set(adj.coaId, (adjSumMap.get(adj.coaId) ?? 0) + Number(adj.deltaAmount));
+      const reasons = adjReasonMap.get(adj.coaId) ?? [];
+      reasons.push(adj.reason);
+      adjReasonMap.set(adj.coaId, reasons);
+    }
     const coaMap = new Map(allActiveCoas.map((c) => [c.id, c]));
     const childrenMap = /* @__PURE__ */ new Map();
     for (const c of allActiveCoas) {
@@ -2567,15 +2604,19 @@ var categoryService = {
       if (!coa) return 0;
       const children = childrenMap.get(id) ?? [];
       if (children.length === 0) {
-        effectiveBudgetMemo.set(id, coa.monthlyBudget);
-        return coa.monthlyBudget;
+        const adj = adjSumMap.get(id) ?? 0;
+        const val = Math.max(0, coa.monthlyBudget + adj);
+        effectiveBudgetMemo.set(id, val);
+        return val;
       }
       const rolledUp = children.reduce(
         (sum, ch) => sum + computeEffectiveBudget(ch.id, new Set(visited)),
         0
       );
-      effectiveBudgetMemo.set(id, rolledUp);
-      return rolledUp;
+      const selfAdj = adjSumMap.get(id) ?? 0;
+      const total = Math.max(0, rolledUp + selfAdj);
+      effectiveBudgetMemo.set(id, total);
+      return total;
     };
     const effectiveSpentMemo = /* @__PURE__ */ new Map();
     const computeEffectiveSpent = (id, visited = /* @__PURE__ */ new Set()) => {
@@ -2617,7 +2658,12 @@ var categoryService = {
         fund_holder_user_id: c.fundHolderUserId ?? null,
         fund_holder_name: holder ? holder.name : null,
         fund_holder_label: holder ? holder.memberLabel : null,
-        is_family_budget: c.isFamilyBudget
+        is_family_budget: c.isFamilyBudget,
+        adjustment_amount: (adjSumMap.get(c.id) ?? 0) + children.reduce((s, ch) => s + (adjSumMap.get(ch.id) ?? 0), 0),
+        adjustment_reasons: [
+          ...adjReasonMap.get(c.id) ?? [],
+          ...children.flatMap((ch) => adjReasonMap.get(ch.id) ?? [])
+        ]
       };
     });
   },
@@ -3307,13 +3353,16 @@ var dashboardService = {
         activeBills.push({
           id: b.id,
           kind: "BILL",
+          bill_type: b.bill_type ?? "REGULAR",
           payment_type: "BILL_PAYMENT",
           title: b.title,
           amount: b.amount,
           due_date: b.due_date,
           period_key: b.period_key,
           status: "unpaid",
-          coa_id: b.coa_id
+          coa_id: b.coa_id,
+          holder_user_id: b.holder_user_id ?? null,
+          note: b.note ?? null
         });
       }
     }
@@ -3547,6 +3596,8 @@ var dashboardService = {
         fund_holder_name: c.fund_holder_name,
         fund_holder_label: c.fund_holder_label,
         is_family_budget: c.is_family_budget,
+        adjustment_amount: c.adjustment_amount,
+        adjustment_reasons: c.adjustment_reasons,
         balance: c.type === "ASSET" ? (balanceMap.get(c.id)?.debit ?? 0) - (balanceMap.get(c.id)?.credit ?? 0) : void 0
       }))
     };
@@ -3768,8 +3819,12 @@ var transactionService = {
   },
   async createBill(input) {
     const kind = input.kind ?? "RECURRING_BILL";
-    if (kind === "RECURRING_BILL") {
-      if (!input.amount || !input.due_date) {
+    if (kind === "RECURRING_BILL" || kind === "ARREARS") {
+      const dueDate = input.due_date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+      if (!input.amount) {
+        throw new BadRequestError("amount is required");
+      }
+      if (kind === "RECURRING_BILL" && !input.due_date) {
         throw new BadRequestError("amount and due_date are required for RECURRING_BILL");
       }
       const coaId2 = input.coa_id || ACCOUNTING_COA_IDS.UTILITIES;
@@ -3783,8 +3838,11 @@ var transactionService = {
           title: input.title.trim(),
           amount: input.amount,
           coa_id: coaId2,
-          due_date: input.due_date,
-          period_key: toPeriodKey(input.due_date)
+          holder_user_id: input.holder_user_id ?? (kind === "ARREARS" ? "usr_husband" : null),
+          due_date: dueDate,
+          period_key: toPeriodKey(dueDate),
+          bill_type: kind === "ARREARS" ? "ARREARS" : "REGULAR",
+          note: input.note?.trim() || null
         };
         const existing = billsGroup.meta.bills ?? [];
         await tx.update(accountingGroups).set({
@@ -3930,6 +3988,23 @@ var transactionService = {
                 { coaId: bill.coa_id, debit: payAmount2, credit: 0, note: `Bayar tagihan ${desc7}` },
                 { coaId: sourceCoaId, debit: 0, credit: payAmount2, note: "Pembayaran tagihan" }
               ]
+            });
+          }
+          if (input.gali_lobang) {
+            const [srcCoa] = await tx.select({ id: accountingCoas.id, name: accountingCoas.name, type: accountingCoas.type }).from(accountingCoas).where(eq9(accountingCoas.id, input.gali_lobang.source_coa_id));
+            if (!srcCoa || srcCoa.type !== "EXPENSE") {
+              throw new BadRequestError("Kategori sumber Gali Lobang harus kategori pengeluaran");
+            }
+            await tx.insert(accountingBudgetAdjustments).values({
+              id: `badj_${ulid5()}`,
+              familyCode: "FAM_RAYHAN",
+              periodKey: input.gali_lobang.target_period_key,
+              coaId: srcCoa.id,
+              deltaAmount: -Math.abs(payAmount2),
+              reason: `Gali Lobang: ${desc7}`,
+              sourceBillId: bill.id,
+              journalId: journalId2,
+              createdByUserId: input.created_by_user_id ?? null
             });
           }
           await tx.update(accountingGroups).set({
@@ -4128,6 +4203,7 @@ var transactionService = {
             await tx.update(accountingGroups).set({ meta: { ...debtGroup.meta, installments: plans }, modifiedOn: /* @__PURE__ */ new Date() }).where(eq9(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
           }
         } else if (orig.referenceId.startsWith("bill_")) {
+          await tx.delete(accountingBudgetAdjustments).where(eq9(accountingBudgetAdjustments.journalId, orig.id));
           const [billsGroup] = await tx.select().from(accountingGroups).where(eq9(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
           const debitMut = origMutations.find((m) => m.debit > 0);
           if (billsGroup && debitMut) {
@@ -5581,6 +5657,8 @@ var tvService = {
       budget: c.effective_budget,
       holder_label: c.is_family_budget ? "Bersama" : c.fund_holder_label ?? "Keluarga",
       is_family_budget: c.is_family_budget,
+      adjustment_amount: c.adjustment_amount ?? 0,
+      adjustment_note: (c.adjustment_reasons ?? []).join("; "),
       sub_categories: (childrenByParent.get(c.id) ?? []).map((sub) => ({
         id: sub.id,
         name: sub.name,
@@ -5599,6 +5677,7 @@ var tvService = {
       if (!plan) {
         return {
           ...b,
+          bill_type: b.bill_type ?? "REGULAR",
           schedule_rows: [
             {
               index: 1,
@@ -5615,6 +5694,7 @@ var tvService = {
       const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
       return {
         ...b,
+        bill_type: "INSTALLMENT",
         tenor: plan.tenor,
         schedule_rows: plan.schedule.map((pk, idx) => ({
           index: idx + 1,
@@ -5878,12 +5958,20 @@ var getBills = defineEndpoint({
 var createBill = defineEndpoint({
   body: CreateBillSchema,
   status: http_status_default.CREATED,
-  run: ({ body }) => transactionService.createBill(body)
+  run: async ({ c, body }) => {
+    const res = await transactionService.createBill(body);
+    await notifyTv(c);
+    return res;
+  }
 });
 var payBill = defineEndpoint({
   body: PayBillSchema,
   run: async ({ c, body }) => {
-    const res = await transactionService.payBill(body);
+    const session = c.get("session");
+    const res = await transactionService.payBill({
+      ...body,
+      created_by_user_id: session?.user_id
+    });
     await notifyTv(c);
     return res;
   }
@@ -5891,11 +5979,19 @@ var payBill = defineEndpoint({
 var updateBill = defineEndpoint({
   params: BillIdParamSchema,
   body: UpdateBillOrInstallmentSchema,
-  run: ({ params, body }) => transactionService.updateBillOrInstallment(params.id, body)
+  run: async ({ c, params, body }) => {
+    const res = await transactionService.updateBillOrInstallment(params.id, body);
+    await notifyTv(c);
+    return res;
+  }
 });
 var deleteBill = defineEndpoint({
   params: BillIdParamSchema,
-  run: ({ params }) => transactionService.deleteBillOrInstallment(params.id)
+  run: async ({ c, params }) => {
+    const res = await transactionService.deleteBillOrInstallment(params.id);
+    await notifyTv(c);
+    return res;
+  }
 });
 var borrowFromSavings = defineEndpoint({
   body: BorrowSavingsSchema,

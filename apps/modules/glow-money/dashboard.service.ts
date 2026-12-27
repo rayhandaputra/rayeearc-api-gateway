@@ -287,6 +287,7 @@ export const dashboardService = {
         const activeBills: Array<{
             id: string;
             kind: "BILL" | "INSTALLMENT";
+            bill_type?: "REGULAR" | "ARREARS";
             payment_type: "BILL_PAYMENT" | "DEBT_INSTALLMENT";
             title: string;
             amount: number;
@@ -295,6 +296,8 @@ export const dashboardService = {
             status: "unpaid";
             loan_journal_id?: string;
             coa_id?: string | null;
+            holder_user_id?: string | null;
+            note?: string | null;
             tenor?: number;
             start_period?: string;
             end_period?: string;
@@ -309,6 +312,7 @@ export const dashboardService = {
                 activeBills.push({
                     id: b.id,
                     kind: "BILL",
+                    bill_type: b.bill_type ?? "REGULAR",
                     payment_type: "BILL_PAYMENT",
                     title: b.title,
                     amount: b.amount,
@@ -316,6 +320,8 @@ export const dashboardService = {
                     period_key: b.period_key,
                     status: "unpaid",
                     coa_id: b.coa_id,
+                    holder_user_id: b.holder_user_id ?? null,
+                    note: b.note ?? null,
                 });
             }
         }
@@ -610,6 +616,8 @@ export const dashboardService = {
                 fund_holder_name: c.fund_holder_name,
                 fund_holder_label: c.fund_holder_label,
                 is_family_budget: c.is_family_budget,
+                adjustment_amount: c.adjustment_amount,
+                adjustment_reasons: c.adjustment_reasons,
                 balance:
                     c.type === "ASSET"
                         ? (balanceMap.get(c.id)?.debit ?? 0) - (balanceMap.get(c.id)?.credit ?? 0)

@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { ulid } from "ulid";
 import { BadRequestError, ConflictError, NotFoundError } from "../../builder";
 import {
+    accountingBudgetAdjustments,
     accountingCoas,
     accountingDb,
     accountingGroups,
@@ -312,10 +313,12 @@ export const transactionService = {
     },
 
     async createBill(input: {
-        kind?: "RECURRING_BILL" | "INSTALLMENT";
+        kind?: "RECURRING_BILL" | "INSTALLMENT" | "ARREARS";
         title: string;
         amount?: number;
         due_date?: string;
+        holder_user_id?: string | null;
+        note?: string | null;
         input_mode?: "PER_MONTH" | "TOTAL";
         monthly_amount?: number;
         principal_per_month?: number;
@@ -329,8 +332,12 @@ export const transactionService = {
     }) {
         const kind = input.kind ?? "RECURRING_BILL";
 
-        if (kind === "RECURRING_BILL") {
-            if (!input.amount || !input.due_date) {
+        if (kind === "RECURRING_BILL" || kind === "ARREARS") {
+            const dueDate = input.due_date || new Date().toISOString().slice(0, 10);
+            if (!input.amount) {
+                throw new BadRequestError("amount is required");
+            }
+            if (kind === "RECURRING_BILL" && !input.due_date) {
                 throw new BadRequestError("amount and due_date are required for RECURRING_BILL");
             }
             const coaId = input.coa_id || ACCOUNTING_COA_IDS.UTILITIES;
@@ -350,8 +357,11 @@ export const transactionService = {
                     title: input.title.trim(),
                     amount: input.amount!,
                     coa_id: coaId,
-                    due_date: input.due_date!,
-                    period_key: toPeriodKey(input.due_date!),
+                    holder_user_id: input.holder_user_id ?? (kind === "ARREARS" ? "usr_husband" : null),
+                    due_date: dueDate,
+                    period_key: toPeriodKey(dueDate),
+                    bill_type: kind === "ARREARS" ? "ARREARS" : "REGULAR",
+                    note: input.note?.trim() || null,
                 };
 
                 const existing = billsGroup.meta.bills ?? [];
@@ -464,6 +474,11 @@ export const transactionService = {
         description?: string;
         recorded_by?: "Suami" | "Istri";
         idempotency_key?: string;
+        created_by_user_id?: string;
+        gali_lobang?: {
+            source_coa_id: string;
+            target_period_key: string;
+        };
     }) {
         const targetId = input.bill_or_installment_id ?? input.bill_id;
         if (!targetId) {
@@ -556,6 +571,27 @@ export const transactionService = {
                                 { coaId: bill.coa_id, debit: payAmount, credit: 0, note: `Bayar tagihan ${desc}` },
                                 { coaId: sourceCoaId, debit: 0, credit: payAmount, note: "Pembayaran tagihan" },
                             ],
+                        });
+                    }
+
+                    if (input.gali_lobang) {
+                        const [srcCoa] = await tx
+                            .select({ id: accountingCoas.id, name: accountingCoas.name, type: accountingCoas.type })
+                            .from(accountingCoas)
+                            .where(eq(accountingCoas.id, input.gali_lobang.source_coa_id));
+                        if (!srcCoa || srcCoa.type !== "EXPENSE") {
+                            throw new BadRequestError("Kategori sumber Gali Lobang harus kategori pengeluaran");
+                        }
+                        await tx.insert(accountingBudgetAdjustments).values({
+                            id: `badj_${ulid()}`,
+                            familyCode: "FAM_RAYHAN",
+                            periodKey: input.gali_lobang.target_period_key,
+                            coaId: srcCoa.id,
+                            deltaAmount: -Math.abs(payAmount),
+                            reason: `Gali Lobang: ${desc}`,
+                            sourceBillId: bill.id,
+                            journalId,
+                            createdByUserId: input.created_by_user_id ?? null,
                         });
                     }
 
@@ -808,6 +844,9 @@ export const transactionService = {
                             .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
                     }
                 } else if (orig.referenceId.startsWith("bill_")) {
+                    await tx
+                        .delete(accountingBudgetAdjustments)
+                        .where(eq(accountingBudgetAdjustments.journalId, orig.id));
                     const [billsGroup] = await tx
                         .select()
                         .from(accountingGroups)

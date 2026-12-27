@@ -81,6 +81,8 @@ export const tvService = {
                     ? "Bersama"
                     : (c.fund_holder_label ?? "Keluarga"),
                 is_family_budget: c.is_family_budget,
+                adjustment_amount: c.adjustment_amount ?? 0,
+                adjustment_note: (c.adjustment_reasons ?? []).join("; "),
                 sub_categories: (childrenByParent.get(c.id) ?? []).map((sub) => ({
                     id: sub.id,
                     name: sub.name,
@@ -106,6 +108,7 @@ export const tvService = {
             if (!plan) {
                 return {
                     ...b,
+                    bill_type: b.bill_type ?? "REGULAR",
                     schedule_rows: [
                         {
                             index: 1,
@@ -122,6 +125,7 @@ export const tvService = {
             const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
             return {
                 ...b,
+                bill_type: "INSTALLMENT" as const,
                 tenor: plan.tenor,
                 schedule_rows: plan.schedule.map((pk, idx) => ({
                     index: idx + 1,
