@@ -618,6 +618,7 @@ export const dashboardService = {
                 is_family_budget: c.is_family_budget,
                 adjustment_amount: c.adjustment_amount,
                 adjustment_reasons: c.adjustment_reasons,
+                budget_schedule: c.budget_schedule,
                 balance:
                     c.type === "ASSET"
                         ? (balanceMap.get(c.id)?.debit ?? 0) - (balanceMap.get(c.id)?.credit ?? 0)

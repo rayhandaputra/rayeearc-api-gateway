@@ -595,15 +595,27 @@ export const transactionService = {
                         });
                     }
 
+                    const remainingBillAmount = Math.max(0, bill.amount - payAmount);
+                    const nextBills =
+                        remainingBillAmount > 0
+                            ? bills.map((b) =>
+                                  b.id === bill.id ? { ...b, amount: remainingBillAmount } : b,
+                              )
+                            : bills.filter((b) => b.id !== bill.id);
+
                     await tx
                         .update(accountingGroups)
                         .set({
-                            meta: { ...billsGroup!.meta, bills: bills.filter((b) => b.id !== bill.id) },
+                            meta: { ...billsGroup!.meta, bills: nextBills },
                             modifiedOn: new Date(),
                         })
                         .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
 
-                    return { journal_id: journalId, status: "PAID" as const };
+                    return {
+                        journal_id: journalId,
+                        status: remainingBillAmount > 0 ? ("PARTIAL" as const) : ("PAID" as const),
+                        remaining_amount: remainingBillAmount,
+                    };
                 }
 
                 // Case B: Installment (either "loanId:YYYY-MM" or loanId + period_key)
@@ -853,20 +865,31 @@ export const transactionService = {
                         .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
                     const debitMut = origMutations.find((m) => m.debit > 0);
                     if (billsGroup && debitMut) {
-                        const restoredBill: ScheduledBillEntry = {
-                            id: orig.referenceId,
-                            title: orig.description,
-                            amount: debitMut.debit,
-                            coa_id: debitMut.coaId,
-                            due_date: orig.journalDate,
-                            period_key: orig.periodKey,
-                        };
+                        const currentBills = billsGroup.meta.bills ?? [];
+                        const existingPartial = currentBills.find((b) => b.id === orig.referenceId);
+                        const updatedBills: ScheduledBillEntry[] = existingPartial
+                            ? currentBills.map((b) =>
+                                  b.id === orig.referenceId
+                                      ? { ...b, amount: b.amount + debitMut.debit }
+                                      : b,
+                              )
+                            : [
+                                  ...currentBills,
+                                  {
+                                      id: orig.referenceId,
+                                      title: orig.description,
+                                      amount: debitMut.debit,
+                                      coa_id: debitMut.coaId,
+                                      due_date: orig.journalDate,
+                                      period_key: orig.periodKey,
+                                  },
+                              ];
                         await tx
                             .update(accountingGroups)
                             .set({
                                 meta: {
                                     ...billsGroup.meta,
-                                    bills: [...(billsGroup.meta.bills ?? []), restoredBill],
+                                    bills: updatedBills,
                                 },
                                 modifiedOn: new Date(),
                             })

@@ -9,6 +9,7 @@ import {
     accountingLedgerMutations,
     users,
     type AccountType,
+    type BudgetScheduleMeta,
 } from "../../core/database/accounting-db";
 import { ACCOUNTING_GROUP_IDS } from "./constant";
 import { resolvePaydayCycle } from "./formula.service";
@@ -35,6 +36,7 @@ export interface CategoryBudgetItem {
     is_family_budget: boolean;
     adjustment_amount: number;
     adjustment_reasons: string[];
+    budget_schedule: BudgetScheduleMeta | null;
 }
 
 export const categoryService = {
@@ -222,6 +224,7 @@ export const categoryService = {
                     ...(adjReasonMap.get(c.id) ?? []),
                     ...children.flatMap((ch) => adjReasonMap.get(ch.id) ?? []),
                 ],
+                budget_schedule: c.budgetSchedule ?? null,
             };
         });
     },

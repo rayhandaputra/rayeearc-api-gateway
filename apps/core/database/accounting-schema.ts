@@ -119,6 +119,13 @@ export const accountingGroups = pgTable("accounting_groups", {
     modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
 });
 
+export interface BudgetScheduleMeta {
+    frequency_per_week?: number;
+    days?: string[];
+    per_occurrence_amount?: number;
+    note?: string;
+}
+
 export const accountingCoas = pgTable(
     "accounting_coas",
     {
@@ -133,6 +140,7 @@ export const accountingCoas = pgTable(
             onDelete: "set null",
         }),
         monthlyBudget: bigint("monthly_budget", { mode: "number" }).default(0).notNull(),
+        budgetSchedule: jsonb("budget_schedule").$type<BudgetScheduleMeta | null>(),
         colorHex: varchar("color_hex", { length: 16 }).default("#6B7280").notNull(),
         sortOrder: integer("sort_order").default(0).notNull(),
         familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
@@ -224,7 +232,15 @@ export type DraftStatus = "DRAFT" | "SAVING" | "SAVED" | "CANCELLED";
 export interface AiDraftPayload {
     draft_id: string;
     status: "DRAFT";
-    kind: "EXPENSE" | "INCOME" | "TRANSFER" | "PAY_BILL" | "PAY_ALLOWANCE";
+    kind:
+        | "EXPENSE"
+        | "INCOME"
+        | "TRANSFER"
+        | "PAY_BILL"
+        | "PAY_ALLOWANCE"
+        | "CREATE_ARREARS"
+        | "CREATE_BILL"
+        | "SET_BUDGET_SCHEDULE";
     kind_label: string;
     amount: number;
     jumlah_teks: string;
@@ -239,6 +255,12 @@ export interface AiDraftPayload {
     planned_transfer_id: string | null;
     transaction_date: string;
     note: string | null;
+    bill_title?: string | null;
+    due_date?: string | null;
+    gali_lobang_coa_id?: string | null;
+    gali_lobang_period_key?: string | null;
+    budget_schedule?: BudgetScheduleMeta | null;
+    remaining_after_pay?: number | null;
     expires_at: string;
 }
 

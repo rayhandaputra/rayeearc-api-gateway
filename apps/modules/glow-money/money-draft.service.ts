@@ -88,13 +88,19 @@ export const moneyDraftService = {
 
         const p = claimed.payload;
         try {
-            // Re-validate active COAs on save
-            const [account] = await accountingDb
-                .select({ id: accountingCoas.id, isActive: accountingCoas.isActive })
-                .from(accountingCoas)
-                .where(and(eq(accountingCoas.id, p.account_coa_id), eq(accountingCoas.isActive, true)));
-            if (!account) {
-                throw new BadRequestError("Rekening pada draf sudah tidak aktif");
+            const requiresAccountCoa =
+                p.kind !== "CREATE_ARREARS" &&
+                p.kind !== "CREATE_BILL" &&
+                p.kind !== "SET_BUDGET_SCHEDULE";
+
+            if (requiresAccountCoa) {
+                const [account] = await accountingDb
+                    .select({ id: accountingCoas.id, isActive: accountingCoas.isActive })
+                    .from(accountingCoas)
+                    .where(and(eq(accountingCoas.id, p.account_coa_id), eq(accountingCoas.isActive, true)));
+                if (!account) {
+                    throw new BadRequestError("Rekening pada draf sudah tidak aktif");
+                }
             }
             if (p.target_coa_id) {
                 const [target] = await accountingDb
@@ -148,6 +154,15 @@ export const moneyDraftService = {
                     paid_date: p.transaction_date,
                     description: p.note ?? undefined,
                     idempotency_key: `draft:${p.draft_id}`,
+                    created_by_user_id: userId,
+                    ...(p.gali_lobang_coa_id && p.gali_lobang_period_key
+                        ? {
+                              gali_lobang: {
+                                  source_coa_id: p.gali_lobang_coa_id,
+                                  target_period_key: p.gali_lobang_period_key,
+                              },
+                          }
+                        : {}),
                 });
             } else if (p.kind === "PAY_ALLOWANCE" && p.planned_transfer_id && p.period_key) {
                 txResult = await transactionService.executePlannedTransfer({
@@ -156,6 +171,34 @@ export const moneyDraftService = {
                     transfer_date: p.transaction_date,
                     idempotency_key: `draft:${p.draft_id}`,
                 });
+            } else if (p.kind === "CREATE_ARREARS") {
+                await transactionService.createBill({
+                    kind: "ARREARS",
+                    title: p.bill_title || p.category_name,
+                    amount: p.amount,
+                    coa_id: p.target_coa_id ?? undefined,
+                    holder_user_id: userId,
+                    due_date: p.due_date || p.transaction_date,
+                    note: p.note ?? undefined,
+                });
+            } else if (p.kind === "CREATE_BILL") {
+                await transactionService.createBill({
+                    kind: "RECURRING_BILL",
+                    title: p.bill_title || p.category_name,
+                    amount: p.amount,
+                    coa_id: p.target_coa_id ?? undefined,
+                    due_date: p.due_date || p.transaction_date,
+                    note: p.note ?? undefined,
+                });
+            } else if (p.kind === "SET_BUDGET_SCHEDULE" && p.target_coa_id) {
+                await accountingDb
+                    .update(accountingCoas)
+                    .set({
+                        monthlyBudget: p.amount,
+                        budgetSchedule: p.budget_schedule ?? null,
+                        modifiedOn: new Date(),
+                    })
+                    .where(eq(accountingCoas.id, p.target_coa_id));
             } else {
                 throw new BadRequestError("Jenis atau data draf tidak lengkap");
             }

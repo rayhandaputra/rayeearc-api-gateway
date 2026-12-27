@@ -17,6 +17,9 @@ const KIND_LABELS = {
     TRANSFER: "Pindah Uang",
     PAY_BILL: "Bayar Tagihan / Cicilan",
     PAY_ALLOWANCE: "Transfer Jatah / Nafkah",
+    CREATE_ARREARS: "Catat Dana Nunggak",
+    CREATE_BILL: "Catat Tagihan / Hutang",
+    SET_BUDGET_SCHEDULE: "Atur Jadwal Anggaran",
 } as const;
 
 function formatRp(amount: number): string {
@@ -320,6 +323,21 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
             let resolvedPaymentType = input.payment_type ?? null;
             let resolvedPeriodKey = input.period_key ?? input.transaction_date.slice(0, 7);
             let resolvedLabel = targetCoa?.name ?? "-";
+            let remainingAfterPay: number | null = null;
+            let enrichedNote = input.note?.trim() || "";
+
+            if (input.kind === "EXPENSE" && targetCoa) {
+                const [coaRow] = await accountingDb
+                    .select({ budgetSchedule: accountingCoas.budgetSchedule })
+                    .from(accountingCoas)
+                    .where(eq(accountingCoas.id, targetCoa.id));
+                const perOcc = coaRow?.budgetSchedule?.per_occurrence_amount ?? 0;
+                if (perOcc > 0 && input.amount < perOcc) {
+                    const saved = perOcc - input.amount;
+                    const savingNote = `Hemat ${formatRp(saved)} dari jatah ${formatRp(perOcc)} per pengisian`;
+                    enrichedNote = enrichedNote ? `${enrichedNote} · ${savingNote}` : savingNote;
+                }
+            }
 
             if (input.kind === "PAY_BILL") {
                 const dash = await dashboardService.getDashboard(
@@ -328,7 +346,7 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                     "month",
                     "family",
                     undefined,
-                    "FAM_RAYHAN",
+                    familyCode,
                 );
                 const unpaid = dash.active_bills_and_installments.filter((b) => !b.is_paid);
                 if (!resolvedBillId && input.bill_name) {
@@ -354,6 +372,11 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                         | "CC_ROLLOVER";
                     resolvedPeriodKey = matches[0]!.period_key;
                     resolvedLabel = matches[0]!.title;
+                    if (input.amount < matches[0]!.amount) {
+                        remainingAfterPay = matches[0]!.amount - input.amount;
+                        const partNote = `Bayar sebagian · Sisa tagihan menjadi ${formatRp(remainingAfterPay)}`;
+                        enrichedNote = enrichedNote ? `${enrichedNote} · ${partNote}` : partNote;
+                    }
                 } else if (!resolvedBillId) {
                     return {
                         ok: false,
@@ -380,7 +403,8 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                     period_key: resolvedPeriodKey,
                     planned_transfer_id: input.planned_transfer_id ?? null,
                     transaction_date: input.transaction_date,
-                    note: input.note?.trim() || null,
+                    note: enrichedNote || null,
+                    remaining_after_pay: remainingAfterPay,
                 },
                 familyCode,
                 userId,
@@ -390,6 +414,157 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                 ok: true,
                 draft: savedDraft,
             };
+        },
+    }),
+
+    createArrearsDraft: tool({
+        description:
+            "Buat draf Dana Nunggak (kewajiban dadakan di luar kas, tanpa langsung memotong saldo bank). Gunakan saat pengguna menyebut 'catat tunggakan' / 'nunggak', termasuk jika menyebut sementara pinjam dari anggaran tertentu (mis. budget bensin).",
+        inputSchema: z.object({
+            title: z.string().min(1).max(200),
+            amount: z.number().int().positive(),
+            category_name: z.string().optional(),
+            gali_lobang_category_name: z.string().optional(),
+            transaction_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+            note: z.string().max(240).optional(),
+        }),
+        execute: async (input) => {
+            let expenseCoaId: string | null = null;
+            if (input.category_name) {
+                const m = await matchCoaByNameOrId(input.category_name, undefined, ["EXPENSE"]);
+                if (m.ok) expenseCoaId = m.coa.id;
+            }
+            let galiLabel = "";
+            if (input.gali_lobang_category_name) {
+                const g = await matchCoaByNameOrId(input.gali_lobang_category_name, undefined, ["EXPENSE"]);
+                if (g.ok) galiLabel = `Sementara dari budget ${g.coa.name}`;
+            }
+            const combinedNote = [galiLabel, input.note?.trim()].filter(Boolean).join(" · ");
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "CREATE_ARREARS",
+                    kind_label: KIND_LABELS.CREATE_ARREARS,
+                    amount: input.amount,
+                    jumlah_teks: formatRp(input.amount),
+                    discount_amount: 0,
+                    account_coa_id: "",
+                    account_name: "Belum dibayar (Nunggak)",
+                    target_coa_id: expenseCoaId,
+                    category_name: input.title,
+                    bill_title: input.title,
+                    bill_or_installment_id: null,
+                    payment_type: null,
+                    period_key: input.transaction_date.slice(0, 7),
+                    planned_transfer_id: null,
+                    transaction_date: input.transaction_date,
+                    due_date: input.transaction_date,
+                    note: combinedNote || null,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    createBillDraft: tool({
+        description:
+            "Buat draf tagihan atau hutang baru (mis. SPayLater 1 bulan). Tidak menulis ke database sebelum pengguna menekan Simpan.",
+        inputSchema: z.object({
+            title: z.string().min(1).max(200),
+            amount: z.number().int().positive(),
+            due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+            category_name: z.string().optional(),
+            note: z.string().max(240).optional(),
+        }),
+        execute: async (input) => {
+            let expenseCoaId: string | null = null;
+            if (input.category_name) {
+                const m = await matchCoaByNameOrId(input.category_name, undefined, ["EXPENSE"]);
+                if (m.ok) expenseCoaId = m.coa.id;
+            }
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "CREATE_BILL",
+                    kind_label: KIND_LABELS.CREATE_BILL,
+                    amount: input.amount,
+                    jumlah_teks: formatRp(input.amount),
+                    discount_amount: 0,
+                    account_coa_id: "",
+                    account_name: `Jatuh tempo ${input.due_date}`,
+                    target_coa_id: expenseCoaId,
+                    category_name: input.title,
+                    bill_title: input.title,
+                    bill_or_installment_id: null,
+                    payment_type: null,
+                    period_key: input.due_date.slice(0, 7),
+                    planned_transfer_id: null,
+                    transaction_date: input.due_date,
+                    due_date: input.due_date,
+                    note: input.note?.trim() || null,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    createBudgetScheduleDraft: tool({
+        description:
+            "Buat draf pengaturan anggaran bulanan beserta jadwal rutin per minggu (mis. Bensin 400rb/bulan, 2x seminggu Minggu malam & Rabu malam @ Rp 50rb).",
+        inputSchema: z.object({
+            category_name: z.string().min(1),
+            monthly_budget: z.number().int().positive(),
+            frequency_per_week: z.number().int().min(1).max(14).optional(),
+            days: z.array(z.string()).optional(),
+            per_occurrence_amount: z.number().int().positive().optional(),
+            note: z.string().max(240).optional(),
+        }),
+        execute: async (input) => {
+            const catMatch = await matchCoaByNameOrId(input.category_name, undefined, ["EXPENSE"]);
+            if (!catMatch.ok) return catMatch;
+            const daysText = input.days?.length ? input.days.join(", ") : "";
+            const freqText = input.frequency_per_week ? `${input.frequency_per_week}x/minggu` : "";
+            const perOccText = input.per_occurrence_amount
+                ? `@ ${formatRp(input.per_occurrence_amount)}`
+                : "";
+            const schedSummary = [freqText, daysText, perOccText].filter(Boolean).join(" · ");
+
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "SET_BUDGET_SCHEDULE",
+                    kind_label: KIND_LABELS.SET_BUDGET_SCHEDULE,
+                    amount: input.monthly_budget,
+                    jumlah_teks: formatRp(input.monthly_budget),
+                    discount_amount: 0,
+                    account_coa_id: "",
+                    account_name: schedSummary || "Jadwal Anggaran",
+                    target_coa_id: catMatch.coa.id,
+                    category_name: catMatch.coa.name,
+                    bill_or_installment_id: null,
+                    payment_type: null,
+                    period_key: new Date().toISOString().slice(0, 7),
+                    planned_transfer_id: null,
+                    transaction_date: new Date().toISOString().slice(0, 10),
+                    budget_schedule: {
+                        frequency_per_week: input.frequency_per_week,
+                        days: input.days,
+                        per_occurrence_amount: input.per_occurrence_amount,
+                        note: input.note?.trim() || undefined,
+                    },
+                    note: schedSummary || input.note?.trim() || null,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
         },
     }),
 
