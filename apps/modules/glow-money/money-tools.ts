@@ -4,6 +4,7 @@ import { ulid } from "ulid";
 import { z } from "zod";
 import { accountingCoas, accountingDb } from "../../core/database/accounting-db";
 import { categoryService } from "./category.service";
+import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
 import { moneyDraftService } from "./money-draft.service";
 import { salaryService } from "./salary.service";
@@ -19,7 +20,16 @@ const KIND_LABELS = {
     PAY_ALLOWANCE: "Transfer Jatah / Nafkah",
     CREATE_ARREARS: "Catat Dana Nunggak",
     CREATE_BILL: "Catat Tagihan / Hutang",
+    CREATE_INSTALLMENT: "Tambah Cicilan Multi-Bulan",
+    UPDATE_BILL: "Ubah Tagihan / Cicilan",
+    DELETE_BILL: "Hapus Tagihan / Cicilan",
+    CREATE_CATEGORY: "Tambah Kategori Anggaran",
+    UPDATE_CATEGORY: "Ubah Kategori Anggaran",
+    DELETE_CATEGORY: "Hapus Kategori Anggaran",
     SET_BUDGET_SCHEDULE: "Atur Jadwal Anggaran",
+    BORROW_SAVINGS: "Pinjam dari Tabungan",
+    CC_ROLLOVER: "Rollover Kartu Kredit",
+    UPSERT_SALARY_SCHEDULE: "Atur Jadwal Gaji",
 } as const;
 
 function formatRp(amount: number): string {
@@ -281,6 +291,8 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
             planned_transfer_id: z.string().min(1).optional(),
             transaction_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
             note: z.string().max(240).optional(),
+            gali_lobang_category_name: z.string().min(1).optional(),
+            gali_lobang_target_period: z.string().regex(/^\d{4}-\d{2}$/).optional(),
         }),
         execute: async (input) => {
             if (input.discount_amount > input.amount) {
@@ -385,6 +397,21 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                 }
             }
 
+            let galiLobangCoaId: string | null = null;
+            let galiLobangPeriodKey: string | null = null;
+            if (input.kind === "PAY_BILL" && input.gali_lobang_category_name) {
+                const gMatch = await matchCoaByNameOrId(
+                    input.gali_lobang_category_name,
+                    undefined,
+                    ["EXPENSE"],
+                );
+                if (!gMatch.ok) return gMatch;
+                galiLobangCoaId = gMatch.coa.id;
+                galiLobangPeriodKey = input.gali_lobang_target_period ?? resolvedPeriodKey;
+                const glNote = `Gali Lobang potong jatah ${gMatch.coa.name} (${galiLobangPeriodKey})`;
+                enrichedNote = enrichedNote ? `${enrichedNote} · ${glNote}` : glNote;
+            }
+
             const savedDraft = await moneyDraftService.createDraft(
                 {
                     draft_id: `drf_${ulid()}`,
@@ -405,6 +432,8 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                     transaction_date: input.transaction_date,
                     note: enrichedNote || null,
                     remaining_after_pay: remainingAfterPay,
+                    gali_lobang_coa_id: galiLobangCoaId,
+                    gali_lobang_period_key: galiLobangPeriodKey,
                 },
                 familyCode,
                 userId,
@@ -427,6 +456,8 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
             gali_lobang_category_name: z.string().optional(),
             transaction_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
             note: z.string().max(240).optional(),
+            gali_lobang_category_name: z.string().min(1).optional(),
+            gali_lobang_target_period: z.string().regex(/^\d{4}-\d{2}$/).optional(),
         }),
         execute: async (input) => {
             let expenseCoaId: string | null = null;
@@ -560,6 +591,508 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                         note: input.note?.trim() || undefined,
                     },
                     note: schedSummary || input.note?.trim() || null,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    getHotMoneySummary: tool({
+        description:
+            "Ambil ringkasan Kartu Kredit (Uang Panas): total limit, utang terpakai, sisa limit, dan tanggal jatuh tempo.",
+        inputSchema: z.object({}),
+        execute: async () => {
+            const hm = await creditCardService.getHotMoneySummary();
+            return {
+                total_limit_teks: formatRp(hm.total_limit),
+                terpakai_teks: formatRp(hm.used_balance),
+                sisa_limit_teks: formatRp(hm.available_limit),
+                jatuh_tempo_berikutnya: hm.next_due_date,
+                catatan:
+                    "Utang kartu kredit yang belum lunas mengurangi Uang Bebas. Sisa limit bukan uang tunai.",
+            };
+        },
+    }),
+
+    getRecentTransactions: tool({
+        description:
+            "Ambil riwayat transaksi terbaru pada siklus berjalan untuk dicek pengguna.",
+        inputSchema: z.object({
+            limit: z.number().int().min(1).max(30).default(10),
+            year: z.number().int().optional(),
+            month: z.number().int().min(1).max(12).optional(),
+        }),
+        execute: async ({ limit, year, month }) => {
+            const dash = await dashboardService.getDashboard(
+                year,
+                month,
+                "month",
+                "family",
+                undefined,
+                familyCode,
+            );
+            return dash.recent_transactions.slice(0, limit).map((t) => ({
+                tanggal: t.date,
+                kategori: t.category_name,
+                nominal_teks: formatRp(t.amount),
+                catatan: t.description,
+                pencatat: t.recorded_by ?? "-",
+            }));
+        },
+    }),
+
+    createInstallmentDraft: tool({
+        description:
+            "Buat draf cicilan multi-bulan / split cicilan (mis. split sisa SPayLater Rp 200rb jadi 3 bulan). Tidak menulis ke database sebelum pengguna menekan Simpan.",
+        inputSchema: z.object({
+            title: z.string().min(1).max(200),
+            total_amount: z.number().int().positive(),
+            tenor: z.number().int().min(2).max(60),
+            start_period: z.string().regex(/^\d{4}-\d{2}$/),
+            due_day: z.number().int().min(1).max(28).default(28),
+            principal_per_month: z.number().int().min(0).optional(),
+            interest_per_month: z.number().int().min(0).optional(),
+            category_name: z.string().optional(),
+            note: z.string().max(240).optional(),
+        }),
+        execute: async (input) => {
+            let coaId: string | null = null;
+            if (input.category_name) {
+                const m = await matchCoaByNameOrId(input.category_name, undefined, ["EXPENSE"]);
+                if (m.ok) coaId = m.coa.id;
+            }
+            const perMonth = Math.ceil(input.total_amount / input.tenor);
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "CREATE_INSTALLMENT",
+                    kind_label: KIND_LABELS.CREATE_INSTALLMENT,
+                    amount: input.total_amount,
+                    jumlah_teks: formatRp(input.total_amount),
+                    discount_amount: 0,
+                    account_coa_id: "",
+                    account_name: `${input.tenor} bulan (~${formatRp(perMonth)}/bln)`,
+                    target_coa_id: coaId,
+                    category_name: input.title,
+                    bill_title: input.title,
+                    bill_or_installment_id: null,
+                    payment_type: null,
+                    period_key: input.start_period,
+                    planned_transfer_id: null,
+                    transaction_date: `${input.start_period}-${String(input.due_day).padStart(2, "0")}`,
+                    tenor: input.tenor,
+                    due_day: input.due_day,
+                    principal_per_month: input.principal_per_month ?? null,
+                    interest_per_month: input.interest_per_month ?? null,
+                    note: input.note?.trim() || `Mulai ${input.start_period} · ${input.tenor}x cicilan`,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    createUpdateBillDraft: tool({
+        description:
+            "Buat draf perubahan tagihan atau cicilan yang sudah ada (ubah nama, nominal, jatuh tempo, pokok/bunga).",
+        inputSchema: z.object({
+            bill_name: z.string().min(1),
+            new_title: z.string().min(1).max(200).optional(),
+            new_amount: z.number().int().positive().optional(),
+            new_due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+            due_day: z.number().int().min(1).max(28).optional(),
+            principal_per_month: z.number().int().min(0).optional(),
+            interest_per_month: z.number().int().min(0).optional(),
+        }),
+        execute: async (input) => {
+            const dash = await dashboardService.getDashboard(
+                undefined,
+                undefined,
+                "month",
+                "family",
+                undefined,
+                familyCode,
+            );
+            const q = input.bill_name.trim().toLowerCase();
+            const matches = dash.active_bills_and_installments.filter((b) =>
+                b.title.toLowerCase().includes(q),
+            );
+            if (matches.length === 0) {
+                return { ok: false, error: `Tagihan "${input.bill_name}" tidak ditemukan di siklus aktif.` };
+            }
+            if (matches.length > 1) {
+                return {
+                    ok: false,
+                    error: `Ada beberapa tagihan cocok: ${matches.map((m) => m.title).join(", ")}.`,
+                };
+            }
+            const target = matches[0]!;
+            const nextAmt = input.new_amount ?? target.amount;
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "UPDATE_BILL",
+                    kind_label: KIND_LABELS.UPDATE_BILL,
+                    amount: nextAmt,
+                    jumlah_teks: formatRp(nextAmt),
+                    discount_amount: 0,
+                    account_coa_id: "",
+                    account_name: target.title,
+                    target_coa_id: null,
+                    category_name: input.new_title ?? target.title,
+                    patch_title: input.new_title ?? null,
+                    bill_or_installment_id: target.id,
+                    payment_type: null,
+                    period_key: target.period_key,
+                    planned_transfer_id: null,
+                    transaction_date: input.new_due_date ?? target.due_date,
+                    due_date: input.new_due_date ?? null,
+                    due_day: input.due_day ?? null,
+                    principal_per_month: input.principal_per_month ?? null,
+                    interest_per_month: input.interest_per_month ?? null,
+                    note: `Ubah dari "${target.title}" (${formatRp(target.amount)})`,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    createDeleteBillDraft: tool({
+        description:
+            "Buat draf penghapusan tagihan atau cicilan (eksekusi hanya setelah pengguna menekan Simpan).",
+        inputSchema: z.object({
+            bill_name: z.string().min(1),
+        }),
+        execute: async (input) => {
+            const dash = await dashboardService.getDashboard(
+                undefined,
+                undefined,
+                "month",
+                "family",
+                undefined,
+                familyCode,
+            );
+            const q = input.bill_name.trim().toLowerCase();
+            const matches = dash.active_bills_and_installments.filter((b) =>
+                b.title.toLowerCase().includes(q),
+            );
+            if (matches.length === 0) {
+                return { ok: false, error: `Tagihan "${input.bill_name}" tidak ditemukan di siklus aktif.` };
+            }
+            if (matches.length > 1) {
+                return {
+                    ok: false,
+                    error: `Ada beberapa tagihan cocok: ${matches.map((m) => m.title).join(", ")}.`,
+                };
+            }
+            const target = matches[0]!;
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "DELETE_BILL",
+                    kind_label: KIND_LABELS.DELETE_BILL,
+                    amount: target.amount,
+                    jumlah_teks: formatRp(target.amount),
+                    discount_amount: 0,
+                    account_coa_id: "",
+                    account_name: "Akan dihapus dari daftar tagihan",
+                    target_coa_id: null,
+                    category_name: target.title,
+                    bill_or_installment_id: target.id,
+                    payment_type: null,
+                    period_key: target.period_key,
+                    planned_transfer_id: null,
+                    transaction_date: target.due_date,
+                    note: `Hapus "${target.title}" (${formatRp(target.amount)})`,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    createCategoryDraft: tool({
+        description:
+            "Buat draf kategori atau anggaran bulanan BARU (mis. 'tambahkan anggaran baru Kopi 150rb/bulan').",
+        inputSchema: z.object({
+            name: z.string().min(1).max(120),
+            monthly_budget: z.number().int().min(0).default(0),
+            type: z.enum(["EXPENSE", "INCOME", "ASSET"]).default("EXPENSE"),
+            parent_category_name: z.string().optional(),
+            is_family_budget: z.boolean().default(false),
+            note: z.string().max(240).optional(),
+        }),
+        execute: async (input) => {
+            let parentId: string | null = null;
+            let parentName = "Kategori Utama";
+            if (input.parent_category_name) {
+                const pMatch = await matchCoaByNameOrId(
+                    input.parent_category_name,
+                    undefined,
+                    [input.type],
+                );
+                if (!pMatch.ok) return pMatch;
+                parentId = pMatch.coa.id;
+                parentName = pMatch.coa.name;
+            }
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "CREATE_CATEGORY",
+                    kind_label: KIND_LABELS.CREATE_CATEGORY,
+                    amount: input.monthly_budget,
+                    jumlah_teks: formatRp(input.monthly_budget),
+                    discount_amount: 0,
+                    account_coa_id: "",
+                    account_name: `Induk: ${parentName}`,
+                    target_coa_id: null,
+                    parent_coa_id: parentId,
+                    category_type: input.type,
+                    category_name: input.name.trim(),
+                    is_family_budget: input.is_family_budget,
+                    bill_or_installment_id: null,
+                    payment_type: null,
+                    period_key: new Date().toISOString().slice(0, 7),
+                    planned_transfer_id: null,
+                    transaction_date: new Date().toISOString().slice(0, 10),
+                    note:
+                        input.note?.trim() ||
+                        `${input.type} · ${input.is_family_budget ? "Pos Bersama" : "Pribadi"}`,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    createUpdateCategoryDraft: tool({
+        description:
+            "Buat draf perubahan kategori anggaran yang sudah ada (ubah nama, nominal bulanan, induk, atau pos Bersama).",
+        inputSchema: z.object({
+            category_name: z.string().min(1),
+            new_name: z.string().min(1).max(120).optional(),
+            new_monthly_budget: z.number().int().min(0).optional(),
+            parent_category_name: z.string().optional(),
+            is_family_budget: z.boolean().optional(),
+        }),
+        execute: async (input) => {
+            const cMatch = await matchCoaByNameOrId(input.category_name, undefined, [
+                "EXPENSE",
+                "INCOME",
+                "ASSET",
+            ]);
+            if (!cMatch.ok) return cMatch;
+            let parentId: string | undefined;
+            if (input.parent_category_name) {
+                const pMatch = await matchCoaByNameOrId(
+                    input.parent_category_name,
+                    undefined,
+                    ["EXPENSE", "INCOME", "ASSET"],
+                );
+                if (!pMatch.ok) return pMatch;
+                parentId = pMatch.coa.id;
+            }
+            const amt = input.new_monthly_budget ?? 0;
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "UPDATE_CATEGORY",
+                    kind_label: KIND_LABELS.UPDATE_CATEGORY,
+                    amount: amt,
+                    jumlah_teks: amt > 0 ? formatRp(amt) : "Tidak diubah",
+                    discount_amount: 0,
+                    account_coa_id: "",
+                    account_name: cMatch.coa.name,
+                    target_coa_id: cMatch.coa.id,
+                    parent_coa_id: parentId,
+                    category_name: input.new_name?.trim() || cMatch.coa.name,
+                    patch_title: input.new_name?.trim() || null,
+                    is_family_budget: input.is_family_budget,
+                    bill_or_installment_id: null,
+                    payment_type: null,
+                    period_key: new Date().toISOString().slice(0, 7),
+                    planned_transfer_id: null,
+                    transaction_date: new Date().toISOString().slice(0, 10),
+                    note: `Ubah kategori "${cMatch.coa.name}"`,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    createDeleteCategoryDraft: tool({
+        description:
+            "Buat draf penghapusan / penonaktifan kategori anggaran (eksekusi hanya setelah pengguna menekan Simpan).",
+        inputSchema: z.object({
+            category_name: z.string().min(1),
+        }),
+        execute: async (input) => {
+            const cMatch = await matchCoaByNameOrId(input.category_name, undefined, [
+                "EXPENSE",
+                "INCOME",
+                "ASSET",
+            ]);
+            if (!cMatch.ok) return cMatch;
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "DELETE_CATEGORY",
+                    kind_label: KIND_LABELS.DELETE_CATEGORY,
+                    amount: 0,
+                    jumlah_teks: "-",
+                    discount_amount: 0,
+                    account_coa_id: "",
+                    account_name: "Akan dinonaktifkan",
+                    target_coa_id: cMatch.coa.id,
+                    category_name: cMatch.coa.name,
+                    bill_or_installment_id: null,
+                    payment_type: null,
+                    period_key: new Date().toISOString().slice(0, 7),
+                    planned_transfer_id: null,
+                    transaction_date: new Date().toISOString().slice(0, 10),
+                    note: `Nonaktifkan kategori "${cMatch.coa.name}"`,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    createBorrowSavingsDraft: tool({
+        description:
+            "Buat draf pinjam dari Tabungan Keluarga (bukan hutang luar) beserta tenor cicilan pengembalian.",
+        inputSchema: z.object({
+            title: z.string().min(1).max(200),
+            amount: z.number().int().positive(),
+            tenor: z.number().int().min(1).max(60).default(3),
+            target_account_name: z.string().min(1),
+            loan_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        }),
+        execute: async (input) => {
+            const accMatch = await matchCoaByNameOrId(
+                input.target_account_name,
+                undefined,
+                ["ASSET"],
+            );
+            if (!accMatch.ok) return accMatch;
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "BORROW_SAVINGS",
+                    kind_label: KIND_LABELS.BORROW_SAVINGS,
+                    amount: input.amount,
+                    jumlah_teks: formatRp(input.amount),
+                    discount_amount: 0,
+                    account_coa_id: accMatch.coa.id,
+                    account_name: `Tabungan → ${accMatch.coa.name}`,
+                    target_coa_id: null,
+                    category_name: input.title,
+                    bill_title: input.title,
+                    tenor: input.tenor,
+                    bill_or_installment_id: null,
+                    payment_type: null,
+                    period_key: input.loan_date.slice(0, 7),
+                    planned_transfer_id: null,
+                    transaction_date: input.loan_date,
+                    note: `Cicilan kembali ${input.tenor} bulan (~${formatRp(Math.ceil(input.amount / input.tenor))}/bln)`,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    createCreditCardRolloverDraft: tool({
+        description:
+            "Buat draf rollover / pemakaian Kartu Kredit (Uang Panas) ke rekening tujuan dengan biaya admin.",
+        inputSchema: z.object({
+            principal_amount: z.number().int().positive(),
+            fee_amount: z.number().int().min(0).default(0),
+            fee_paid_from: z.enum(["LIMIT", "BANK"]).default("LIMIT"),
+            wallet_name: z.string().min(1),
+            rollover_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+            note: z.string().max(240).optional(),
+        }),
+        execute: async (input) => {
+            const accMatch = await matchCoaByNameOrId(input.wallet_name, undefined, ["ASSET"]);
+            if (!accMatch.ok) return accMatch;
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "CC_ROLLOVER",
+                    kind_label: KIND_LABELS.CC_ROLLOVER,
+                    amount: input.principal_amount,
+                    jumlah_teks: formatRp(input.principal_amount),
+                    discount_amount: 0,
+                    account_coa_id: accMatch.coa.id,
+                    account_name: `CC → ${accMatch.coa.name}`,
+                    target_coa_id: null,
+                    category_name: "Rollover Kartu Kredit",
+                    fee_amount: input.fee_amount,
+                    fee_paid_from: input.fee_paid_from,
+                    bill_or_installment_id: null,
+                    payment_type: null,
+                    period_key: input.rollover_date.slice(0, 7),
+                    planned_transfer_id: null,
+                    transaction_date: input.rollover_date,
+                    note:
+                        input.note?.trim() ||
+                        `Fee ${formatRp(input.fee_amount)} dari ${input.fee_paid_from}`,
+                },
+                familyCode,
+                userId,
+            );
+            return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    createSalaryScheduleDraft: tool({
+        description:
+            "Buat draf pengaturan jadwal nominal gaji bulanan mulai periode YYYY-MM tertentu.",
+        inputSchema: z.object({
+            effective_from: z.string().regex(/^\d{4}-\d{2}$/),
+            amount: z.number().int().positive(),
+        }),
+        execute: async (input) => {
+            const savedDraft = await moneyDraftService.createDraft(
+                {
+                    draft_id: `drf_${ulid()}`,
+                    status: "DRAFT",
+                    kind: "UPSERT_SALARY_SCHEDULE",
+                    kind_label: KIND_LABELS.UPSERT_SALARY_SCHEDULE,
+                    amount: input.amount,
+                    jumlah_teks: formatRp(input.amount),
+                    discount_amount: 0,
+                    account_coa_id: "",
+                    account_name: `Berlaku mulai ${input.effective_from}`,
+                    target_coa_id: null,
+                    category_name: "Jadwal Gaji Tetap",
+                    effective_from: input.effective_from,
+                    bill_or_installment_id: null,
+                    payment_type: null,
+                    period_key: input.effective_from,
+                    planned_transfer_id: null,
+                    transaction_date: `${input.effective_from}-28`,
+                    note: `Nominal gaji proyeksi mulai siklus ${input.effective_from}`,
                 },
                 familyCode,
                 userId,

@@ -6,6 +6,10 @@ import {
     accountingDb,
     type AiDraftPayload,
 } from "../../core/database/accounting-db";
+import { categoryService } from "./category.service";
+import { creditCardService } from "./credit-card.service";
+import { debtService } from "./debt.service";
+import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
 
 const DRAFT_TTL_MS = 15 * 60 * 1000; // 15 minutes
@@ -89,9 +93,19 @@ export const moneyDraftService = {
         const p = claimed.payload;
         try {
             const requiresAccountCoa =
-                p.kind !== "CREATE_ARREARS" &&
-                p.kind !== "CREATE_BILL" &&
-                p.kind !== "SET_BUDGET_SCHEDULE";
+                p.kind === "EXPENSE" ||
+                p.kind === "INCOME" ||
+                p.kind === "TRANSFER" ||
+                p.kind === "PAY_BILL" ||
+                p.kind === "PAY_ALLOWANCE" ||
+                p.kind === "BORROW_SAVINGS" ||
+                p.kind === "CC_ROLLOVER";
+
+            const requiresPositiveAmount =
+                p.kind !== "DELETE_BILL" &&
+                p.kind !== "DELETE_CATEGORY" &&
+                p.kind !== "UPDATE_BILL" &&
+                p.kind !== "UPDATE_CATEGORY";
 
             if (requiresAccountCoa) {
                 const [account] = await accountingDb
@@ -113,7 +127,7 @@ export const moneyDraftService = {
                     throw new BadRequestError("Kategori atau tujuan pada draf sudah tidak aktif");
                 }
             }
-            if (p.amount <= 0) {
+            if (requiresPositiveAmount && p.amount <= 0) {
                 throw new BadRequestError("Nominal draf tidak valid");
             }
 
@@ -199,6 +213,74 @@ export const moneyDraftService = {
                         modifiedOn: new Date(),
                     })
                     .where(eq(accountingCoas.id, p.target_coa_id));
+            } else if (p.kind === "CREATE_INSTALLMENT") {
+                await transactionService.createBill({
+                    kind: "INSTALLMENT",
+                    title: p.bill_title || p.category_name,
+                    input_mode: p.tenor && p.amount ? "TOTAL" : "PER_MONTH",
+                    total_amount: p.amount,
+                    remaining_months: p.tenor ?? 3,
+                    principal_per_month: p.principal_per_month ?? undefined,
+                    interest_per_month: p.interest_per_month ?? undefined,
+                    start_period: p.period_key ?? p.transaction_date.slice(0, 7),
+                    due_day: p.due_day ?? 28,
+                    coa_id: p.target_coa_id ?? undefined,
+                });
+            } else if (p.kind === "UPDATE_BILL" && p.bill_or_installment_id) {
+                await transactionService.updateBillOrInstallment(p.bill_or_installment_id, {
+                    ...(p.patch_title ? { title: p.patch_title } : {}),
+                    ...(p.amount > 0 ? { amount: p.amount } : {}),
+                    ...(p.due_date ? { due_date: p.due_date } : {}),
+                    ...(p.due_day != null ? { due_day: p.due_day } : {}),
+                    ...(p.principal_per_month != null ? { principal_per_month: p.principal_per_month } : {}),
+                    ...(p.interest_per_month != null ? { interest_per_month: p.interest_per_month } : {}),
+                });
+            } else if (p.kind === "DELETE_BILL" && p.bill_or_installment_id) {
+                await transactionService.deleteBillOrInstallment(p.bill_or_installment_id);
+            } else if (p.kind === "CREATE_CATEGORY") {
+                await categoryService.createCategory({
+                    name: p.category_name,
+                    type: p.category_type ?? "EXPENSE",
+                    parent_id: p.parent_coa_id ?? null,
+                    monthly_budget: p.amount,
+                    color_hex: "#9A3412",
+                    sort_order: 99,
+                    fund_holder_user_id: p.fund_holder_user_id ?? null,
+                    is_family_budget: p.is_family_budget ?? false,
+                });
+            } else if (p.kind === "UPDATE_CATEGORY" && p.target_coa_id) {
+                await categoryService.updateCategory(p.target_coa_id, {
+                    ...(p.patch_title ? { name: p.patch_title } : {}),
+                    ...(p.amount > 0 ? { monthly_budget: p.amount } : {}),
+                    ...(p.parent_coa_id !== undefined ? { parent_id: p.parent_coa_id } : {}),
+                    ...(p.fund_holder_user_id !== undefined
+                        ? { fund_holder_user_id: p.fund_holder_user_id }
+                        : {}),
+                    ...(p.is_family_budget !== undefined
+                        ? { is_family_budget: p.is_family_budget }
+                        : {}),
+                });
+            } else if (p.kind === "DELETE_CATEGORY" && p.target_coa_id) {
+                await categoryService.deleteCategory(p.target_coa_id);
+            } else if (p.kind === "BORROW_SAVINGS") {
+                txResult = await debtService.borrowFromSavings({
+                    title: p.bill_title || p.note || "Pinjam Tabungan",
+                    amount: p.amount,
+                    tenor: p.tenor ?? 3,
+                    loan_date: p.transaction_date,
+                    target_coa_id: p.account_coa_id,
+                });
+            } else if (p.kind === "CC_ROLLOVER") {
+                txResult = await creditCardService.executeRollover({
+                    principal_amount: p.amount,
+                    fee_amount: p.fee_amount ?? 0,
+                    fee_paid_from: p.fee_paid_from ?? "LIMIT",
+                    wallet_coa_id: p.account_coa_id,
+                    rollover_date: p.transaction_date,
+                    note: p.note ?? undefined,
+                });
+            } else if (p.kind === "UPSERT_SALARY_SCHEDULE" && p.effective_from) {
+                await salaryService.upsertSchedule(p.effective_from, p.amount);
             } else {
                 throw new BadRequestError("Jenis atau data draf tidak lengkap");
             }

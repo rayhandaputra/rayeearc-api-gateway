@@ -240,7 +240,16 @@ export interface AiDraftPayload {
         | "PAY_ALLOWANCE"
         | "CREATE_ARREARS"
         | "CREATE_BILL"
-        | "SET_BUDGET_SCHEDULE";
+        | "CREATE_INSTALLMENT"
+        | "UPDATE_BILL"
+        | "DELETE_BILL"
+        | "CREATE_CATEGORY"
+        | "UPDATE_CATEGORY"
+        | "DELETE_CATEGORY"
+        | "SET_BUDGET_SCHEDULE"
+        | "BORROW_SAVINGS"
+        | "CC_ROLLOVER"
+        | "UPSERT_SALARY_SCHEDULE";
     kind_label: string;
     amount: number;
     jumlah_teks: string;
@@ -261,6 +270,18 @@ export interface AiDraftPayload {
     gali_lobang_period_key?: string | null;
     budget_schedule?: BudgetScheduleMeta | null;
     remaining_after_pay?: number | null;
+    tenor?: number | null;
+    principal_per_month?: number | null;
+    interest_per_month?: number | null;
+    due_day?: number | null;
+    parent_coa_id?: string | null;
+    category_type?: "EXPENSE" | "INCOME" | "ASSET" | null;
+    fee_amount?: number | null;
+    fee_paid_from?: "LIMIT" | "BANK" | null;
+    effective_from?: string | null;
+    patch_title?: string | null;
+    fund_holder_user_id?: string | null;
+    is_family_budget?: boolean | null;
     expires_at: string;
 }
 
