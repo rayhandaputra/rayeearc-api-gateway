@@ -525,7 +525,12 @@ export const transactionService = {
                     const payAmount = input.amount ?? bill.amount;
                     const periodKey = input.period_key ?? bill.period_key;
                     const desc = input.description?.trim() || bill.title;
-                    const idemKey = input.idempotency_key || `pay:${bill.id}:${periodKey}`;
+                    const isPartial = payAmount < bill.amount;
+                    const idemKey =
+                        input.idempotency_key ||
+                        (isPartial
+                            ? `pay:${bill.id}:${periodKey}:p:${ulid()}`
+                            : `pay:${bill.id}:${periodKey}`);
 
                     let journalId: string;
                     if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
@@ -595,11 +600,23 @@ export const transactionService = {
                         });
                     }
 
+                    const originalAmount = bill.original_amount ?? bill.amount;
+                    const prevPaidAmount =
+                        bill.paid_amount ?? Math.max(0, originalAmount - bill.amount);
+                    const nextPaidAmount = prevPaidAmount + payAmount;
                     const remainingBillAmount = Math.max(0, bill.amount - payAmount);
+                    const overpaidAmount = Math.max(0, nextPaidAmount - originalAmount);
                     const nextBills =
                         remainingBillAmount > 0
                             ? bills.map((b) =>
-                                  b.id === bill.id ? { ...b, amount: remainingBillAmount } : b,
+                                  b.id === bill.id
+                                      ? {
+                                            ...b,
+                                            amount: remainingBillAmount,
+                                            original_amount: originalAmount,
+                                            paid_amount: nextPaidAmount,
+                                        }
+                                      : b,
                               )
                             : bills.filter((b) => b.id !== bill.id);
 
@@ -613,8 +630,16 @@ export const transactionService = {
 
                     return {
                         journal_id: journalId,
-                        status: remainingBillAmount > 0 ? ("PARTIAL" as const) : ("PAID" as const),
+                        status:
+                            remainingBillAmount > 0
+                                ? ("PARTIAL" as const)
+                                : overpaidAmount > 0
+                                  ? ("OVERPAID" as const)
+                                  : ("PAID" as const),
                         remaining_amount: remainingBillAmount,
+                        paid_amount: nextPaidAmount,
+                        original_amount: originalAmount,
+                        overpaid_amount: overpaidAmount,
                     };
                 }
 
@@ -870,7 +895,17 @@ export const transactionService = {
                         const updatedBills: ScheduledBillEntry[] = existingPartial
                             ? currentBills.map((b) =>
                                   b.id === orig.referenceId
-                                      ? { ...b, amount: b.amount + debitMut.debit }
+                                      ? {
+                                            ...b,
+                                            amount: b.amount + debitMut.debit,
+                                            paid_amount: Math.max(
+                                                0,
+                                                (b.paid_amount ?? debitMut.debit) - debitMut.debit,
+                                            ),
+                                            original_amount:
+                                                b.original_amount ??
+                                                b.amount + (b.paid_amount ?? 0),
+                                        }
                                       : b,
                               )
                             : [
@@ -879,6 +914,8 @@ export const transactionService = {
                                       id: orig.referenceId,
                                       title: orig.description,
                                       amount: debitMut.debit,
+                                      original_amount: debitMut.debit,
+                                      paid_amount: 0,
                                       coa_id: debitMut.coaId,
                                       due_date: orig.journalDate,
                                       period_key: orig.periodKey,

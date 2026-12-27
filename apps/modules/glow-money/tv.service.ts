@@ -97,8 +97,14 @@ export const tvService = {
                 ? (memberLabelById.get(executorUserId) ?? "Anggota")
                 : "Keluarga";
             if (!plan) {
+                const origAmt = b.original_amount ?? billEntry?.original_amount ?? b.amount;
+                const paidAmt = b.paid_amount ?? billEntry?.paid_amount ?? 0;
+                const overAmt = b.overpaid_amount ?? Math.max(0, paidAmt - origAmt);
                 return {
                     ...b,
+                    original_amount: origAmt,
+                    paid_amount: paidAmt,
+                    overpaid_amount: overAmt,
                     holder_user_id: holderUserId,
                     holder_label: holderLabel,
                     executor_user_id: executorUserId,
@@ -110,7 +116,7 @@ export const tvService = {
                             tenor: 1,
                             period_key: b.period_key,
                             due_date: b.due_date,
-                            amount: b.amount,
+                            amount: origAmt,
                             is_paid: b.status !== "unpaid",
                         },
                     ],
@@ -120,6 +126,9 @@ export const tvService = {
             const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
             return {
                 ...b,
+                original_amount: plan.per_month,
+                paid_amount: 0,
+                overpaid_amount: 0,
                 holder_user_id: holderUserId,
                 holder_label: holderLabel,
                 executor_user_id: executorUserId,
@@ -136,6 +145,10 @@ export const tvService = {
                 })),
             };
         });
+
+        const activeBillCoaIds = new Set(
+            (billsGroup?.meta?.bills ?? []).map((b) => b.coa_id),
+        );
 
         const toManagedItem = (c: (typeof dash.coas)[number]) => ({
             id: c.id,
@@ -162,14 +175,19 @@ export const tvService = {
                             (c.type === "EXPENSE" || (c.type === "ASSET" && c.effective_budget > 0)) &&
                             !c.is_parent &&
                             c.fund_holder_user_id === m.id &&
+                            !(c.effective_budget === 0 && activeBillCoaIds.has(c.id)) &&
                             (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0),
                     )
                     .map(toManagedItem);
                 const managedTotalBudget = managedCats.reduce((s, c) => s + c.budget, 0);
-                const managedBillsTotal = enrichedBills
-                    .filter((b) => b.holder_user_id === m.id || b.executor_user_id === m.id)
-                    .reduce((s, b) => s + b.amount, 0);
+                const memberBills = enrichedBills.filter(
+                    (b) => b.holder_user_id === m.id || b.executor_user_id === m.id,
+                );
+                const managedBillsTotal = memberBills.reduce((s, b) => s + b.amount, 0);
                 const managedTotalResponsibility = managedTotalBudget + managedBillsTotal;
+                const managedTotalRealized =
+                    managedCats.reduce((s, c) => s + c.spent, 0) +
+                    memberBills.reduce((s, b) => s + (b.paid_amount ?? 0), 0);
                 return {
                     id: m.id,
                     name: m.name,
@@ -180,6 +198,7 @@ export const tvService = {
                     personal_budget: p.summary.total_expense_budget,
                     managed_bills_total: managedBillsTotal,
                     managed_total_responsibility: managedTotalResponsibility,
+                    managed_total_realized: managedTotalRealized,
                     total_spending: p.summary.total_spending,
                     internal_allowance_in: p.summary.internal_allowance_in,
                     internal_allowance_out: p.summary.internal_allowance_out,
@@ -194,6 +213,7 @@ export const tvService = {
                     (c.type === "EXPENSE" || (c.type === "ASSET" && c.effective_budget > 0)) &&
                     !c.is_parent &&
                     (c.is_family_budget || !c.fund_holder_user_id) &&
+                    !(c.effective_budget === 0 && activeBillCoaIds.has(c.id)) &&
                     (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0),
             )
             .map(toManagedItem);
@@ -203,6 +223,11 @@ export const tvService = {
             .filter((b) => !b.holder_user_id)
             .reduce((s, b) => s + b.amount, 0);
         const familyTotalResponsibility = familyTotalBudget + familyManagedBillsTotal;
+        const familyTotalRealized =
+            dash.coas
+                .filter((c) => c.type === "EXPENSE" && !c.is_parent)
+                .reduce((s, c) => s + (c.actual_spent ?? 0), 0) +
+            (dash.summary.total_savings_transferred ?? 0);
 
         const expenseCoas = dash.coas.filter((c) => c.type === "EXPENSE");
         const childrenByParent = new Map<string, typeof expenseCoas>();
@@ -375,6 +400,7 @@ export const tvService = {
                     personal_budget: 0,
                     managed_bills_total: familyManagedBillsTotal,
                     managed_total_responsibility: familyTotalResponsibility,
+                    managed_total_realized: familyTotalRealized,
                     total_spending: dash.summary.total_spending,
                     internal_allowance_in: 0,
                     internal_allowance_out: 0,

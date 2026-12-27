@@ -291,6 +291,9 @@ export const dashboardService = {
             payment_type: "BILL_PAYMENT" | "DEBT_INSTALLMENT";
             title: string;
             amount: number;
+            original_amount?: number;
+            paid_amount?: number;
+            overpaid_amount?: number;
             due_date: string;
             period_key: string;
             status: "unpaid";
@@ -317,6 +320,9 @@ export const dashboardService = {
                     payment_type: "BILL_PAYMENT",
                     title: b.title,
                     amount: b.amount,
+                    original_amount: b.original_amount ?? b.amount,
+                    paid_amount: b.paid_amount ?? 0,
+                    overpaid_amount: Math.max(0, (b.paid_amount ?? 0) - (b.original_amount ?? b.amount)),
                     due_date: b.due_date,
                     period_key: b.period_key,
                     status: "unpaid",

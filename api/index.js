@@ -3377,6 +3377,9 @@ var dashboardService = {
           payment_type: "BILL_PAYMENT",
           title: b.title,
           amount: b.amount,
+          original_amount: b.original_amount ?? b.amount,
+          paid_amount: b.paid_amount ?? 0,
+          overpaid_amount: Math.max(0, (b.paid_amount ?? 0) - (b.original_amount ?? b.amount)),
           due_date: b.due_date,
           period_key: b.period_key,
           status: "unpaid",
@@ -4180,7 +4183,8 @@ var transactionService = {
           const payAmount2 = input.amount ?? bill.amount;
           const periodKey2 = input.period_key ?? bill.period_key;
           const desc8 = input.description?.trim() || bill.title;
-          const idemKey2 = input.idempotency_key || `pay:${bill.id}:${periodKey2}`;
+          const isPartial = payAmount2 < bill.amount;
+          const idemKey2 = input.idempotency_key || (isPartial ? `pay:${bill.id}:${periodKey2}:p:${ulid6()}` : `pay:${bill.id}:${periodKey2}`);
           let journalId2;
           if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
             const feeAmt = input.fee_amount ?? 0;
@@ -4244,9 +4248,18 @@ var transactionService = {
               createdByUserId: input.created_by_user_id ?? null
             });
           }
+          const originalAmount = bill.original_amount ?? bill.amount;
+          const prevPaidAmount = bill.paid_amount ?? Math.max(0, originalAmount - bill.amount);
+          const nextPaidAmount = prevPaidAmount + payAmount2;
           const remainingBillAmount = Math.max(0, bill.amount - payAmount2);
+          const overpaidAmount = Math.max(0, nextPaidAmount - originalAmount);
           const nextBills = remainingBillAmount > 0 ? bills.map(
-            (b) => b.id === bill.id ? { ...b, amount: remainingBillAmount } : b
+            (b) => b.id === bill.id ? {
+              ...b,
+              amount: remainingBillAmount,
+              original_amount: originalAmount,
+              paid_amount: nextPaidAmount
+            } : b
           ) : bills.filter((b) => b.id !== bill.id);
           await tx.update(accountingGroups).set({
             meta: { ...billsGroup.meta, bills: nextBills },
@@ -4254,8 +4267,11 @@ var transactionService = {
           }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
           return {
             journal_id: journalId2,
-            status: remainingBillAmount > 0 ? "PARTIAL" : "PAID",
-            remaining_amount: remainingBillAmount
+            status: remainingBillAmount > 0 ? "PARTIAL" : overpaidAmount > 0 ? "OVERPAID" : "PAID",
+            remaining_amount: remainingBillAmount,
+            paid_amount: nextPaidAmount,
+            original_amount: originalAmount,
+            overpaid_amount: overpaidAmount
           };
         }
         const [parsedLoanId, parsedPeriod] = targetId.includes(":") ? targetId.split(":") : [targetId, input.period_key];
@@ -4455,13 +4471,23 @@ var transactionService = {
             const currentBills = billsGroup.meta.bills ?? [];
             const existingPartial = currentBills.find((b) => b.id === orig.referenceId);
             const updatedBills = existingPartial ? currentBills.map(
-              (b) => b.id === orig.referenceId ? { ...b, amount: b.amount + debitMut.debit } : b
+              (b) => b.id === orig.referenceId ? {
+                ...b,
+                amount: b.amount + debitMut.debit,
+                paid_amount: Math.max(
+                  0,
+                  (b.paid_amount ?? debitMut.debit) - debitMut.debit
+                ),
+                original_amount: b.original_amount ?? b.amount + (b.paid_amount ?? 0)
+              } : b
             ) : [
               ...currentBills,
               {
                 id: orig.referenceId,
                 title: orig.description,
                 amount: debitMut.debit,
+                original_amount: debitMut.debit,
+                paid_amount: 0,
                 coa_id: debitMut.coaId,
                 due_date: orig.journalDate,
                 period_key: orig.periodKey
@@ -6613,8 +6639,14 @@ var tvService = {
       const executorUserId = b.executor_user_id ?? plan?.executor_user_id ?? billEntry?.executor_user_id ?? holderUserId;
       const executorLabel = executorUserId ? memberLabelById.get(executorUserId) ?? "Anggota" : "Keluarga";
       if (!plan) {
+        const origAmt = b.original_amount ?? billEntry?.original_amount ?? b.amount;
+        const paidAmt = b.paid_amount ?? billEntry?.paid_amount ?? 0;
+        const overAmt = b.overpaid_amount ?? Math.max(0, paidAmt - origAmt);
         return {
           ...b,
+          original_amount: origAmt,
+          paid_amount: paidAmt,
+          overpaid_amount: overAmt,
           holder_user_id: holderUserId,
           holder_label: holderLabel,
           executor_user_id: executorUserId,
@@ -6626,7 +6658,7 @@ var tvService = {
               tenor: 1,
               period_key: b.period_key,
               due_date: b.due_date,
-              amount: b.amount,
+              amount: origAmt,
               is_paid: b.status !== "unpaid"
             }
           ]
@@ -6636,6 +6668,9 @@ var tvService = {
       const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
       return {
         ...b,
+        original_amount: plan.per_month,
+        paid_amount: 0,
+        overpaid_amount: 0,
         holder_user_id: holderUserId,
         holder_label: holderLabel,
         executor_user_id: executorUserId,
@@ -6652,6 +6687,9 @@ var tvService = {
         }))
       };
     });
+    const activeBillCoaIds = new Set(
+      (billsGroup?.meta?.bills ?? []).map((b) => b.coa_id)
+    );
     const toManagedItem = (c) => ({
       id: c.id,
       name: c.name,
@@ -6671,11 +6709,15 @@ var tvService = {
           params.familyCode
         );
         const managedCats = dash.coas.filter(
-          (c) => (c.type === "EXPENSE" || c.type === "ASSET" && c.effective_budget > 0) && !c.is_parent && c.fund_holder_user_id === m.id && (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0)
+          (c) => (c.type === "EXPENSE" || c.type === "ASSET" && c.effective_budget > 0) && !c.is_parent && c.fund_holder_user_id === m.id && !(c.effective_budget === 0 && activeBillCoaIds.has(c.id)) && (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0)
         ).map(toManagedItem);
         const managedTotalBudget = managedCats.reduce((s, c) => s + c.budget, 0);
-        const managedBillsTotal = enrichedBills.filter((b) => b.holder_user_id === m.id || b.executor_user_id === m.id).reduce((s, b) => s + b.amount, 0);
+        const memberBills = enrichedBills.filter(
+          (b) => b.holder_user_id === m.id || b.executor_user_id === m.id
+        );
+        const managedBillsTotal = memberBills.reduce((s, b) => s + b.amount, 0);
         const managedTotalResponsibility = managedTotalBudget + managedBillsTotal;
+        const managedTotalRealized = managedCats.reduce((s, c) => s + c.spent, 0) + memberBills.reduce((s, b) => s + (b.paid_amount ?? 0), 0);
         return {
           id: m.id,
           name: m.name,
@@ -6686,6 +6728,7 @@ var tvService = {
           personal_budget: p.summary.total_expense_budget,
           managed_bills_total: managedBillsTotal,
           managed_total_responsibility: managedTotalResponsibility,
+          managed_total_realized: managedTotalRealized,
           total_spending: p.summary.total_spending,
           internal_allowance_in: p.summary.internal_allowance_in,
           internal_allowance_out: p.summary.internal_allowance_out,
@@ -6694,11 +6737,12 @@ var tvService = {
       })
     );
     const familyManagedCats = dash.coas.filter(
-      (c) => (c.type === "EXPENSE" || c.type === "ASSET" && c.effective_budget > 0) && !c.is_parent && (c.is_family_budget || !c.fund_holder_user_id) && (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0)
+      (c) => (c.type === "EXPENSE" || c.type === "ASSET" && c.effective_budget > 0) && !c.is_parent && (c.is_family_budget || !c.fund_holder_user_id) && !(c.effective_budget === 0 && activeBillCoaIds.has(c.id)) && (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0)
     ).map(toManagedItem);
     const familyTotalBudget = dash.summary.total_expense_budget + (dash.summary.total_savings_target ?? 0);
     const familyManagedBillsTotal = enrichedBills.filter((b) => !b.holder_user_id).reduce((s, b) => s + b.amount, 0);
     const familyTotalResponsibility = familyTotalBudget + familyManagedBillsTotal;
+    const familyTotalRealized = dash.coas.filter((c) => c.type === "EXPENSE" && !c.is_parent).reduce((s, c) => s + (c.actual_spent ?? 0), 0) + (dash.summary.total_savings_transferred ?? 0);
     const expenseCoas = dash.coas.filter((c) => c.type === "EXPENSE");
     const childrenByParent = /* @__PURE__ */ new Map();
     for (const c of expenseCoas) {
@@ -6831,6 +6875,7 @@ var tvService = {
           personal_budget: 0,
           managed_bills_total: familyManagedBillsTotal,
           managed_total_responsibility: familyTotalResponsibility,
+          managed_total_realized: familyTotalRealized,
           total_spending: dash.summary.total_spending,
           internal_allowance_in: 0,
           internal_allowance_out: 0,

@@ -61,6 +61,8 @@ export interface ScheduledBillEntry {
     id: string;
     title: string;
     amount: number;
+    original_amount?: number;
+    paid_amount?: number;
     coa_id: string;
     holder_user_id?: string | null;
     executor_user_id?: string | null;
