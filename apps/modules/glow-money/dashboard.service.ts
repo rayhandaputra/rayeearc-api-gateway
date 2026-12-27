@@ -357,6 +357,7 @@ export const dashboardService = {
                         status: "unpaid",
                         loan_journal_id: plan.loan_journal_id,
                         coa_id: plan.coa_id ?? null,
+                        holder_user_id: plan.holder_user_id ?? null,
                         tenor: plan.tenor,
                         start_period: plan.schedule[0],
                         end_period: plan.schedule[plan.schedule.length - 1],

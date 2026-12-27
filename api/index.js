@@ -3417,6 +3417,7 @@ var dashboardService = {
             status: "unpaid",
             loan_journal_id: plan.loan_journal_id,
             coa_id: plan.coa_id ?? null,
+            holder_user_id: plan.holder_user_id ?? null,
             tenor: plan.tenor,
             start_period: plan.schedule[0],
             end_period: plan.schedule[plan.schedule.length - 1],
@@ -6593,11 +6594,18 @@ var tvService = {
     const planByLoanId = new Map(
       (debtGroup?.meta?.installments ?? []).map((p) => [p.loan_journal_id, p])
     );
+    const memberLabelById = new Map(
+      dash.family_members.map((m) => [m.id, m.member_label || m.name])
+    );
     const enrichedBills = dash.active_bills_and_installments.map((b) => {
       const plan = b.loan_journal_id ? planByLoanId.get(b.loan_journal_id) : void 0;
+      const holderUserId = b.holder_user_id ?? plan?.holder_user_id ?? null;
+      const holderLabel = holderUserId ? memberLabelById.get(holderUserId) ?? "Anggota" : "Keluarga";
       if (!plan) {
         return {
           ...b,
+          holder_user_id: holderUserId,
+          holder_label: holderLabel,
           bill_type: b.bill_type ?? "REGULAR",
           schedule_rows: [
             {
@@ -6615,6 +6623,8 @@ var tvService = {
       const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
       return {
         ...b,
+        holder_user_id: holderUserId,
+        holder_label: holderLabel,
         bill_type: "INSTALLMENT",
         tenor: plan.tenor,
         schedule_rows: plan.schedule.map((pk, idx) => ({
