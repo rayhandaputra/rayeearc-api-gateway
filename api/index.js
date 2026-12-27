@@ -6521,6 +6521,13 @@ var openingBalanceService = {
 // apps/modules/glow-money/tv.service.ts
 init_accounting_db();
 import { eq as eq17 } from "drizzle-orm";
+var MONTH_SHORT_ID2 = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+function shiftPeriod(year, month, deltaMonths) {
+  const total = year * 12 + (month - 1) + deltaMonths;
+  const y = Math.floor(total / 12);
+  const m = total % 12 + 1;
+  return `${y}-${String(m).padStart(2, "0")}`;
+}
 var tvService = {
   async getFamilyHealth(params) {
     const dash = await dashboardService.getDashboard(
@@ -6590,10 +6597,47 @@ var tvService = {
         holder_label: sub.is_family_budget ? "Bersama" : sub.fund_holder_label ?? "Keluarga"
       }))
     }));
-    const [debtGroup] = await accountingDb.select().from(accountingGroups).where(eq17(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+    const fromKey = shiftPeriod(dash.period.year, dash.period.month, -1);
+    const toKey = shiftPeriod(dash.period.year, dash.period.month, 4);
+    const [debtGroup, coaMetaRows, salaryTimeline] = await Promise.all([
+      accountingDb.select().from(accountingGroups).where(eq17(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT)).then((r) => r[0]),
+      accountingDb.select({
+        id: accountingCoas.id,
+        isSpendableCash: accountingCoas.isSpendableCash
+      }).from(accountingCoas).where(eq17(accountingCoas.isActive, true)),
+      salaryService.getTimeline(fromKey, toKey).catch(() => ({ timeline: [] }))
+    ]);
+    const spendableMap = new Map(coaMetaRows.map((r) => [r.id, r.isSpendableCash]));
     const planByLoanId = new Map(
       (debtGroup?.meta?.installments ?? []).map((p) => [p.loan_journal_id, p])
     );
+    const wallets = dash.coas.filter((c) => c.type === "ASSET").map((c) => ({
+      id: c.id,
+      name: c.name,
+      balance: c.balance ?? 0,
+      is_spendable_cash: spendableMap.get(c.id) ?? true
+    })).sort((a, b) => Number(b.is_spendable_cash) - Number(a.is_spendable_cash) || b.balance - a.balance).slice(0, 6);
+    const recentActivities = dash.recent_transactions.slice(0, 8).map((t) => ({
+      id: t.id,
+      date: t.date,
+      category_name: t.category_name,
+      description: t.description,
+      amount: t.amount,
+      recorded_by: t.recorded_by ?? "Keluarga"
+    }));
+    const plannedCommitment = dash.summary.total_monthly_commitment ?? dash.summary.total_expense_budget + dash.summary.total_bills + dash.summary.total_installments;
+    const cashflowSeries = (salaryTimeline.timeline ?? []).slice(0, 6).map((t) => {
+      const [, mStr] = t.period_key.split("-");
+      const mIdx = Math.max(0, Math.min(11, (Number(mStr) || 1) - 1));
+      const isCurrent = t.period_key === dash.period.period_key;
+      return {
+        period_key: t.period_key,
+        label: MONTH_SHORT_ID2[mIdx] ?? t.period_key,
+        income: t.amount,
+        commitment: isCurrent ? Math.max(dash.summary.total_spending, plannedCommitment) : plannedCommitment,
+        is_current: isCurrent
+      };
+    });
     const memberLabelById = new Map(
       dash.family_members.map((m) => [m.id, m.member_label || m.name])
     );
@@ -6667,7 +6711,10 @@ var tvService = {
         ...memberSummaries
       ],
       budget_allocations: allBudgets,
-      active_bills: enrichedBills
+      active_bills: enrichedBills,
+      wallets,
+      recent_activities: recentActivities,
+      cashflow_series: cashflowSeries
     };
   }
 };
