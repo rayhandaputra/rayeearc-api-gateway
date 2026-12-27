@@ -6,6 +6,7 @@ import { accountingCoas, accountingDb } from "../../core/database/accounting-db"
 import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
+import { featureNoteService } from "./feature-note.service";
 import { moneyDraftService } from "./money-draft.service";
 import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
@@ -1096,6 +1097,67 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                 userId,
             );
             return { ok: true, draft: savedDraft };
+        },
+    }),
+
+    getFeatureNotes: tool({
+        description:
+            "Ambil checklist money_feature_notes (ide fitur keuangan yang akan dibuat nanti).",
+        inputSchema: z.object({}),
+        execute: async () => {
+            const items = await featureNoteService.list(familyCode);
+            return items.map((n) => ({
+                id: n.id,
+                judul: n.title,
+                kategori: n.category,
+                detail: n.detail ?? "",
+                selesai: n.is_done,
+            }));
+        },
+    }),
+
+    addFeatureNote: tool({
+        description:
+            "Langsung simpan catatan ide fitur keuangan ke checklist money_feature_notes (bukan transaksi uang, aman langsung dicatat saat pengguna ingat di jalan).",
+        inputSchema: z.object({
+            title: z.string().min(1).max(255),
+            detail: z.string().max(1000).optional(),
+            category: z.string().max(64).default("Keuangan"),
+        }),
+        execute: async (input) => {
+            const note = await featureNoteService.create({
+                familyCode,
+                title: input.title,
+                detail: input.detail ?? null,
+                category: input.category,
+                createdByUserId: userId,
+            });
+            return {
+                ok: true,
+                pesan: `Ide fitur "${note.title}" sudah disimpan ke checklist Catatan Fitur.`,
+            };
+        },
+    }),
+
+    toggleFeatureNote: tool({
+        description:
+            "Tandai selesai atau belum selesai sebuah catatan ide fitur di checklist money_feature_notes.",
+        inputSchema: z.object({
+            title_query: z.string().min(1),
+            is_done: z.boolean(),
+        }),
+        execute: async ({ title_query, is_done }) => {
+            const all = await featureNoteService.list(familyCode);
+            const q = title_query.trim().toLowerCase();
+            const match = all.find((n) => n.title.toLowerCase().includes(q));
+            if (!match) {
+                return { ok: false, error: `Catatan fitur "${title_query}" tidak ditemukan.` };
+            }
+            const updated = await featureNoteService.update(match.id, familyCode, { is_done });
+            return {
+                ok: true,
+                pesan: `Catatan "${updated.title}" ditandai ${is_done ? "selesai" : "belum selesai"}.`,
+            };
         },
     }),
 

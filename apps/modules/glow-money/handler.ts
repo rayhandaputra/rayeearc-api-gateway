@@ -43,6 +43,7 @@ import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
 import { debtService } from "./debt.service";
+import { featureNoteService } from "./feature-note.service";
 import { openingBalanceService } from "./opening-balance.service";
 import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
@@ -467,6 +468,59 @@ export const cancelMoneyDraft = defineEndpoint({
             c.req.param("id") ?? "",
             session?.family_code ?? "FAM_RAYHAN",
             session?.user_id ?? "usr_husband",
+        );
+    },
+});
+
+export const listFeatureNotes = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return featureNoteService.list(session?.family_code ?? "FAM_RAYHAN");
+    },
+});
+
+export const createFeatureNote = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            title?: string;
+            detail?: string | null;
+            category?: string;
+        };
+        return featureNoteService.create({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            title: body.title ?? "",
+            detail: body.detail ?? null,
+            category: body.category ?? "Keuangan",
+            createdByUserId: session?.user_id ?? null,
+        });
+    },
+});
+
+export const updateFeatureNote = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            title?: string;
+            detail?: string | null;
+            category?: string;
+            is_done?: boolean;
+        };
+        return featureNoteService.update(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
+            body,
+        );
+    },
+});
+
+export const deleteFeatureNote = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return featureNoteService.remove(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
         );
     },
 });

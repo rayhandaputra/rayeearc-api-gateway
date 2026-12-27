@@ -11,10 +11,12 @@ import {
     createBill,
     createCategory,
     createExpense,
+    createFeatureNote,
     createIncome,
     createUser,
     deleteBill,
     deleteCategory,
+    deleteFeatureNote,
     deleteUser,
     executeCreditCardRollover,
     executePlannedTransfer,
@@ -26,6 +28,7 @@ import {
     getTvEvents,
     getTvFamilyHealth,
     listCategories,
+    listFeatureNotes,
     listTvDevices,
     listUsers,
     loginUser,
@@ -41,6 +44,7 @@ import {
     transferToSavings,
     updateBill,
     updateCategory,
+    updateFeatureNote,
     updateUser,
     upsertSalarySchedule,
 } from "./handler";
@@ -90,4 +94,8 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.post("/money/agent/chat", chatWithMoneyAgent);
     r.post("/money/drafts/:id/save", saveMoneyDraft);
     r.post("/money/drafts/:id/cancel", cancelMoneyDraft);
+    r.get("/money/feature-notes", listFeatureNotes);
+    r.post("/money/feature-notes", createFeatureNote);
+    r.patch("/money/feature-notes/:id", updateFeatureNote);
+    r.delete("/money/feature-notes/:id", deleteFeatureNote);
 }, [requireAuthSession]);

@@ -380,3 +380,21 @@ export const accountingBudgetAdjustments = pgTable(
     },
     (t) => [index("idx_budget_adj_family_period").on(t.familyCode, t.periodKey, t.coaId)],
 );
+
+export const moneyFeatureNotes = pgTable(
+    "money_feature_notes",
+    {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        title: varchar("title", { length: 255 }).notNull(),
+        detail: text("detail"),
+        category: varchar("category", { length: 64 }).default("Keuangan").notNull(),
+        isDone: boolean("is_done").default(false).notNull(),
+        createdByUserId: varchar("created_by_user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+        modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_money_feature_notes_family").on(t.familyCode, t.isDone, t.createdOn)],
+);
