@@ -109,6 +109,18 @@ async function matchCoaByNameOrId(
         };
     }
 
+    // Alias ramah orang awam untuk pemasukan luar gaji (promo/hemat & bansos pemerintah)
+    if (allowedTypes?.includes("INCOME")) {
+        if (/promo|diskon|hemat|cashback|voucher/.test(q)) {
+            const promoCoa = pool.find((r) => r.id === "coa_04");
+            if (promoCoa) return { ok: true, coa: promoCoa };
+        }
+        if (/bansos|pemerintah|subsidi|bantuan|bonus|hadiah|thr|lainnya/.test(q)) {
+            const otherCoa = pool.find((r) => r.id === "coa_03");
+            if (otherCoa) return { ok: true, coa: otherCoa };
+        }
+    }
+
     const exact = pool.filter((r) => r.name.toLowerCase() === q);
     if (exact.length === 1) return { ok: true, coa: exact[0]! };
 

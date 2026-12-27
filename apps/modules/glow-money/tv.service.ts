@@ -298,12 +298,27 @@ export const tvService = {
             };
         });
 
+        const salaryAmount = dash.salary.amount ?? 0;
+        const extraIncome = Math.max(0, (dash.summary.total_income ?? 0) - salaryAmount);
+        const totalSavingsTarget = dash.summary.total_savings_target ?? 0;
+        const totalBillsAndInst =
+            (dash.summary.total_bills ?? 0) + (dash.summary.total_installments ?? 0);
+        const remainingFromSalaryOnly =
+            salaryAmount - (dash.summary.total_expense_budget + totalBillsAndInst + totalSavingsTarget);
+
         return {
             family_code: params.familyCode,
             mode: params.mode,
             active_user_id: params.userId ?? null,
             period: dash.period,
             salary: dash.salary,
+            salary_metrics: {
+                salary_amount: salaryAmount,
+                extra_income: extraIncome,
+                total_savings_target: totalSavingsTarget,
+                remaining_from_salary_only: remainingFromSalaryOnly,
+                income_breakdown: dash.income_breakdown,
+            },
             projection: dash.projection,
             summary: dash.summary,
             hot_money: dash.hot_money,

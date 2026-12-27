@@ -5253,6 +5253,16 @@ async function matchCoaByNameOrId(nameQuery, idFallback, allowedTypes) {
       choices: pool2.slice(0, 8).map((r) => r.name)
     };
   }
+  if (allowedTypes?.includes("INCOME")) {
+    if (/promo|diskon|hemat|cashback|voucher/.test(q)) {
+      const promoCoa = pool2.find((r) => r.id === "coa_04");
+      if (promoCoa) return { ok: true, coa: promoCoa };
+    }
+    if (/bansos|pemerintah|subsidi|bantuan|bonus|hadiah|thr|lainnya/.test(q)) {
+      const otherCoa = pool2.find((r) => r.id === "coa_03");
+      if (otherCoa) return { ok: true, coa: otherCoa };
+    }
+  }
   const exact = pool2.filter((r) => r.name.toLowerCase() === q);
   if (exact.length === 1) return { ok: true, coa: exact[0] };
   const partial = pool2.filter((r) => r.name.toLowerCase().includes(q));
@@ -6359,7 +6369,8 @@ var MONEY_AGENT_SYSTEM_PROMPT = [
   "10) Jika pengguna meminta menampilkan menu, membuka detail anggaran/cicilan, menyembunyikan angka, menyegarkan, atau membacakan laporan di Android TV, panggil tool controlTvDisplay lalu konfirmasi singkat.",
   "11) Untuk mencatat tunggakan/nunggak dadakan ('catat tunggakan ... sementara dari budget ...'), panggil createArrearsDraft. Untuk mencatat hutang/tagihan 1 bulan ('catat hutang SPayLater ...'), panggil createBillDraft. Untuk cicilan multi-bulan / split cicilan ('split cicilan 3 bulan'), panggil createInstallmentDraft. Untuk bayar tagihan/cicilan/nunggak (termasuk bayar sebagian atau Gali Lobang dari anggaran tertentu), panggil createTransactionDraft dengan kind='PAY_BILL' (isi gali_lobang_category_name bila disebut). Untuk mengatur anggaran bulanan + jadwal mingguan, panggil createBudgetScheduleDraft.",
   "12) Untuk tambah/edit/hapus kategori anggaran gunakan createCategoryDraft / createUpdateCategoryDraft / createDeleteCategoryDraft. Untuk edit/hapus tagihan gunakan createUpdateBillDraft / createDeleteBillDraft. Untuk pinjam tabungan gunakan createBorrowSavingsDraft, rollover CC gunakan createCreditCardRolloverDraft, jadwal gaji gunakan createSalaryScheduleDraft. Untuk cek CC atau riwayat transaksi terbaru gunakan getHotMoneySummary / getRecentTransactions. JANGAN pernah bilang data sudah tersimpan sebelum pengguna menekan tombol Simpan.",
-  "13) Untuk mencatat/melihat/menandai ide pengembangan fitur di checklist money_feature_notes (bukan transaksi uang), gunakan addFeatureNote, getFeatureNotes, atau toggleFeatureNote."
+  "13) Untuk mencatat/melihat/menandai ide pengembangan fitur di checklist money_feature_notes (bukan transaksi uang), gunakan addFeatureNote, getFeatureNotes, atau toggleFeatureNote.",
+  "14) Pemasukan di luar gaji seperti 'hemat promo / diskon / cashback' langsung dicatat dengan createTransactionDraft(kind='INCOME', category_name='promo'); sedangkan 'bansos pemerintah / subsidi / bonus / hadiah' dicatat dengan createTransactionDraft(kind='INCOME', category_name='bansos'). Server otomatis memetakan ke akun yang benar."
 ].join(" ");
 var openai = createOpenAI({
   apiKey: AI_CONFIG.apiKey,
@@ -6762,12 +6773,24 @@ var tvService = {
         }))
       };
     });
+    const salaryAmount = dash.salary.amount ?? 0;
+    const extraIncome = Math.max(0, (dash.summary.total_income ?? 0) - salaryAmount);
+    const totalSavingsTarget = dash.summary.total_savings_target ?? 0;
+    const totalBillsAndInst = (dash.summary.total_bills ?? 0) + (dash.summary.total_installments ?? 0);
+    const remainingFromSalaryOnly = salaryAmount - (dash.summary.total_expense_budget + totalBillsAndInst + totalSavingsTarget);
     return {
       family_code: params.familyCode,
       mode: params.mode,
       active_user_id: params.userId ?? null,
       period: dash.period,
       salary: dash.salary,
+      salary_metrics: {
+        salary_amount: salaryAmount,
+        extra_income: extraIncome,
+        total_savings_target: totalSavingsTarget,
+        remaining_from_salary_only: remainingFromSalaryOnly,
+        income_breakdown: dash.income_breakdown
+      },
       projection: dash.projection,
       summary: dash.summary,
       hot_money: dash.hot_money,
