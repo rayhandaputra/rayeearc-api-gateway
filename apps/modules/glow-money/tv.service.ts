@@ -36,8 +36,8 @@ export const tvService = {
             params.familyCode,
         );
 
-        const fromKey = shiftPeriod(dash.period.year, dash.period.month, -1);
-        const toKey = shiftPeriod(dash.period.year, dash.period.month, 4);
+        const fromKey = shiftPeriod(dash.period.year, dash.period.month, -2);
+        const toKey = shiftPeriod(dash.period.year, dash.period.month, 3);
 
         const [debtGroup, billsGroup, coaMetaRows, salaryTimeline, adjRows] = await Promise.all([
             accountingDb
@@ -373,6 +373,153 @@ export const tvService = {
         const remainingFromSalaryOnly =
             salaryAmount - (dash.summary.total_expense_budget + totalBillsAndInst + totalSavingsTarget);
 
+        const formatShortIdr = (n: number) =>
+            `Rp ${Math.abs(Math.round(n)).toLocaleString("id-ID")}`;
+
+        const recurringTemplates = allBillEntries.filter((b) => b.is_recurring);
+        const activePeriodKey = dash.period.period_key;
+
+        let prevInstIds = new Set<string>();
+        const monthlyProjection = timelineSlice.map((t) => {
+            const [yStr, mStr] = t.period_key.split("-");
+            const y = Number(yStr) || dash.period.year;
+            const m = Number(mStr) || dash.period.month;
+            const cycle = resolvePaydayCycle(y, m);
+            const mIdx = Math.max(0, Math.min(11, m - 1));
+            const label = `${MONTH_SHORT_ID[mIdx] ?? t.period_key} ${y}`;
+            const relation: "PAST" | "CURRENT" | "FUTURE" =
+                t.period_key < activePeriodKey
+                    ? "PAST"
+                    : t.period_key === activePeriodKey
+                      ? "CURRENT"
+                      : "FUTURE";
+
+            if (t.status_ui === "PRE_RECORDING") {
+                return {
+                    period_key: t.period_key,
+                    label,
+                    cycle_label: cycle.cycle_label,
+                    relation,
+                    status: "PRE_RECORDING" as const,
+                    salary_amount: 0,
+                    extra_income: 0,
+                    total_income: 0,
+                    expense_budget: 0,
+                    savings_target: 0,
+                    routine_bills: 0,
+                    installments_amount: 0,
+                    adjustments_amount: 0,
+                    total_commitment: 0,
+                    net_surplus: 0,
+                    installments_detail: [] as Array<{ title: string; amount: number }>,
+                    notes: ["Belum mulai pencatatan (mulai 28 Des 2026)"],
+                };
+            }
+
+            const isCurrent = t.period_key === activePeriodKey;
+            const salAmt = isCurrent ? salaryAmount : t.amount;
+            const extAmt = isCurrent ? extraIncome : 0;
+            const totInc = salAmt + extAmt;
+            const expBudget = dash.summary.total_expense_budget;
+            const savTarget = totalSavingsTarget;
+
+            let billsAmt = 0;
+            if (isCurrent) {
+                billsAmt = dash.summary.total_bills ?? 0;
+            } else {
+                const explicitBills = allBillEntries.filter(
+                    (b) => b.due_date >= cycle.start_date && b.due_date <= cycle.end_date,
+                );
+                const coveredCoas = new Set(explicitBills.map((b) => b.coa_id));
+                billsAmt = explicitBills.reduce((s, b) => s + (b.original_amount ?? b.amount), 0);
+                for (const tpl of recurringTemplates) {
+                    if (!coveredCoas.has(tpl.coa_id)) {
+                        billsAmt += tpl.original_amount ?? tpl.amount;
+                    }
+                }
+            }
+
+            const instDetail: Array<{ title: string; amount: number }> = [];
+            const currentInstIds = new Set<string>();
+            let instAmt = 0;
+            for (const plan of allInstallmentPlans) {
+                const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
+                for (let idx = 0; idx < plan.schedule.length; idx++) {
+                    const pk = plan.schedule[idx];
+                    const dueDate = `${pk}-${dueDayStr}`;
+                    if (dueDate >= cycle.start_date && dueDate <= cycle.end_date) {
+                        instAmt += plan.per_month;
+                        currentInstIds.add(plan.loan_journal_id);
+                        instDetail.push({
+                            title: `${plan.title} (${idx + 1}/${plan.tenor})`,
+                            amount: plan.per_month,
+                        });
+                    }
+                }
+            }
+            if (isCurrent && (dash.summary.total_installments ?? 0) > 0 && instAmt === 0) {
+                instAmt = dash.summary.total_installments ?? 0;
+            }
+
+            const monthAdjs = adjRows.filter((a) => a.periodKey === t.period_key);
+            const adjAmt = monthAdjs.reduce((s, a) => s + Number(a.deltaAmount), 0);
+
+            const totalCommitment = expBudget + savTarget + billsAmt + instAmt;
+            const netSurplus = totInc - totalCommitment;
+            const status: "SURPLUS" | "TIGHT" | "DEFICIT" =
+                netSurplus < 0 ? "DEFICIT" : netSurplus < 250000 ? "TIGHT" : "SURPLUS";
+
+            const notes: string[] = [];
+            if (t.is_transition && t.delta_prev > 0) {
+                notes.push(`↑ Naik gaji +${formatShortIdr(t.delta_prev)}`);
+            } else if (t.is_transition && t.delta_prev < 0) {
+                notes.push(`↓ Turun gaji -${formatShortIdr(t.delta_prev)}`);
+            }
+            if (extAmt > 0) {
+                notes.push(`+ Luar gaji ${formatShortIdr(extAmt)}`);
+            }
+            for (const a of monthAdjs) {
+                const sign = Number(a.deltaAmount) < 0 ? "-" : "+";
+                notes.push(`${a.reason || "Penyesuaian anggaran"} (${sign}${formatShortIdr(Number(a.deltaAmount))})`);
+            }
+            if (prevInstIds.size > 0) {
+                for (const plan of allInstallmentPlans) {
+                    if (prevInstIds.has(plan.loan_journal_id) && !currentInstIds.has(plan.loan_journal_id)) {
+                        notes.push(`✓ ${plan.title} selesai`);
+                    }
+                }
+            }
+            if (notes.length === 0 && instDetail.length > 0) {
+                notes.push(`Cicilan: ${instDetail.map((d) => d.title.replace("Cicilan ", "")).join(", ")}`);
+            } else if (notes.length === 0) {
+                notes.push("Stabil · murni gaji & pos rutin");
+            }
+            prevInstIds = currentInstIds;
+
+            return {
+                period_key: t.period_key,
+                label,
+                cycle_label: cycle.cycle_label,
+                relation,
+                status,
+                salary_amount: salAmt,
+                extra_income: extAmt,
+                total_income: totInc,
+                expense_budget: expBudget,
+                savings_target: savTarget,
+                routine_bills: billsAmt,
+                installments_amount: instAmt,
+                adjustments_amount: adjAmt,
+                total_commitment: totalCommitment,
+                net_surplus: netSurplus,
+                installments_detail: instDetail,
+                notes,
+            };
+        });
+
+        const familyTotalIncome = dash.summary.total_income ?? 0;
+        const familyUnallocated = familyTotalIncome - familyTotalResponsibility;
+
         return {
             family_code: params.familyCode,
             mode: params.mode,
@@ -393,9 +540,11 @@ export const tvService = {
                 {
                     id: "FAMILY",
                     name: "Keluarga",
-                    member_label: "Konsolidasi 1 Keluarga",
+                    member_label: "Sumber Utama Kas Keluarga",
                     wallet_balance: dash.summary.total_liquid_assets,
                     safe_to_spend: dash.summary.safe_to_spend,
+                    total_income: familyTotalIncome,
+                    unallocated_balance: familyUnallocated,
                     total_budget: familyTotalBudget,
                     personal_budget: 0,
                     managed_bills_total: familyManagedBillsTotal,
@@ -414,6 +563,7 @@ export const tvService = {
             recent_activities: recentActivities,
             cashflow_series: cashflowSeries,
             cashflow_by_scope: cashflowByScope,
+            monthly_projection: monthlyProjection,
         };
     },
 };

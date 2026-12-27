@@ -69,6 +69,7 @@ export interface ScheduledBillEntry {
     due_date: string; // YYYY-MM-DD
     period_key: string; // YYYY-MM
     bill_type?: "REGULAR" | "ARREARS";
+    is_recurring?: boolean;
     note?: string | null;
 }
 
