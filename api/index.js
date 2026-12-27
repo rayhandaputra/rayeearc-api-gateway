@@ -6575,6 +6575,87 @@ var tvService = {
       params.userId,
       params.familyCode
     );
+    const fromKey = shiftPeriod(dash.period.year, dash.period.month, -1);
+    const toKey = shiftPeriod(dash.period.year, dash.period.month, 4);
+    const [debtGroup, billsGroup, coaMetaRows, salaryTimeline, adjRows] = await Promise.all([
+      accountingDb.select().from(accountingGroups).where(eq17(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT)).then((r) => r[0]),
+      accountingDb.select().from(accountingGroups).where(eq17(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS)).then((r) => r[0]),
+      accountingDb.select({
+        id: accountingCoas.id,
+        isSpendableCash: accountingCoas.isSpendableCash,
+        fundHolderUserId: accountingCoas.fundHolderUserId,
+        isFamilyBudget: accountingCoas.isFamilyBudget
+      }).from(accountingCoas).where(eq17(accountingCoas.isActive, true)),
+      salaryService.getTimeline(fromKey, toKey).catch(() => ({ timeline: [] })),
+      accountingDb.select().from(accountingBudgetAdjustments).where(eq17(accountingBudgetAdjustments.familyCode, params.familyCode))
+    ]);
+    const spendableMap = new Map(coaMetaRows.map((r) => [r.id, r.isSpendableCash]));
+    const coaOwnerMap = new Map(
+      coaMetaRows.map((r) => [
+        r.id,
+        { holderId: r.fundHolderUserId, isFamily: r.isFamilyBudget }
+      ])
+    );
+    const planByLoanId = new Map(
+      (debtGroup?.meta?.installments ?? []).map((p) => [p.loan_journal_id, p])
+    );
+    const memberLabelById = new Map(
+      dash.family_members.map((m) => [m.id, m.member_label || m.name])
+    );
+    const enrichedBills = dash.active_bills_and_installments.map((b) => {
+      const plan = b.loan_journal_id ? planByLoanId.get(b.loan_journal_id) : void 0;
+      const holderUserId = b.holder_user_id ?? plan?.holder_user_id ?? null;
+      const holderLabel = holderUserId ? memberLabelById.get(holderUserId) ?? "Anggota" : "Keluarga";
+      const executorUserId = plan?.executor_user_id ?? holderUserId;
+      const executorLabel = executorUserId ? memberLabelById.get(executorUserId) ?? "Anggota" : "Keluarga";
+      if (!plan) {
+        return {
+          ...b,
+          holder_user_id: holderUserId,
+          holder_label: holderLabel,
+          executor_user_id: executorUserId,
+          executor_label: executorLabel,
+          bill_type: b.bill_type ?? "REGULAR",
+          schedule_rows: [
+            {
+              index: 1,
+              tenor: 1,
+              period_key: b.period_key,
+              due_date: b.due_date,
+              amount: b.amount,
+              is_paid: b.status !== "unpaid"
+            }
+          ]
+        };
+      }
+      const paidSet = new Set(plan.paid_periods ?? []);
+      const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
+      return {
+        ...b,
+        holder_user_id: holderUserId,
+        holder_label: holderLabel,
+        executor_user_id: executorUserId,
+        executor_label: executorLabel,
+        bill_type: "INSTALLMENT",
+        tenor: plan.tenor,
+        schedule_rows: plan.schedule.map((pk, idx) => ({
+          index: idx + 1,
+          tenor: plan.tenor,
+          period_key: pk,
+          due_date: `${pk}-${dueDayStr}`,
+          amount: plan.per_month,
+          is_paid: paidSet.has(pk)
+        }))
+      };
+    });
+    const toManagedItem = (c) => ({
+      id: c.id,
+      name: c.name,
+      spent: c.actual_spent ?? 0,
+      budget: c.effective_budget,
+      is_family_budget: c.is_family_budget,
+      scope_label: c.type === "ASSET" ? "Tabungan" : c.is_family_budget ? "Keluarga" : "Pribadi"
+    });
     const memberSummaries = await Promise.all(
       dash.family_members.map(async (m) => {
         const p = await dashboardService.getDashboard(
@@ -6585,27 +6666,31 @@ var tvService = {
           m.id,
           params.familyCode
         );
+        const managedCats = dash.coas.filter(
+          (c) => (c.type === "EXPENSE" || c.type === "ASSET" && c.effective_budget > 0) && !c.is_parent && c.fund_holder_user_id === m.id && (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0)
+        ).map(toManagedItem);
+        const managedTotalBudget = managedCats.reduce((s, c) => s + c.budget, 0);
+        const managedBillsTotal = enrichedBills.filter((b) => b.holder_user_id === m.id || b.executor_user_id === m.id).reduce((s, b) => s + b.amount, 0);
         return {
           id: m.id,
           name: m.name,
           member_label: m.member_label,
           wallet_balance: p.summary.total_liquid_assets,
           safe_to_spend: p.summary.safe_to_spend,
-          total_budget: p.summary.total_expense_budget,
+          total_budget: managedTotalBudget,
+          personal_budget: p.summary.total_expense_budget,
+          managed_bills_total: managedBillsTotal,
           total_spending: p.summary.total_spending,
           internal_allowance_in: p.summary.internal_allowance_in,
           internal_allowance_out: p.summary.internal_allowance_out,
-          managed_categories: p.coas.filter(
-            (c) => c.type === "EXPENSE" && !c.parent_id && !c.is_family_budget && c.fund_holder_user_id === m.id && (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0)
-          ).map((c) => ({
-            id: c.id,
-            name: c.name,
-            spent: c.actual_spent ?? 0,
-            budget: c.effective_budget
-          }))
+          managed_categories: managedCats
         };
       })
     );
+    const familyManagedCats = dash.coas.filter(
+      (c) => (c.type === "EXPENSE" || c.type === "ASSET" && c.effective_budget > 0) && !c.is_parent && c.is_family_budget && (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0)
+    ).map(toManagedItem);
+    const familyManagedBillsTotal = enrichedBills.filter((b) => !b.holder_user_id).reduce((s, b) => s + b.amount, 0);
     const expenseCoas = dash.coas.filter((c) => c.type === "EXPENSE");
     const childrenByParent = /* @__PURE__ */ new Map();
     for (const c of expenseCoas) {
@@ -6634,30 +6719,6 @@ var tvService = {
         holder_label: sub.is_family_budget ? "Bersama" : sub.fund_holder_label ?? "Keluarga"
       }))
     }));
-    const fromKey = shiftPeriod(dash.period.year, dash.period.month, -1);
-    const toKey = shiftPeriod(dash.period.year, dash.period.month, 4);
-    const [debtGroup, billsGroup, coaMetaRows, salaryTimeline, adjRows] = await Promise.all([
-      accountingDb.select().from(accountingGroups).where(eq17(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT)).then((r) => r[0]),
-      accountingDb.select().from(accountingGroups).where(eq17(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS)).then((r) => r[0]),
-      accountingDb.select({
-        id: accountingCoas.id,
-        isSpendableCash: accountingCoas.isSpendableCash,
-        fundHolderUserId: accountingCoas.fundHolderUserId,
-        isFamilyBudget: accountingCoas.isFamilyBudget
-      }).from(accountingCoas).where(eq17(accountingCoas.isActive, true)),
-      salaryService.getTimeline(fromKey, toKey).catch(() => ({ timeline: [] })),
-      accountingDb.select().from(accountingBudgetAdjustments).where(eq17(accountingBudgetAdjustments.familyCode, params.familyCode))
-    ]);
-    const spendableMap = new Map(coaMetaRows.map((r) => [r.id, r.isSpendableCash]));
-    const coaOwnerMap = new Map(
-      coaMetaRows.map((r) => [
-        r.id,
-        { holderId: r.fundHolderUserId, isFamily: r.isFamilyBudget }
-      ])
-    );
-    const planByLoanId = new Map(
-      (debtGroup?.meta?.installments ?? []).map((p) => [p.loan_journal_id, p])
-    );
     const wallets = dash.coas.filter((c) => c.type === "ASSET").map((c) => ({
       id: c.id,
       name: c.name,
@@ -6730,49 +6791,6 @@ var tvService = {
       cashflowByScope[m.id] = buildCashflowForScope(m.id);
     }
     const cashflowSeries = cashflowByScope.ALL;
-    const memberLabelById = new Map(
-      dash.family_members.map((m) => [m.id, m.member_label || m.name])
-    );
-    const enrichedBills = dash.active_bills_and_installments.map((b) => {
-      const plan = b.loan_journal_id ? planByLoanId.get(b.loan_journal_id) : void 0;
-      const holderUserId = b.holder_user_id ?? plan?.holder_user_id ?? null;
-      const holderLabel = holderUserId ? memberLabelById.get(holderUserId) ?? "Anggota" : "Keluarga";
-      if (!plan) {
-        return {
-          ...b,
-          holder_user_id: holderUserId,
-          holder_label: holderLabel,
-          bill_type: b.bill_type ?? "REGULAR",
-          schedule_rows: [
-            {
-              index: 1,
-              tenor: 1,
-              period_key: b.period_key,
-              due_date: b.due_date,
-              amount: b.amount,
-              is_paid: b.status !== "unpaid"
-            }
-          ]
-        };
-      }
-      const paidSet = new Set(plan.paid_periods ?? []);
-      const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
-      return {
-        ...b,
-        holder_user_id: holderUserId,
-        holder_label: holderLabel,
-        bill_type: "INSTALLMENT",
-        tenor: plan.tenor,
-        schedule_rows: plan.schedule.map((pk, idx) => ({
-          index: idx + 1,
-          tenor: plan.tenor,
-          period_key: pk,
-          due_date: `${pk}-${dueDayStr}`,
-          amount: plan.per_month,
-          is_paid: paidSet.has(pk)
-        }))
-      };
-    });
     const salaryAmount = dash.salary.amount ?? 0;
     const extraIncome = Math.max(0, (dash.summary.total_income ?? 0) - salaryAmount);
     const totalSavingsTarget = dash.summary.total_savings_target ?? 0;
@@ -6802,15 +6820,12 @@ var tvService = {
           wallet_balance: dash.summary.total_liquid_assets,
           safe_to_spend: dash.summary.safe_to_spend,
           total_budget: dash.summary.total_expense_budget,
+          personal_budget: 0,
+          managed_bills_total: familyManagedBillsTotal,
           total_spending: dash.summary.total_spending,
           internal_allowance_in: 0,
           internal_allowance_out: 0,
-          managed_categories: allBudgets.filter((b) => b.is_family_budget).map((b) => ({
-            id: b.id,
-            name: b.name,
-            spent: b.spent,
-            budget: b.budget
-          }))
+          managed_categories: familyManagedCats
         },
         ...memberSummaries
       ],
