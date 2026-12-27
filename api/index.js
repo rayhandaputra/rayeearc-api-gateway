@@ -6671,6 +6671,7 @@ var tvService = {
         ).map(toManagedItem);
         const managedTotalBudget = managedCats.reduce((s, c) => s + c.budget, 0);
         const managedBillsTotal = enrichedBills.filter((b) => b.holder_user_id === m.id || b.executor_user_id === m.id).reduce((s, b) => s + b.amount, 0);
+        const managedTotalResponsibility = managedTotalBudget + managedBillsTotal;
         return {
           id: m.id,
           name: m.name,
@@ -6680,6 +6681,7 @@ var tvService = {
           total_budget: managedTotalBudget,
           personal_budget: p.summary.total_expense_budget,
           managed_bills_total: managedBillsTotal,
+          managed_total_responsibility: managedTotalResponsibility,
           total_spending: p.summary.total_spending,
           internal_allowance_in: p.summary.internal_allowance_in,
           internal_allowance_out: p.summary.internal_allowance_out,
@@ -6688,9 +6690,11 @@ var tvService = {
       })
     );
     const familyManagedCats = dash.coas.filter(
-      (c) => (c.type === "EXPENSE" || c.type === "ASSET" && c.effective_budget > 0) && !c.is_parent && c.is_family_budget && (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0)
+      (c) => (c.type === "EXPENSE" || c.type === "ASSET" && c.effective_budget > 0) && !c.is_parent && (c.is_family_budget || !c.fund_holder_user_id) && (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0)
     ).map(toManagedItem);
+    const familyTotalBudget = dash.summary.total_expense_budget + (dash.summary.total_savings_target ?? 0);
     const familyManagedBillsTotal = enrichedBills.filter((b) => !b.holder_user_id).reduce((s, b) => s + b.amount, 0);
+    const familyTotalResponsibility = familyTotalBudget + familyManagedBillsTotal;
     const expenseCoas = dash.coas.filter((c) => c.type === "EXPENSE");
     const childrenByParent = /* @__PURE__ */ new Map();
     for (const c of expenseCoas) {
@@ -6819,9 +6823,10 @@ var tvService = {
           member_label: "Konsolidasi 1 Keluarga",
           wallet_balance: dash.summary.total_liquid_assets,
           safe_to_spend: dash.summary.safe_to_spend,
-          total_budget: dash.summary.total_expense_budget,
+          total_budget: familyTotalBudget,
           personal_budget: 0,
           managed_bills_total: familyManagedBillsTotal,
+          managed_total_responsibility: familyTotalResponsibility,
           total_spending: dash.summary.total_spending,
           internal_allowance_in: 0,
           internal_allowance_out: 0,
