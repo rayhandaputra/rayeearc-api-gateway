@@ -297,6 +297,7 @@ export const dashboardService = {
             loan_journal_id?: string;
             coa_id?: string | null;
             holder_user_id?: string | null;
+            executor_user_id?: string | null;
             note?: string | null;
             tenor?: number;
             start_period?: string;
@@ -321,6 +322,7 @@ export const dashboardService = {
                     status: "unpaid",
                     coa_id: b.coa_id,
                     holder_user_id: b.holder_user_id ?? null,
+                    executor_user_id: b.executor_user_id ?? null,
                     note: b.note ?? null,
                 });
             }
@@ -358,6 +360,7 @@ export const dashboardService = {
                         loan_journal_id: plan.loan_journal_id,
                         coa_id: plan.coa_id ?? null,
                         holder_user_id: plan.holder_user_id ?? null,
+                        executor_user_id: plan.executor_user_id ?? null,
                         tenor: plan.tenor,
                         start_period: plan.schedule[0],
                         end_period: plan.schedule[plan.schedule.length - 1],

@@ -49,6 +49,7 @@ export interface InstallmentPlanEntry {
     due_day?: number;
     coa_id?: string | null;
     holder_user_id?: string | null;
+    executor_user_id?: string | null;
     principal_per_month?: number;
     interest_per_month?: number;
     schedule: string[]; // YYYY-MM[]
@@ -62,6 +63,7 @@ export interface ScheduledBillEntry {
     amount: number;
     coa_id: string;
     holder_user_id?: string | null;
+    executor_user_id?: string | null;
     due_date: string; // YYYY-MM-DD
     period_key: string; // YYYY-MM
     bill_type?: "REGULAR" | "ARREARS";

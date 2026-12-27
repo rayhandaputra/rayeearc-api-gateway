@@ -3382,6 +3382,7 @@ var dashboardService = {
           status: "unpaid",
           coa_id: b.coa_id,
           holder_user_id: b.holder_user_id ?? null,
+          executor_user_id: b.executor_user_id ?? null,
           note: b.note ?? null
         });
       }
@@ -3418,6 +3419,7 @@ var dashboardService = {
             loan_journal_id: plan.loan_journal_id,
             coa_id: plan.coa_id ?? null,
             holder_user_id: plan.holder_user_id ?? null,
+            executor_user_id: plan.executor_user_id ?? null,
             tenor: plan.tenor,
             start_period: plan.schedule[0],
             end_period: plan.schedule[plan.schedule.length - 1],
@@ -6599,14 +6601,16 @@ var tvService = {
     const planByLoanId = new Map(
       (debtGroup?.meta?.installments ?? []).map((p) => [p.loan_journal_id, p])
     );
+    const billById = new Map((billsGroup?.meta?.bills ?? []).map((b) => [b.id, b]));
     const memberLabelById = new Map(
       dash.family_members.map((m) => [m.id, m.member_label || m.name])
     );
     const enrichedBills = dash.active_bills_and_installments.map((b) => {
       const plan = b.loan_journal_id ? planByLoanId.get(b.loan_journal_id) : void 0;
-      const holderUserId = b.holder_user_id ?? plan?.holder_user_id ?? null;
+      const billEntry = b.kind === "BILL" ? billById.get(b.id) : void 0;
+      const holderUserId = b.holder_user_id ?? plan?.holder_user_id ?? billEntry?.holder_user_id ?? null;
       const holderLabel = holderUserId ? memberLabelById.get(holderUserId) ?? "Anggota" : "Keluarga";
-      const executorUserId = plan?.executor_user_id ?? holderUserId;
+      const executorUserId = b.executor_user_id ?? plan?.executor_user_id ?? billEntry?.executor_user_id ?? holderUserId;
       const executorLabel = executorUserId ? memberLabelById.get(executorUserId) ?? "Anggota" : "Keluarga";
       if (!plan) {
         return {
