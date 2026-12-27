@@ -6599,15 +6599,25 @@ var tvService = {
     }));
     const fromKey = shiftPeriod(dash.period.year, dash.period.month, -1);
     const toKey = shiftPeriod(dash.period.year, dash.period.month, 4);
-    const [debtGroup, coaMetaRows, salaryTimeline] = await Promise.all([
+    const [debtGroup, billsGroup, coaMetaRows, salaryTimeline, adjRows] = await Promise.all([
       accountingDb.select().from(accountingGroups).where(eq17(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT)).then((r) => r[0]),
+      accountingDb.select().from(accountingGroups).where(eq17(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS)).then((r) => r[0]),
       accountingDb.select({
         id: accountingCoas.id,
-        isSpendableCash: accountingCoas.isSpendableCash
+        isSpendableCash: accountingCoas.isSpendableCash,
+        fundHolderUserId: accountingCoas.fundHolderUserId,
+        isFamilyBudget: accountingCoas.isFamilyBudget
       }).from(accountingCoas).where(eq17(accountingCoas.isActive, true)),
-      salaryService.getTimeline(fromKey, toKey).catch(() => ({ timeline: [] }))
+      salaryService.getTimeline(fromKey, toKey).catch(() => ({ timeline: [] })),
+      accountingDb.select().from(accountingBudgetAdjustments).where(eq17(accountingBudgetAdjustments.familyCode, params.familyCode))
     ]);
     const spendableMap = new Map(coaMetaRows.map((r) => [r.id, r.isSpendableCash]));
+    const coaOwnerMap = new Map(
+      coaMetaRows.map((r) => [
+        r.id,
+        { holderId: r.fundHolderUserId, isFamily: r.isFamilyBudget }
+      ])
+    );
     const planByLoanId = new Map(
       (debtGroup?.meta?.installments ?? []).map((p) => [p.loan_journal_id, p])
     );
@@ -6625,19 +6635,64 @@ var tvService = {
       amount: t.amount,
       recorded_by: t.recorded_by ?? "Keluarga"
     }));
-    const plannedCommitment = dash.summary.total_monthly_commitment ?? dash.summary.total_expense_budget + dash.summary.total_bills + dash.summary.total_installments;
-    const cashflowSeries = (salaryTimeline.timeline ?? []).slice(0, 6).map((t) => {
-      const [, mStr] = t.period_key.split("-");
-      const mIdx = Math.max(0, Math.min(11, (Number(mStr) || 1) - 1));
-      const isCurrent = t.period_key === dash.period.period_key;
-      return {
-        period_key: t.period_key,
-        label: MONTH_SHORT_ID2[mIdx] ?? t.period_key,
-        income: t.amount,
-        commitment: isCurrent ? Math.max(dash.summary.total_spending, plannedCommitment) : plannedCommitment,
-        is_current: isCurrent
+    const timelineSlice = (salaryTimeline.timeline ?? []).slice(0, 6);
+    const parentExpenseCoas = dash.coas.filter((c) => c.type === "EXPENSE" && !c.parent_id);
+    const allBillEntries = billsGroup?.meta?.bills ?? [];
+    const allInstallmentPlans = debtGroup?.meta?.installments ?? [];
+    const buildCashflowForScope = (scopeKey) => {
+      const matchesOwner = (holderId, isFamily = false) => {
+        if (scopeKey === "ALL") return true;
+        if (scopeKey === "FAMILY") return isFamily || !holderId;
+        return !isFamily && holderId === scopeKey;
       };
-    });
+      const baseBudget = parentExpenseCoas.filter((c) => matchesOwner(c.fund_holder_user_id, c.is_family_budget)).reduce((s, c) => s + (c.effective_budget || c.monthly_budget || 0), 0);
+      return timelineSlice.map((t) => {
+        const [yStr, mStr] = t.period_key.split("-");
+        const y = Number(yStr) || dash.period.year;
+        const m = Number(mStr) || dash.period.month;
+        const cycle = resolvePaydayCycle(y, m);
+        const mIdx = Math.max(0, Math.min(11, m - 1));
+        const isCurrent = t.period_key === dash.period.period_key;
+        const adjDelta = adjRows.filter((a) => {
+          if (a.periodKey !== t.period_key) return false;
+          const meta = coaOwnerMap.get(a.coaId);
+          return matchesOwner(meta?.holderId ?? null, meta?.isFamily ?? false);
+        }).reduce((s, a) => s + Number(a.deltaAmount), 0);
+        const billsInCycle = allBillEntries.filter(
+          (b) => matchesOwner(b.holder_user_id ?? null, false) && b.due_date >= cycle.start_date && b.due_date <= cycle.end_date
+        ).reduce((s, b) => s + b.amount, 0);
+        let installmentsInCycle = 0;
+        for (const plan of allInstallmentPlans) {
+          if (!matchesOwner(plan.holder_user_id ?? null, false)) continue;
+          const paidSet = new Set(plan.paid_periods ?? []);
+          const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
+          for (const pk of plan.schedule) {
+            if (paidSet.has(pk)) continue;
+            const dueDate = `${pk}-${dueDayStr}`;
+            if (dueDate >= cycle.start_date && dueDate <= cycle.end_date) {
+              installmentsInCycle += plan.per_month;
+            }
+          }
+        }
+        const incomeVal = scopeKey === "ALL" || scopeKey === "FAMILY" || scopeKey === "usr_husband" ? t.amount : 0;
+        const commitmentVal = Math.max(0, baseBudget + adjDelta) + billsInCycle + installmentsInCycle;
+        return {
+          period_key: t.period_key,
+          label: MONTH_SHORT_ID2[mIdx] ?? t.period_key,
+          income: incomeVal,
+          commitment: commitmentVal,
+          is_current: isCurrent
+        };
+      });
+    };
+    const cashflowByScope = {
+      ALL: buildCashflowForScope("ALL"),
+      FAMILY: buildCashflowForScope("FAMILY")
+    };
+    for (const m of dash.family_members) {
+      cashflowByScope[m.id] = buildCashflowForScope(m.id);
+    }
+    const cashflowSeries = cashflowByScope.ALL;
     const memberLabelById = new Map(
       dash.family_members.map((m) => [m.id, m.member_label || m.name])
     );
@@ -6714,7 +6769,8 @@ var tvService = {
       active_bills: enrichedBills,
       wallets,
       recent_activities: recentActivities,
-      cashflow_series: cashflowSeries
+      cashflow_series: cashflowSeries,
+      cashflow_by_scope: cashflowByScope
     };
   }
 };
