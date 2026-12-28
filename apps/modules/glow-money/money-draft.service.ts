@@ -1,7 +1,9 @@
 import { and, eq, gt, sql } from "drizzle-orm";
+import { ulid } from "ulid";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "../../builder";
 import {
     accountingAiDrafts,
+    accountingBudgetAdjustments,
     accountingCoas,
     accountingDb,
     type AiDraftPayload,
@@ -140,6 +142,7 @@ export const moneyDraftService = {
                     gross_amount: p.amount,
                     discount_amount: p.discount_amount ?? 0,
                     expense_date: p.transaction_date,
+                    period_key: p.period_key ?? undefined,
                     note: p.note ?? undefined,
                 });
             } else if (p.kind === "INCOME" && p.target_coa_id) {
@@ -186,7 +189,7 @@ export const moneyDraftService = {
                     idempotency_key: `draft:${p.draft_id}`,
                 });
             } else if (p.kind === "CREATE_ARREARS") {
-                await transactionService.createBill({
+                const createdBill = await transactionService.createBill({
                     kind: "ARREARS",
                     title: p.bill_title || p.category_name,
                     amount: p.amount,
@@ -195,6 +198,19 @@ export const moneyDraftService = {
                     due_date: p.due_date || p.transaction_date,
                     note: p.note ?? undefined,
                 });
+                if (p.gali_lobang_coa_id && p.gali_lobang_period_key) {
+                    const adjId = `badj_${ulid()}`;
+                    await accountingDb.insert(accountingBudgetAdjustments).values({
+                        id: adjId,
+                        familyCode: familyCode,
+                        periodKey: p.gali_lobang_period_key,
+                        coaId: p.gali_lobang_coa_id,
+                        deltaAmount: -Math.abs(p.amount),
+                        reason: `Tunggakan: ${p.bill_title || p.category_name}`,
+                        sourceBillId: (createdBill as { id?: string } | undefined)?.id ?? null,
+                        createdByUserId: userId,
+                    });
+                }
             } else if (p.kind === "CREATE_BILL") {
                 await transactionService.createBill({
                     kind: "RECURRING_BILL",

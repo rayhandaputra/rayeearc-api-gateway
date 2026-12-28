@@ -239,8 +239,9 @@ export const formulaService = {
 
         for (const r of cycleMutRows) {
             if (!inScope(r.coaId)) continue;
-            const isSalary = r.referenceType === "AUTO_SALARY";
-            const inCycle = isSalary
+            const bindByPeriodKey =
+                r.referenceType === "AUTO_SALARY" || r.referenceType === "MANUAL_EXPENSE";
+            const inCycle = bindByPeriodKey
                 ? r.periodKey === params.cycle.cycle_key
                 : r.journalDate >= params.cycle.start_date && r.journalDate <= params.cycle.end_date;
             if (!inCycle) continue;

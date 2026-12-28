@@ -17,6 +17,7 @@ import {
     assertSufficientAssetBalance,
     formatPeriodKey,
     insertBalancedJournal,
+    resolvePaydayCycleKeyFromDate,
     toPeriodKey,
     type MutationInput,
 } from "./ledger.helper";
@@ -42,6 +43,7 @@ export const transactionService = {
         gross_amount: number;
         discount_amount: number;
         expense_date: string;
+        period_key?: string;
         note?: string;
         recorded_by?: "Suami" | "Istri";
     }) {
@@ -56,7 +58,7 @@ export const transactionService = {
         }
 
         const netCashPaid = input.gross_amount - input.discount_amount;
-        const periodKey = toPeriodKey(input.expense_date);
+        const periodKey = input.period_key ?? resolvePaydayCycleKeyFromDate(input.expense_date);
 
         const [expenseCoa] = await accountingDb
             .select()

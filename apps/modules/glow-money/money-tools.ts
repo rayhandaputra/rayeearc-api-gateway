@@ -7,6 +7,7 @@ import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
 import { featureNoteService } from "./feature-note.service";
+import { resolvePaydayCycleKeyFromDate } from "./ledger.helper";
 import { moneyDraftService } from "./money-draft.service";
 import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
@@ -118,6 +119,24 @@ async function matchCoaByNameOrId(
         if (/bansos|pemerintah|subsidi|bantuan|bonus|hadiah|thr|lainnya/.test(q)) {
             const otherCoa = pool.find((r) => r.id === "coa_03");
             if (otherCoa) return { ok: true, coa: otherCoa };
+        }
+    }
+
+    // Alias ramah orang awam untuk kategori belanja & dompet anggota
+    if (allowedTypes?.includes("EXPENSE")) {
+        if (/jajan\s*(ean|rayhan|suami)|uang\s*jajan/.test(q)) {
+            const jajanCoa = pool.find((r) => r.id === "01MAHAR9284053DM9DPWNR4S16");
+            if (jajanCoa) return { ok: true, coa: jajanCoa };
+        }
+    }
+    if (allowedTypes?.includes("ASSET")) {
+        if (/uang\s*istri|dompet\s*istri|kas\s*istri/.test(q)) {
+            const wifeCoa = pool.find((r) => r.id === "coa_20");
+            if (wifeCoa) return { ok: true, coa: wifeCoa };
+        }
+        if (/uang\s*suami|bank\s*suami|payroll/.test(q)) {
+            const husbCoa = pool.find((r) => r.id === "coa_01");
+            if (husbCoa) return { ok: true, coa: husbCoa };
         }
     }
 
@@ -368,7 +387,11 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
 
             let resolvedBillId = input.bill_or_installment_id ?? null;
             let resolvedPaymentType = input.payment_type ?? null;
-            let resolvedPeriodKey = input.period_key ?? input.transaction_date.slice(0, 7);
+            let resolvedPeriodKey =
+                input.period_key ??
+                (input.kind === "EXPENSE"
+                    ? resolvePaydayCycleKeyFromDate(input.transaction_date)
+                    : input.transaction_date.slice(0, 7));
             let resolvedLabel = targetCoa?.name ?? "-";
             let remainingAfterPay: number | null = null;
             let enrichedNote = input.note?.trim() || "";
@@ -489,6 +512,7 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
             amount: z.number().int().positive(),
             category_name: z.string().optional(),
             gali_lobang_category_name: z.string().optional(),
+            period_key: z.string().regex(/^\d{4}-\d{2}$/).optional(),
             transaction_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
             note: z.string().max(240).optional(),
         }),
@@ -498,10 +522,14 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                 const m = await matchCoaByNameOrId(input.category_name, undefined, ["EXPENSE"]);
                 if (m.ok) expenseCoaId = m.coa.id;
             }
+            const resolvedPeriod = input.period_key ?? resolvePaydayCycleKeyFromDate(input.transaction_date);
+            let galiCoaId: string | null = null;
             let galiLabel = "";
             if (input.gali_lobang_category_name) {
                 const g = await matchCoaByNameOrId(input.gali_lobang_category_name, undefined, ["EXPENSE"]);
-                if (g.ok) galiLabel = `Sementara dari budget ${g.coa.name}`;
+                if (!g.ok) return g;
+                galiCoaId = g.coa.id;
+                galiLabel = `Potong dari budget ${g.coa.name} (${resolvedPeriod})`;
             }
             const combinedNote = [galiLabel, input.note?.trim()].filter(Boolean).join(" · ");
             const savedDraft = await moneyDraftService.createDraft(
@@ -520,10 +548,12 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                     bill_title: input.title,
                     bill_or_installment_id: null,
                     payment_type: null,
-                    period_key: input.transaction_date.slice(0, 7),
+                    period_key: resolvedPeriod,
                     planned_transfer_id: null,
                     transaction_date: input.transaction_date,
                     due_date: input.transaction_date,
+                    gali_lobang_coa_id: galiCoaId,
+                    gali_lobang_period_key: galiCoaId ? resolvedPeriod : null,
                     note: combinedNote || null,
                 },
                 familyCode,

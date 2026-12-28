@@ -39,6 +39,14 @@ export const toPeriodKey = (dateStr: string) => dateStr.slice(0, 7);
 export const formatPeriodKey = (year: number, month: number) =>
     `${year}-${String(month).padStart(2, "0")}`;
 
+export function resolvePaydayCycleKeyFromDate(dateStr: string): string {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    if (!y || !m || !d) return dateStr.slice(0, 7);
+    if (d >= 28) return formatPeriodKey(y, m);
+    if (m === 1) return formatPeriodKey(y - 1, 12);
+    return formatPeriodKey(y, m - 1);
+}
+
 export async function assertSufficientAssetBalance(
     tx: DbTx,
     coaId: string,

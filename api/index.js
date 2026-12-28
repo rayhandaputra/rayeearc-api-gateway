@@ -2187,7 +2187,7 @@ import { stepCountIs, streamText } from "ai";
 init_accounting_db();
 import { tool } from "ai";
 import { and as and13, eq as eq15 } from "drizzle-orm";
-import { ulid as ulid9 } from "ulid";
+import { ulid as ulid10 } from "ulid";
 import { z as z6 } from "zod";
 
 // apps/modules/glow-money/category.service.ts
@@ -2207,6 +2207,13 @@ import { and as and3, eq as eq3, inArray, sql as sql6 } from "drizzle-orm";
 import { ulid as ulid3 } from "ulid";
 var toPeriodKey = (dateStr) => dateStr.slice(0, 7);
 var formatPeriodKey = (year, month) => `${year}-${String(month).padStart(2, "0")}`;
+function resolvePaydayCycleKeyFromDate(dateStr) {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!y || !m || !d) return dateStr.slice(0, 7);
+  if (d >= 28) return formatPeriodKey(y, m);
+  if (m === 1) return formatPeriodKey(y - 1, 12);
+  return formatPeriodKey(y, m - 1);
+}
 async function assertSufficientAssetBalance(tx, coaId, requiredAmount, accountLabel) {
   if (requiredAmount <= 0) return 0;
   const [coa] = await tx.select({ id: accountingCoas.id, name: accountingCoas.name, type: accountingCoas.type }).from(accountingCoas).where(eq3(accountingCoas.id, coaId)).for("update");
@@ -2465,8 +2472,8 @@ var formulaService = {
     const pocketOutByCoa = /* @__PURE__ */ new Map();
     for (const r of cycleMutRows) {
       if (!inScope(r.coaId)) continue;
-      const isSalary = r.referenceType === "AUTO_SALARY";
-      const inCycle = isSalary ? r.periodKey === params.cycle.cycle_key : r.journalDate >= params.cycle.start_date && r.journalDate <= params.cycle.end_date;
+      const bindByPeriodKey = r.referenceType === "AUTO_SALARY" || r.referenceType === "MANUAL_EXPENSE";
+      const inCycle = bindByPeriodKey ? r.periodKey === params.cycle.cycle_key : r.journalDate >= params.cycle.start_date && r.journalDate <= params.cycle.end_date;
       if (!inCycle) continue;
       const c = coaMap.get(r.coaId);
       if (!c) continue;
@@ -2939,7 +2946,7 @@ var creditCardService = {
 
 // apps/modules/glow-money/dashboard.service.ts
 init_accounting_db();
-import { and as and7, desc as desc2, eq as eq8, gte as gte4, lte as lte4, ne as ne3, or as or2, sql as sql9 } from "drizzle-orm";
+import { and as and7, desc as desc2, eq as eq8, gte as gte4, inArray as inArray2, lte as lte4, ne as ne3, or as or2, sql as sql9 } from "drizzle-orm";
 
 // apps/modules/glow-money/salary.service.ts
 init_builder();
@@ -3225,11 +3232,12 @@ var dashboardService = {
           ne3(accountingLedgerJournals.referenceType, "REVERSAL"),
           or2(
             and7(
-              eq8(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+              inArray2(accountingLedgerJournals.referenceType, ["AUTO_SALARY", "MANUAL_EXPENSE"]),
               eq8(accountingLedgerJournals.periodKey, periodKey)
             ),
             and7(
               ne3(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+              ne3(accountingLedgerJournals.referenceType, "MANUAL_EXPENSE"),
               gte4(accountingLedgerJournals.journalDate, activeCycle.start_date),
               lte4(accountingLedgerJournals.journalDate, activeCycle.end_date)
             )
@@ -3735,6 +3743,7 @@ var featureNoteService = {
 init_builder();
 init_accounting_db();
 import { and as and10, eq as eq12, gt as gt2, sql as sql12 } from "drizzle-orm";
+import { ulid as ulid7 } from "ulid";
 
 // apps/modules/glow-money/debt.service.ts
 init_builder();
@@ -3915,7 +3924,7 @@ var transactionService = {
       throw new BadRequestError("discount_amount cannot exceed gross_amount");
     }
     const netCashPaid = input.gross_amount - input.discount_amount;
-    const periodKey = toPeriodKey(input.expense_date);
+    const periodKey = input.period_key ?? resolvePaydayCycleKeyFromDate(input.expense_date);
     const [expenseCoa] = await accountingDb.select().from(accountingCoas).where(eq11(accountingCoas.id, input.coa_id));
     if (!expenseCoa || expenseCoa.type !== "EXPENSE") {
       throw new BadRequestError("Invalid EXPENSE COA");
@@ -4905,6 +4914,7 @@ var moneyDraftService = {
           gross_amount: p.amount,
           discount_amount: p.discount_amount ?? 0,
           expense_date: p.transaction_date,
+          period_key: p.period_key ?? void 0,
           note: p.note ?? void 0
         });
       } else if (p.kind === "INCOME" && p.target_coa_id) {
@@ -4949,7 +4959,7 @@ var moneyDraftService = {
           idempotency_key: `draft:${p.draft_id}`
         });
       } else if (p.kind === "CREATE_ARREARS") {
-        await transactionService.createBill({
+        const createdBill = await transactionService.createBill({
           kind: "ARREARS",
           title: p.bill_title || p.category_name,
           amount: p.amount,
@@ -4958,6 +4968,19 @@ var moneyDraftService = {
           due_date: p.due_date || p.transaction_date,
           note: p.note ?? void 0
         });
+        if (p.gali_lobang_coa_id && p.gali_lobang_period_key) {
+          const adjId = `badj_${ulid7()}`;
+          await accountingDb.insert(accountingBudgetAdjustments).values({
+            id: adjId,
+            familyCode,
+            periodKey: p.gali_lobang_period_key,
+            coaId: p.gali_lobang_coa_id,
+            deltaAmount: -Math.abs(p.amount),
+            reason: `Tunggakan: ${p.bill_title || p.category_name}`,
+            sourceBillId: createdBill?.id ?? null,
+            createdByUserId: userId
+          });
+        }
       } else if (p.kind === "CREATE_BILL") {
         await transactionService.createBill({
           kind: "RECURRING_BILL",
@@ -5084,11 +5107,11 @@ var moneyDraftService = {
 // apps/modules/glow-money/tv-event.service.ts
 init_accounting_db();
 import { and as and11, asc as asc4, desc as desc5, eq as eq13, gt as gt3, lt, sql as sql13 } from "drizzle-orm";
-import { ulid as ulid7 } from "ulid";
+import { ulid as ulid8 } from "ulid";
 var DEFAULT_TTL_SECONDS = 60;
 var tvEventService = {
   async emit(params) {
-    const id = `tve_${ulid7()}`;
+    const id = `tve_${ulid8()}`;
     const ttl = params.ttlSeconds ?? DEFAULT_TTL_SECONDS;
     const expiresAt = new Date(Date.now() + ttl * 1e3);
     await accountingDb.insert(accountingTvEvents).values({
@@ -5154,7 +5177,7 @@ init_builder();
 init_accounting_db();
 init_auth_service();
 import { and as and12, asc as asc5, eq as eq14, inArray as inArray4 } from "drizzle-orm";
-import { ulid as ulid8 } from "ulid";
+import { ulid as ulid9 } from "ulid";
 var userService = {
   async listUsersWithResponsibilities(familyCode = "FAM_RAYHAN", year, month) {
     const activeCycle = resolveActivePaydayCycle();
@@ -5225,7 +5248,7 @@ var userService = {
       throw new ConflictError("Email sudah terdaftar");
     }
     const passwordHash = await hashPassword(input.password);
-    const id = `usr_${ulid8()}`;
+    const id = `usr_${ulid9()}`;
     const [created] = await accountingDb.insert(users).values({
       id,
       email: normalizedEmail,
@@ -5378,6 +5401,22 @@ async function matchCoaByNameOrId(nameQuery, idFallback, allowedTypes) {
     if (/bansos|pemerintah|subsidi|bantuan|bonus|hadiah|thr|lainnya/.test(q)) {
       const otherCoa = pool2.find((r) => r.id === "coa_03");
       if (otherCoa) return { ok: true, coa: otherCoa };
+    }
+  }
+  if (allowedTypes?.includes("EXPENSE")) {
+    if (/jajan\s*(ean|rayhan|suami)|uang\s*jajan/.test(q)) {
+      const jajanCoa = pool2.find((r) => r.id === "01MAHAR9284053DM9DPWNR4S16");
+      if (jajanCoa) return { ok: true, coa: jajanCoa };
+    }
+  }
+  if (allowedTypes?.includes("ASSET")) {
+    if (/uang\s*istri|dompet\s*istri|kas\s*istri/.test(q)) {
+      const wifeCoa = pool2.find((r) => r.id === "coa_20");
+      if (wifeCoa) return { ok: true, coa: wifeCoa };
+    }
+    if (/uang\s*suami|bank\s*suami|payroll/.test(q)) {
+      const husbCoa = pool2.find((r) => r.id === "coa_01");
+      if (husbCoa) return { ok: true, coa: husbCoa };
     }
   }
   const exact = pool2.filter((r) => r.name.toLowerCase() === q);
@@ -5600,7 +5639,7 @@ function createMoneyAgentTools(ctx) {
         }
         let resolvedBillId = input.bill_or_installment_id ?? null;
         let resolvedPaymentType = input.payment_type ?? null;
-        let resolvedPeriodKey = input.period_key ?? input.transaction_date.slice(0, 7);
+        let resolvedPeriodKey = input.period_key ?? (input.kind === "EXPENSE" ? resolvePaydayCycleKeyFromDate(input.transaction_date) : input.transaction_date.slice(0, 7));
         let resolvedLabel = targetCoa?.name ?? "-";
         let remainingAfterPay = null;
         let enrichedNote = input.note?.trim() || "";
@@ -5671,7 +5710,7 @@ function createMoneyAgentTools(ctx) {
         }
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: input.kind,
             kind_label: KIND_LABELS[input.kind],
@@ -5708,6 +5747,7 @@ function createMoneyAgentTools(ctx) {
         amount: z6.number().int().positive(),
         category_name: z6.string().optional(),
         gali_lobang_category_name: z6.string().optional(),
+        period_key: z6.string().regex(/^\d{4}-\d{2}$/).optional(),
         transaction_date: z6.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         note: z6.string().max(240).optional()
       }),
@@ -5717,15 +5757,19 @@ function createMoneyAgentTools(ctx) {
           const m = await matchCoaByNameOrId(input.category_name, void 0, ["EXPENSE"]);
           if (m.ok) expenseCoaId = m.coa.id;
         }
+        const resolvedPeriod = input.period_key ?? resolvePaydayCycleKeyFromDate(input.transaction_date);
+        let galiCoaId = null;
         let galiLabel = "";
         if (input.gali_lobang_category_name) {
           const g = await matchCoaByNameOrId(input.gali_lobang_category_name, void 0, ["EXPENSE"]);
-          if (g.ok) galiLabel = `Sementara dari budget ${g.coa.name}`;
+          if (!g.ok) return g;
+          galiCoaId = g.coa.id;
+          galiLabel = `Potong dari budget ${g.coa.name} (${resolvedPeriod})`;
         }
         const combinedNote = [galiLabel, input.note?.trim()].filter(Boolean).join(" \xB7 ");
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "CREATE_ARREARS",
             kind_label: KIND_LABELS.CREATE_ARREARS,
@@ -5739,10 +5783,12 @@ function createMoneyAgentTools(ctx) {
             bill_title: input.title,
             bill_or_installment_id: null,
             payment_type: null,
-            period_key: input.transaction_date.slice(0, 7),
+            period_key: resolvedPeriod,
             planned_transfer_id: null,
             transaction_date: input.transaction_date,
             due_date: input.transaction_date,
+            gali_lobang_coa_id: galiCoaId,
+            gali_lobang_period_key: galiCoaId ? resolvedPeriod : null,
             note: combinedNote || null
           },
           familyCode,
@@ -5768,7 +5814,7 @@ function createMoneyAgentTools(ctx) {
         }
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "CREATE_BILL",
             kind_label: KIND_LABELS.CREATE_BILL,
@@ -5813,7 +5859,7 @@ function createMoneyAgentTools(ctx) {
         const schedSummary = [freqText, daysText, perOccText].filter(Boolean).join(" \xB7 ");
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "SET_BUDGET_SCHEDULE",
             kind_label: KIND_LABELS.SET_BUDGET_SCHEDULE,
@@ -5904,7 +5950,7 @@ function createMoneyAgentTools(ctx) {
         const perMonth = Math.ceil(input.total_amount / input.tenor);
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "CREATE_INSTALLMENT",
             kind_label: KIND_LABELS.CREATE_INSTALLMENT,
@@ -5970,7 +6016,7 @@ function createMoneyAgentTools(ctx) {
         const nextAmt = input.new_amount ?? target.amount;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "UPDATE_BILL",
             kind_label: KIND_LABELS.UPDATE_BILL,
@@ -6029,7 +6075,7 @@ function createMoneyAgentTools(ctx) {
         const target = matches[0];
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "DELETE_BILL",
             kind_label: KIND_LABELS.DELETE_BILL,
@@ -6081,7 +6127,7 @@ function createMoneyAgentTools(ctx) {
         if (!holderMatch.ok) return holderMatch;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "CREATE_CATEGORY",
             kind_label: KIND_LABELS.CREATE_CATEGORY,
@@ -6141,7 +6187,7 @@ function createMoneyAgentTools(ctx) {
         const amt = input.new_monthly_budget ?? 0;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "UPDATE_CATEGORY",
             kind_label: KIND_LABELS.UPDATE_CATEGORY,
@@ -6183,7 +6229,7 @@ function createMoneyAgentTools(ctx) {
         if (!cMatch.ok) return cMatch;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "DELETE_CATEGORY",
             kind_label: KIND_LABELS.DELETE_CATEGORY,
@@ -6225,7 +6271,7 @@ function createMoneyAgentTools(ctx) {
         if (!accMatch.ok) return accMatch;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "BORROW_SAVINGS",
             kind_label: KIND_LABELS.BORROW_SAVINGS,
@@ -6266,7 +6312,7 @@ function createMoneyAgentTools(ctx) {
         if (!accMatch.ok) return accMatch;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "CC_ROLLOVER",
             kind_label: KIND_LABELS.CC_ROLLOVER,
@@ -6301,7 +6347,7 @@ function createMoneyAgentTools(ctx) {
       execute: async (input) => {
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid9()}`,
+            draft_id: `drf_${ulid10()}`,
             status: "DRAFT",
             kind: "UPSERT_SALARY_SCHEDULE",
             kind_label: KIND_LABELS.UPSERT_SALARY_SCHEDULE,
@@ -6487,7 +6533,9 @@ var MONEY_AGENT_SYSTEM_PROMPT = [
   "11) Untuk mencatat tunggakan/nunggak dadakan ('catat tunggakan ... sementara dari budget ...'), panggil createArrearsDraft. Untuk mencatat hutang/tagihan 1 bulan ('catat hutang SPayLater ...'), panggil createBillDraft. Untuk cicilan multi-bulan / split cicilan ('split cicilan 3 bulan'), panggil createInstallmentDraft. Untuk bayar tagihan/cicilan/nunggak (termasuk bayar sebagian atau Gali Lobang dari anggaran tertentu), panggil createTransactionDraft dengan kind='PAY_BILL' (isi gali_lobang_category_name bila disebut). Untuk mengatur anggaran bulanan + jadwal mingguan, panggil createBudgetScheduleDraft.",
   "12) Untuk tambah/edit/hapus kategori anggaran gunakan createCategoryDraft / createUpdateCategoryDraft / createDeleteCategoryDraft. Untuk edit/hapus tagihan gunakan createUpdateBillDraft / createDeleteBillDraft. Untuk pinjam tabungan gunakan createBorrowSavingsDraft, rollover CC gunakan createCreditCardRolloverDraft, jadwal gaji gunakan createSalaryScheduleDraft. Untuk cek CC atau riwayat transaksi terbaru gunakan getHotMoneySummary / getRecentTransactions. JANGAN pernah bilang data sudah tersimpan sebelum pengguna menekan tombol Simpan.",
   "13) Untuk mencatat/melihat/menandai ide pengembangan fitur di checklist money_feature_notes (bukan transaksi uang), gunakan addFeatureNote, getFeatureNotes, atau toggleFeatureNote.",
-  "14) Pemasukan di luar gaji seperti 'hemat promo / diskon / cashback' langsung dicatat dengan createTransactionDraft(kind='INCOME', category_name='promo'); sedangkan 'bansos pemerintah / subsidi / bonus / hadiah' dicatat dengan createTransactionDraft(kind='INCOME', category_name='bansos'). Server otomatis memetakan ke akun yang benar."
+  "14) Pemasukan di luar gaji seperti 'hemat promo / diskon / cashback' langsung dicatat dengan createTransactionDraft(kind='INCOME', category_name='promo'); sedangkan 'bansos pemerintah / subsidi / bonus / hadiah' dicatat dengan createTransactionDraft(kind='INCOME', category_name='bansos'). Server otomatis memetakan ke akun yang benar.",
+  "15) Siklus anggaran berjalan tgl 28 s.d. 27 bulan berikutnya (mis. 'periode 28 desember 2026' = period_key '2026-12'). Jika tanggal transaksi sebelum 28 Des tapi pengguna menyebut 'untuk periode 28 desember', tetap isi transaction_date asli DAN set period_key='2026-12'. Jika ada beberapa transaksi dalam 1 pesan, panggil createTransactionDraft untuk masing-masing transaksi. Jika 1 transaksi patungan 2 rekening (mis. '10.000 + ditambahin uang istri 20.000'), pecah jadi 2 draf terpisah (10.000 rekening Suami/Bank Payroll + 20.000 Dompet Istri). Jika ada tahun typo (mis. 2025 di tengah rangkaian 2026), gunakan tahun konsisten 2026 dan sebutkan di balasan.",
+  "16) Untuk mencatat 'hutang <barang> ke istri dari budget <pos>' (mis. '25.000 hutang tas slempang ke istri dari budget jajan ean di periode anggaran 28 desember 2026'), panggil createArrearsDraft dengan title='<barang> (ke Istri)', gali_lobang_category_name='<pos>', period_key siklus yang diminta (mis. '2026-12')."
 ].join(" ");
 var openai = createOpenAI({
   apiKey: AI_CONFIG.apiKey,

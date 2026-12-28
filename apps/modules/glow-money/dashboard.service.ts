@@ -79,11 +79,12 @@ export const dashboardService = {
                             ne(accountingLedgerJournals.referenceType, "REVERSAL"),
                             or(
                                 and(
-                                    eq(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+                                    inArray(accountingLedgerJournals.referenceType, ["AUTO_SALARY", "MANUAL_EXPENSE"]),
                                     eq(accountingLedgerJournals.periodKey, periodKey),
                                 ),
                                 and(
                                     ne(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+                                    ne(accountingLedgerJournals.referenceType, "MANUAL_EXPENSE"),
                                     gte(accountingLedgerJournals.journalDate, activeCycle.start_date),
                                     lte(accountingLedgerJournals.journalDate, activeCycle.end_date),
                                 ),
