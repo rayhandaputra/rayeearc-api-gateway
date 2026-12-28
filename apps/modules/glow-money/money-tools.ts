@@ -7,6 +7,7 @@ import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
 import { featureNoteService } from "./feature-note.service";
+import { resolveActivePaydayCycle } from "./formula.service";
 import { resolvePaydayCycleKeyFromDate } from "./ledger.helper";
 import { moneyDraftService } from "./money-draft.service";
 import { salaryService } from "./salary.service";
@@ -565,15 +566,16 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
 
     createBillDraft: tool({
         description:
-            "Buat draf tagihan atau hutang baru (mis. SPayLater 1 bulan). Tidak menulis ke database sebelum pengguna menekan Simpan.",
+            "Buat draf tagihan atau hutang baru (mis. SPayLater 1 bulan, OVO PayLater). Tidak menulis ke database sebelum pengguna menekan Simpan.",
         inputSchema: z.object({
             title: z.string().min(1).max(200),
             amount: z.number().int().positive(),
-            due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+            due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
             category_name: z.string().optional(),
             note: z.string().max(240).optional(),
         }),
         execute: async (input) => {
+            const dueDate = input.due_date ?? resolveActivePaydayCycle().end_date;
             let expenseCoaId: string | null = null;
             if (input.category_name) {
                 const m = await matchCoaByNameOrId(input.category_name, undefined, ["EXPENSE"]);
@@ -589,16 +591,16 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                     jumlah_teks: formatRp(input.amount),
                     discount_amount: 0,
                     account_coa_id: "",
-                    account_name: `Jatuh tempo ${input.due_date}`,
+                    account_name: `Jatuh tempo ${dueDate}`,
                     target_coa_id: expenseCoaId,
                     category_name: input.title,
                     bill_title: input.title,
                     bill_or_installment_id: null,
                     payment_type: null,
-                    period_key: input.due_date.slice(0, 7),
+                    period_key: resolvePaydayCycleKeyFromDate(dueDate),
                     planned_transfer_id: null,
-                    transaction_date: input.due_date,
-                    due_date: input.due_date,
+                    transaction_date: dueDate,
+                    due_date: dueDate,
                     note: input.note?.trim() || null,
                 },
                 familyCode,
