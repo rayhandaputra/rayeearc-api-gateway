@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte, ne, or, sql } from "drizzle-orm";
 import { ulid } from "ulid";
 import { BadRequestError, NotFoundError } from "../../builder";
 import {
@@ -75,11 +75,12 @@ export const categoryService = {
                         ne(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
                         or(
                             and(
-                                eq(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+                                inArray(accountingLedgerJournals.referenceType, ["AUTO_SALARY", "MANUAL_EXPENSE"]),
                                 eq(accountingLedgerJournals.periodKey, periodKey),
                             ),
                             and(
                                 ne(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+                                ne(accountingLedgerJournals.referenceType, "MANUAL_EXPENSE"),
                                 gte(accountingLedgerJournals.journalDate, cycle.start_date),
                                 lte(accountingLedgerJournals.journalDate, cycle.end_date),
                             ),
