@@ -7077,6 +7077,7 @@ var tvService = {
           total_commitment: 0,
           net_surplus: 0,
           installments_detail: [],
+          budgets_detail: [],
           notes: ["Belum mulai pencatatan (mulai 28 Des 2026)"]
         };
       }
@@ -7084,7 +7085,30 @@ var tvService = {
       const salAmt = isCurrent ? salaryAmount : t.amount;
       const extAmt = isCurrent ? extraIncome : 0;
       const totInc = salAmt + extAmt;
-      const expBudget = dash.summary.total_expense_budget;
+      const monthAdjs = adjRows.filter((a) => a.periodKey === t.period_key);
+      const adjByCoa = /* @__PURE__ */ new Map();
+      for (const a of monthAdjs) {
+        adjByCoa.set(a.coaId, (adjByCoa.get(a.coaId) ?? 0) + Number(a.deltaAmount));
+      }
+      const budgetsDetail = allBudgets.map((b) => {
+        const baseBudget = b.budget - (b.adjustment_amount ?? 0);
+        const monthAdj = isCurrent ? b.adjustment_amount ?? 0 : adjByCoa.get(b.id) ?? 0;
+        const effBudget = Math.max(0, baseBudget + monthAdj);
+        const spent = isCurrent ? b.spent : 0;
+        const remaining = effBudget - spent;
+        return {
+          id: b.id,
+          name: b.name,
+          holder_label: b.holder_label,
+          base_budget: baseBudget,
+          adjustment_amount: monthAdj,
+          effective_budget: effBudget,
+          spent,
+          remaining,
+          has_activity: spent > 0 || monthAdj !== 0
+        };
+      }).sort((a, b) => Number(b.has_activity) - Number(a.has_activity) || b.effective_budget - a.effective_budget);
+      const expBudget = isCurrent ? dash.summary.total_expense_budget : budgetsDetail.reduce((s, b) => s + b.effective_budget, 0);
       const savTarget = totalSavingsTarget;
       let billsAmt = 0;
       if (isCurrent) {
@@ -7122,7 +7146,6 @@ var tvService = {
       if (isCurrent && (dash.summary.total_installments ?? 0) > 0 && instAmt === 0) {
         instAmt = dash.summary.total_installments ?? 0;
       }
-      const monthAdjs = adjRows.filter((a) => a.periodKey === t.period_key);
       const adjAmt = monthAdjs.reduce((s, a) => s + Number(a.deltaAmount), 0);
       const totalCommitment = expBudget + savTarget + billsAmt + instAmt;
       const netSurplus = totInc - totalCommitment;
@@ -7170,6 +7193,7 @@ var tvService = {
         total_commitment: totalCommitment,
         net_surplus: netSurplus,
         installments_detail: instDetail,
+        budgets_detail: budgetsDetail,
         notes
       };
     });
