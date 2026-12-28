@@ -39,6 +39,8 @@ import {
     reverseJournal,
     revokeTvDevice,
     saveMoneyDraft,
+    setBillVisibility,
+    setHiddenBillMembers,
     startTvQrAuth,
     transferInternalAllowance,
     transferToSavings,
@@ -64,6 +66,8 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.get("/bills", getBills);
     r.post("/bills", createBill);
     r.patch("/bills/:id", updateBill);
+    r.patch("/bills/:id/visibility", setBillVisibility);
+    r.put("/bills/hidden-members", setHiddenBillMembers);
     r.delete("/bills/:id", deleteBill);
     r.post("/bills/pay", payBill);
     r.post("/debts/borrow-savings", borrowFromSavings);

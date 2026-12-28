@@ -1259,4 +1259,77 @@ export const transactionService = {
             throw new NotFoundError("Bill or installment not found");
         });
     },
+
+    async setBillVisibility(id: string, isHidden: boolean) {
+        return accountingDb.transaction(async (tx) => {
+            const groups = await tx
+                .select()
+                .from(accountingGroups)
+                .where(
+                    inArray(accountingGroups.id, [
+                        ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
+                        ACCOUNTING_GROUP_IDS.INTERNAL_DEBT,
+                    ]),
+                );
+
+            const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
+            const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+
+            const bills = billsGroup?.meta.bills ?? [];
+            const billIdx = bills.findIndex((b) => b.id === id);
+            if (billIdx !== -1) {
+                const updated = bills.map((b, idx) =>
+                    idx === billIdx ? { ...b, is_hidden: isHidden } : b,
+                );
+                await tx
+                    .update(accountingGroups)
+                    .set({
+                        meta: { ...billsGroup!.meta, bills: updated },
+                        modifiedOn: new Date(),
+                    })
+                    .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+                return { id, is_hidden: isHidden };
+            }
+
+            const baseId = id.includes(":") ? id.split(":")[0] : id;
+            const plans = debtGroup?.meta.installments ?? [];
+            const planIdx = plans.findIndex((p) => p.loan_journal_id === baseId);
+            if (planIdx !== -1) {
+                const updated = plans.map((p, idx) =>
+                    idx === planIdx ? { ...p, is_hidden: isHidden } : p,
+                );
+                await tx
+                    .update(accountingGroups)
+                    .set({
+                        meta: { ...debtGroup!.meta, installments: updated },
+                        modifiedOn: new Date(),
+                    })
+                    .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+                return { id: baseId, is_hidden: isHidden };
+            }
+
+            throw new NotFoundError("Bill or installment not found");
+        });
+    },
+
+    async setHiddenBillMembers(hiddenMemberIds: string[]) {
+        return accountingDb.transaction(async (tx) => {
+            const [billsGroup] = await tx
+                .select()
+                .from(accountingGroups)
+                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+            if (!billsGroup) {
+                throw new NotFoundError("EXPENSE_BILLS group not found");
+            }
+            const uniqueIds = [...new Set(hiddenMemberIds)];
+            await tx
+                .update(accountingGroups)
+                .set({
+                    meta: { ...billsGroup.meta, hidden_member_ids: uniqueIds },
+                    modifiedOn: new Date(),
+                })
+                .where(eq(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+            return { hidden_member_ids: uniqueIds };
+        });
+    },
 };

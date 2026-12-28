@@ -2491,10 +2491,13 @@ var formulaService = {
     }));
     const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
     const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+    const hiddenMemberSet = new Set(billsGroup?.meta?.hidden_member_ids ?? []);
+    const isEntryHidden = (isHidden, holderId) => Boolean(isHidden || holderId && hiddenMemberSet.has(holderId));
     let unpaidBillsAndInstallments = 0;
     let sharedUnpaidBillsAndInstallments = 0;
     for (const b of billsGroup?.meta.bills ?? []) {
       if (b.coa_id === ACCOUNTING_COA_IDS.CREDIT_CARD) continue;
+      if (isEntryHidden(b.is_hidden, b.holder_user_id)) continue;
       if (b.due_date >= params.cycle.start_date && b.due_date <= params.cycle.end_date) {
         if (!isPerson || b.holder_user_id === params.userId) {
           unpaidBillsAndInstallments += b.amount;
@@ -2504,6 +2507,7 @@ var formulaService = {
       }
     }
     for (const plan of debtGroup?.meta.installments ?? []) {
+      if (isEntryHidden(plan.is_hidden, plan.holder_user_id)) continue;
       const paidSet = new Set(plan.paid_periods ?? []);
       const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
       for (const pk of plan.schedule) {
@@ -3365,10 +3369,20 @@ var dashboardService = {
     const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
     const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
     const activeBills = [];
+    const hiddenMemberIds = billsGroup?.meta?.hidden_member_ids ?? [];
+    const hiddenMemberSet = new Set(hiddenMemberIds);
+    const isEntryHidden = (isHidden, holderId) => Boolean(isHidden || holderId && hiddenMemberSet.has(holderId));
+    let hiddenBillsCount = 0;
+    let hiddenBillsTotal = 0;
     let unpaidBillsTotal = 0;
     for (const b of billsGroup?.meta.bills ?? []) {
       if (isPersonScope && b.holder_user_id !== userId) continue;
       if (b.due_date >= activeCycle.start_date && b.due_date <= activeCycle.end_date) {
+        if (isEntryHidden(b.is_hidden, b.holder_user_id)) {
+          hiddenBillsCount += 1;
+          hiddenBillsTotal += b.amount;
+          continue;
+        }
         unpaidBillsTotal += b.amount;
         activeBills.push({
           id: b.id,
@@ -3394,9 +3408,10 @@ var dashboardService = {
     let totalExternalDebt = 0;
     for (const plan of debtGroup?.meta.installments ?? []) {
       if (isPersonScope && plan.holder_user_id !== userId) continue;
+      const entryHidden = isEntryHidden(plan.is_hidden, plan.holder_user_id);
       const paidSet = new Set(plan.paid_periods ?? []);
       const unpaidCount = plan.schedule.filter((pk) => !paidSet.has(pk)).length;
-      if (plan.kind === "EXTERNAL_INSTALLMENT") {
+      if (plan.kind === "EXTERNAL_INSTALLMENT" && !entryHidden) {
         totalExternalDebt += unpaidCount * plan.per_month;
       }
       const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
@@ -3406,6 +3421,11 @@ var dashboardService = {
         if (paidSet.has(pk)) continue;
         const dueDate = `${pk}-${dueDayStr}`;
         if (dueDate >= activeCycle.start_date && dueDate <= activeCycle.end_date) {
+          if (entryHidden) {
+            hiddenBillsCount += 1;
+            hiddenBillsTotal += plan.per_month;
+            continue;
+          }
           unpaidInstallmentsTotal += plan.per_month;
           activeBills.push({
             id: `${plan.loan_journal_id}:${pk}`,
@@ -3600,6 +3620,11 @@ var dashboardService = {
       active_bills_and_installments: activeBills.sort(
         (a, b) => a.due_date.localeCompare(b.due_date)
       ),
+      hidden_bills_summary: {
+        hidden_count: hiddenBillsCount,
+        hidden_total: hiddenBillsTotal,
+        hidden_member_ids: hiddenMemberIds
+      },
       category_allocations: [...categoryAllocMap.values()].sort(
         (a, b) => b.amount - a.amount
       ),
@@ -4723,6 +4748,58 @@ var transactionService = {
         return { id: baseId, deleted: true };
       }
       throw new NotFoundError("Bill or installment not found");
+    });
+  },
+  async setBillVisibility(id, isHidden) {
+    return accountingDb.transaction(async (tx) => {
+      const groups = await tx.select().from(accountingGroups).where(
+        inArray3(accountingGroups.id, [
+          ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
+          ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
+        ])
+      );
+      const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
+      const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+      const bills = billsGroup?.meta.bills ?? [];
+      const billIdx = bills.findIndex((b) => b.id === id);
+      if (billIdx !== -1) {
+        const updated = bills.map(
+          (b, idx) => idx === billIdx ? { ...b, is_hidden: isHidden } : b
+        );
+        await tx.update(accountingGroups).set({
+          meta: { ...billsGroup.meta, bills: updated },
+          modifiedOn: /* @__PURE__ */ new Date()
+        }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        return { id, is_hidden: isHidden };
+      }
+      const baseId = id.includes(":") ? id.split(":")[0] : id;
+      const plans = debtGroup?.meta.installments ?? [];
+      const planIdx = plans.findIndex((p) => p.loan_journal_id === baseId);
+      if (planIdx !== -1) {
+        const updated = plans.map(
+          (p, idx) => idx === planIdx ? { ...p, is_hidden: isHidden } : p
+        );
+        await tx.update(accountingGroups).set({
+          meta: { ...debtGroup.meta, installments: updated },
+          modifiedOn: /* @__PURE__ */ new Date()
+        }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+        return { id: baseId, is_hidden: isHidden };
+      }
+      throw new NotFoundError("Bill or installment not found");
+    });
+  },
+  async setHiddenBillMembers(hiddenMemberIds) {
+    return accountingDb.transaction(async (tx) => {
+      const [billsGroup] = await tx.select().from(accountingGroups).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+      if (!billsGroup) {
+        throw new NotFoundError("EXPENSE_BILLS group not found");
+      }
+      const uniqueIds = [...new Set(hiddenMemberIds)];
+      await tx.update(accountingGroups).set({
+        meta: { ...billsGroup.meta, hidden_member_ids: uniqueIds },
+        modifiedOn: /* @__PURE__ */ new Date()
+      }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+      return { hidden_member_ids: uniqueIds };
     });
   }
 };
@@ -6631,6 +6708,57 @@ var tvService = {
     const memberLabelById = new Map(
       dash.family_members.map((m) => [m.id, m.member_label || m.name])
     );
+    const hiddenMemberIds = billsGroup?.meta?.hidden_member_ids ?? [];
+    const hiddenMemberSet = new Set(hiddenMemberIds);
+    const hiddenItems = [];
+    for (const b of billsGroup?.meta?.bills ?? []) {
+      if (b.due_date < dash.period.start_date || b.due_date > dash.period.end_date) continue;
+      const byMember = Boolean(b.holder_user_id && hiddenMemberSet.has(b.holder_user_id));
+      if (!b.is_hidden && !byMember) continue;
+      const hId = b.holder_user_id ?? null;
+      const eId = b.executor_user_id ?? hId;
+      hiddenItems.push({
+        id: b.id,
+        title: b.title,
+        amount: b.amount,
+        bill_type: b.bill_type ?? "REGULAR",
+        due_date: b.due_date,
+        holder_user_id: hId,
+        holder_label: hId ? memberLabelById.get(hId) ?? "Anggota" : "Keluarga",
+        executor_user_id: eId,
+        executor_label: eId ? memberLabelById.get(eId) ?? "Anggota" : "Keluarga",
+        is_hidden: Boolean(b.is_hidden),
+        hidden_by_member: byMember
+      });
+    }
+    for (const plan of debtGroup?.meta?.installments ?? []) {
+      const byMember = Boolean(plan.holder_user_id && hiddenMemberSet.has(plan.holder_user_id));
+      if (!plan.is_hidden && !byMember) continue;
+      const paidSet = new Set(plan.paid_periods ?? []);
+      const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
+      for (let idx = 0; idx < plan.schedule.length; idx++) {
+        const pk = plan.schedule[idx];
+        if (paidSet.has(pk)) continue;
+        const dueDate = `${pk}-${dueDayStr}`;
+        if (dueDate < dash.period.start_date || dueDate > dash.period.end_date) continue;
+        const hId = plan.holder_user_id ?? null;
+        const eId = plan.executor_user_id ?? hId;
+        hiddenItems.push({
+          id: `${plan.loan_journal_id}:${pk}`,
+          title: `${plan.title} (${idx + 1}/${plan.tenor})`,
+          amount: plan.per_month,
+          bill_type: "INSTALLMENT",
+          due_date: dueDate,
+          holder_user_id: hId,
+          holder_label: hId ? memberLabelById.get(hId) ?? "Anggota" : "Keluarga",
+          executor_user_id: eId,
+          executor_label: eId ? memberLabelById.get(eId) ?? "Anggota" : "Keluarga",
+          is_hidden: Boolean(plan.is_hidden),
+          hidden_by_member: byMember
+        });
+      }
+    }
+    const hiddenTotal = hiddenItems.reduce((s, it) => s + it.amount, 0);
     const enrichedBills = dash.active_bills_and_installments.map((b) => {
       const plan = b.loan_journal_id ? planByLoanId.get(b.loan_journal_id) : void 0;
       const billEntry = b.kind === "BILL" ? billById.get(b.id) : void 0;
@@ -6718,6 +6846,10 @@ var tvService = {
         const managedBillsTotal = memberBills.reduce((s, b) => s + b.amount, 0);
         const managedTotalResponsibility = managedTotalBudget + managedBillsTotal;
         const managedTotalRealized = managedCats.reduce((s, c) => s + c.spent, 0) + memberBills.reduce((s, b) => s + (b.paid_amount ?? 0), 0);
+        const memberHiddenItems = hiddenItems.filter(
+          (it) => it.holder_user_id === m.id || it.executor_user_id === m.id
+        );
+        const hiddenBillsTotal = memberHiddenItems.reduce((s, it) => s + it.amount, 0);
         return {
           id: m.id,
           name: m.name,
@@ -6729,6 +6861,8 @@ var tvService = {
           managed_bills_total: managedBillsTotal,
           managed_total_responsibility: managedTotalResponsibility,
           managed_total_realized: managedTotalRealized,
+          hidden_bills_total: hiddenBillsTotal,
+          hidden_bills_count: memberHiddenItems.length,
           total_spending: p.summary.total_spending,
           internal_allowance_in: p.summary.internal_allowance_in,
           internal_allowance_out: p.summary.internal_allowance_out,
@@ -6787,8 +6921,12 @@ var tvService = {
     }));
     const timelineSlice = (salaryTimeline.timeline ?? []).slice(0, 6);
     const parentExpenseCoas = dash.coas.filter((c) => c.type === "EXPENSE" && !c.parent_id);
-    const allBillEntries = billsGroup?.meta?.bills ?? [];
-    const allInstallmentPlans = debtGroup?.meta?.installments ?? [];
+    const allBillEntries = (billsGroup?.meta?.bills ?? []).filter(
+      (b) => !b.is_hidden && !(b.holder_user_id && hiddenMemberSet.has(b.holder_user_id))
+    );
+    const allInstallmentPlans = (debtGroup?.meta?.installments ?? []).filter(
+      (p) => !p.is_hidden && !(p.holder_user_id && hiddenMemberSet.has(p.holder_user_id))
+    );
     const buildCashflowForScope = (scopeKey) => {
       const matchesOwner = (holderId, isFamily = false) => {
         if (scopeKey === "ALL") return true;
@@ -7006,6 +7144,8 @@ var tvService = {
           managed_bills_total: familyManagedBillsTotal,
           managed_total_responsibility: familyTotalResponsibility,
           managed_total_realized: familyTotalRealized,
+          hidden_bills_total: hiddenTotal,
+          hidden_bills_count: hiddenItems.length,
           total_spending: dash.summary.total_spending,
           internal_allowance_in: 0,
           internal_allowance_out: 0,
@@ -7015,6 +7155,12 @@ var tvService = {
       ],
       budget_allocations: allBudgets,
       active_bills: enrichedBills,
+      hidden_summary: {
+        hidden_count: hiddenItems.length,
+        hidden_total: hiddenTotal,
+        hidden_member_ids: hiddenMemberIds,
+        items: hiddenItems
+      },
       wallets,
       recent_activities: recentActivities,
       cashflow_series: cashflowSeries,
@@ -7276,6 +7422,24 @@ var deleteBill = defineEndpoint({
     return res;
   }
 });
+var setBillVisibility = defineEndpoint({
+  params: BillIdParamSchema,
+  run: async ({ c, params }) => {
+    const body = await c.req.json().catch(() => ({}));
+    const res = await transactionService.setBillVisibility(params.id, Boolean(body.is_hidden));
+    await notifyTv(c);
+    return res;
+  }
+});
+var setHiddenBillMembers = defineEndpoint({
+  run: async ({ c }) => {
+    const body = await c.req.json().catch(() => ({}));
+    const ids = Array.isArray(body.hidden_member_ids) ? body.hidden_member_ids.filter((x) => typeof x === "string" && x.length > 0) : [];
+    const res = await transactionService.setHiddenBillMembers(ids);
+    await notifyTv(c);
+    return res;
+  }
+});
 var borrowFromSavings = defineEndpoint({
   body: BorrowSavingsSchema,
   status: http_status_default.CREATED,
@@ -7445,6 +7609,8 @@ var glowMoneyRoutes = defineModuleRoutes(
     r.get("/bills", getBills);
     r.post("/bills", createBill);
     r.patch("/bills/:id", updateBill);
+    r.patch("/bills/:id/visibility", setBillVisibility);
+    r.put("/bills/hidden-members", setHiddenBillMembers);
     r.delete("/bills/:id", deleteBill);
     r.post("/bills/pay", payBill);
     r.post("/debts/borrow-savings", borrowFromSavings);

@@ -50,6 +50,7 @@ export interface InstallmentPlanEntry {
     coa_id?: string | null;
     holder_user_id?: string | null;
     executor_user_id?: string | null;
+    is_hidden?: boolean;
     principal_per_month?: number;
     interest_per_month?: number;
     schedule: string[]; // YYYY-MM[]
@@ -70,6 +71,7 @@ export interface ScheduledBillEntry {
     period_key: string; // YYYY-MM
     bill_type?: "REGULAR" | "ARREARS";
     is_recurring?: boolean;
+    is_hidden?: boolean;
     note?: string | null;
 }
 
@@ -103,6 +105,7 @@ export interface AccountingGroupMeta {
     billing_date?: number;
     due_date?: number;
     bills?: ScheduledBillEntry[];
+    hidden_member_ids?: string[];
     planned_transfers?: Array<{
         id: string;
         title: string;

@@ -285,11 +285,15 @@ export const formulaService = {
         // 3. Unpaid bills & installments whose due_date falls inside [start_date, end_date]
         const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
         const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
+        const hiddenMemberSet = new Set<string>(billsGroup?.meta?.hidden_member_ids ?? []);
+        const isEntryHidden = (isHidden?: boolean, holderId?: string | null) =>
+            Boolean(isHidden || (holderId && hiddenMemberSet.has(holderId)));
 
         let unpaidBillsAndInstallments = 0;
         let sharedUnpaidBillsAndInstallments = 0;
         for (const b of billsGroup?.meta.bills ?? []) {
             if (b.coa_id === ACCOUNTING_COA_IDS.CREDIT_CARD) continue; // Never double-count CC bill
+            if (isEntryHidden(b.is_hidden, b.holder_user_id)) continue;
             if (b.due_date >= params.cycle.start_date && b.due_date <= params.cycle.end_date) {
                 if (!isPerson || b.holder_user_id === params.userId) {
                     unpaidBillsAndInstallments += b.amount;
@@ -300,6 +304,7 @@ export const formulaService = {
         }
 
         for (const plan of debtGroup?.meta.installments ?? []) {
+            if (isEntryHidden(plan.is_hidden, plan.holder_user_id)) continue;
             const paidSet = new Set(plan.paid_periods ?? []);
             const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
             for (const pk of plan.schedule) {

@@ -308,10 +308,23 @@ export const dashboardService = {
             due_day?: number;
         }> = [];
 
+        const hiddenMemberIds = billsGroup?.meta?.hidden_member_ids ?? [];
+        const hiddenMemberSet = new Set<string>(hiddenMemberIds);
+        const isEntryHidden = (isHidden?: boolean, holderId?: string | null) =>
+            Boolean(isHidden || (holderId && hiddenMemberSet.has(holderId)));
+
+        let hiddenBillsCount = 0;
+        let hiddenBillsTotal = 0;
+
         let unpaidBillsTotal = 0;
         for (const b of billsGroup?.meta.bills ?? []) {
             if (isPersonScope && b.holder_user_id !== userId) continue;
             if (b.due_date >= activeCycle.start_date && b.due_date <= activeCycle.end_date) {
+                if (isEntryHidden(b.is_hidden, b.holder_user_id)) {
+                    hiddenBillsCount += 1;
+                    hiddenBillsTotal += b.amount;
+                    continue;
+                }
                 unpaidBillsTotal += b.amount;
                 activeBills.push({
                     id: b.id,
@@ -338,9 +351,10 @@ export const dashboardService = {
         let totalExternalDebt = 0;
         for (const plan of debtGroup?.meta.installments ?? []) {
             if (isPersonScope && plan.holder_user_id !== userId) continue;
+            const entryHidden = isEntryHidden(plan.is_hidden, plan.holder_user_id);
             const paidSet = new Set(plan.paid_periods ?? []);
             const unpaidCount = plan.schedule.filter((pk) => !paidSet.has(pk)).length;
-            if (plan.kind === "EXTERNAL_INSTALLMENT") {
+            if (plan.kind === "EXTERNAL_INSTALLMENT" && !entryHidden) {
                 totalExternalDebt += unpaidCount * plan.per_month;
             }
             const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
@@ -350,6 +364,11 @@ export const dashboardService = {
                 if (paidSet.has(pk)) continue;
                 const dueDate = `${pk}-${dueDayStr}`;
                 if (dueDate >= activeCycle.start_date && dueDate <= activeCycle.end_date) {
+                    if (entryHidden) {
+                        hiddenBillsCount += 1;
+                        hiddenBillsTotal += plan.per_month;
+                        continue;
+                    }
                     unpaidInstallmentsTotal += plan.per_month;
                     activeBills.push({
                         id: `${plan.loan_journal_id}:${pk}`,
@@ -604,6 +623,11 @@ export const dashboardService = {
             active_bills_and_installments: activeBills.sort((a, b) =>
                 a.due_date.localeCompare(b.due_date),
             ),
+            hidden_bills_summary: {
+                hidden_count: hiddenBillsCount,
+                hidden_total: hiddenBillsTotal,
+                hidden_member_ids: hiddenMemberIds,
+            },
             category_allocations: [...categoryAllocMap.values()].sort(
                 (a, b) => b.amount - a.amount,
             ),

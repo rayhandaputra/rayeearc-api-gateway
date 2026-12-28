@@ -81,6 +81,71 @@ export const tvService = {
             dash.family_members.map((m) => [m.id, m.member_label || m.name]),
         );
 
+        const hiddenMemberIds = billsGroup?.meta?.hidden_member_ids ?? [];
+        const hiddenMemberSet = new Set<string>(hiddenMemberIds);
+        const hiddenItems: Array<{
+            id: string;
+            title: string;
+            amount: number;
+            bill_type: "REGULAR" | "ARREARS" | "INSTALLMENT";
+            due_date: string;
+            holder_user_id: string | null;
+            holder_label: string;
+            executor_user_id: string | null;
+            executor_label: string;
+            is_hidden: boolean;
+            hidden_by_member: boolean;
+        }> = [];
+
+        for (const b of billsGroup?.meta?.bills ?? []) {
+            if (b.due_date < dash.period.start_date || b.due_date > dash.period.end_date) continue;
+            const byMember = Boolean(b.holder_user_id && hiddenMemberSet.has(b.holder_user_id));
+            if (!b.is_hidden && !byMember) continue;
+            const hId = b.holder_user_id ?? null;
+            const eId = b.executor_user_id ?? hId;
+            hiddenItems.push({
+                id: b.id,
+                title: b.title,
+                amount: b.amount,
+                bill_type: b.bill_type ?? "REGULAR",
+                due_date: b.due_date,
+                holder_user_id: hId,
+                holder_label: hId ? (memberLabelById.get(hId) ?? "Anggota") : "Keluarga",
+                executor_user_id: eId,
+                executor_label: eId ? (memberLabelById.get(eId) ?? "Anggota") : "Keluarga",
+                is_hidden: Boolean(b.is_hidden),
+                hidden_by_member: byMember,
+            });
+        }
+        for (const plan of debtGroup?.meta?.installments ?? []) {
+            const byMember = Boolean(plan.holder_user_id && hiddenMemberSet.has(plan.holder_user_id));
+            if (!plan.is_hidden && !byMember) continue;
+            const paidSet = new Set(plan.paid_periods ?? []);
+            const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
+            for (let idx = 0; idx < plan.schedule.length; idx++) {
+                const pk = plan.schedule[idx];
+                if (paidSet.has(pk)) continue;
+                const dueDate = `${pk}-${dueDayStr}`;
+                if (dueDate < dash.period.start_date || dueDate > dash.period.end_date) continue;
+                const hId = plan.holder_user_id ?? null;
+                const eId = plan.executor_user_id ?? hId;
+                hiddenItems.push({
+                    id: `${plan.loan_journal_id}:${pk}`,
+                    title: `${plan.title} (${idx + 1}/${plan.tenor})`,
+                    amount: plan.per_month,
+                    bill_type: "INSTALLMENT",
+                    due_date: dueDate,
+                    holder_user_id: hId,
+                    holder_label: hId ? (memberLabelById.get(hId) ?? "Anggota") : "Keluarga",
+                    executor_user_id: eId,
+                    executor_label: eId ? (memberLabelById.get(eId) ?? "Anggota") : "Keluarga",
+                    is_hidden: Boolean(plan.is_hidden),
+                    hidden_by_member: byMember,
+                });
+            }
+        }
+        const hiddenTotal = hiddenItems.reduce((s, it) => s + it.amount, 0);
+
         const enrichedBills = dash.active_bills_and_installments.map((b) => {
             const plan = b.loan_journal_id ? planByLoanId.get(b.loan_journal_id) : undefined;
             const billEntry = b.kind === "BILL" ? billById.get(b.id) : undefined;
@@ -188,6 +253,10 @@ export const tvService = {
                 const managedTotalRealized =
                     managedCats.reduce((s, c) => s + c.spent, 0) +
                     memberBills.reduce((s, b) => s + (b.paid_amount ?? 0), 0);
+                const memberHiddenItems = hiddenItems.filter(
+                    (it) => it.holder_user_id === m.id || it.executor_user_id === m.id,
+                );
+                const hiddenBillsTotal = memberHiddenItems.reduce((s, it) => s + it.amount, 0);
                 return {
                     id: m.id,
                     name: m.name,
@@ -199,6 +268,8 @@ export const tvService = {
                     managed_bills_total: managedBillsTotal,
                     managed_total_responsibility: managedTotalResponsibility,
                     managed_total_realized: managedTotalRealized,
+                    hidden_bills_total: hiddenBillsTotal,
+                    hidden_bills_count: memberHiddenItems.length,
                     total_spending: p.summary.total_spending,
                     internal_allowance_in: p.summary.internal_allowance_in,
                     internal_allowance_out: p.summary.internal_allowance_out,
@@ -287,8 +358,12 @@ export const tvService = {
 
         const timelineSlice = (salaryTimeline.timeline ?? []).slice(0, 6);
         const parentExpenseCoas = dash.coas.filter((c) => c.type === "EXPENSE" && !c.parent_id);
-        const allBillEntries = billsGroup?.meta?.bills ?? [];
-        const allInstallmentPlans = debtGroup?.meta?.installments ?? [];
+        const allBillEntries = (billsGroup?.meta?.bills ?? []).filter(
+            (b) => !b.is_hidden && !(b.holder_user_id && hiddenMemberSet.has(b.holder_user_id)),
+        );
+        const allInstallmentPlans = (debtGroup?.meta?.installments ?? []).filter(
+            (p) => !p.is_hidden && !(p.holder_user_id && hiddenMemberSet.has(p.holder_user_id)),
+        );
 
         const buildCashflowForScope = (scopeKey: string) => {
             const matchesOwner = (holderId: string | null | undefined, isFamily = false) => {
@@ -550,6 +625,8 @@ export const tvService = {
                     managed_bills_total: familyManagedBillsTotal,
                     managed_total_responsibility: familyTotalResponsibility,
                     managed_total_realized: familyTotalRealized,
+                    hidden_bills_total: hiddenTotal,
+                    hidden_bills_count: hiddenItems.length,
                     total_spending: dash.summary.total_spending,
                     internal_allowance_in: 0,
                     internal_allowance_out: 0,
@@ -559,6 +636,12 @@ export const tvService = {
             ],
             budget_allocations: allBudgets,
             active_bills: enrichedBills,
+            hidden_summary: {
+                hidden_count: hiddenItems.length,
+                hidden_total: hiddenTotal,
+                hidden_member_ids: hiddenMemberIds,
+                items: hiddenItems,
+            },
             wallets,
             recent_activities: recentActivities,
             cashflow_series: cashflowSeries,

@@ -340,6 +340,28 @@ export const deleteBill = defineEndpoint({
     },
 });
 
+export const setBillVisibility = defineEndpoint({
+    params: BillIdParamSchema,
+    run: async ({ c, params }) => {
+        const body = (await c.req.json().catch(() => ({}))) as { is_hidden?: boolean };
+        const res = await transactionService.setBillVisibility(params.id, Boolean(body.is_hidden));
+        await notifyTv(c);
+        return res;
+    },
+});
+
+export const setHiddenBillMembers = defineEndpoint({
+    run: async ({ c }) => {
+        const body = (await c.req.json().catch(() => ({}))) as { hidden_member_ids?: string[] };
+        const ids = Array.isArray(body.hidden_member_ids)
+            ? body.hidden_member_ids.filter((x): x is string => typeof x === "string" && x.length > 0)
+            : [];
+        const res = await transactionService.setHiddenBillMembers(ids);
+        await notifyTv(c);
+        return res;
+    },
+});
+
 export const borrowFromSavings = defineEndpoint({
     body: BorrowSavingsSchema,
     status: HttpStatusCode.CREATED,
