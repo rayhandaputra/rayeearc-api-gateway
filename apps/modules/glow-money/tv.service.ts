@@ -359,10 +359,10 @@ export const tvService = {
         const timelineSlice = (salaryTimeline.timeline ?? []).slice(0, 6);
         const parentExpenseCoas = dash.coas.filter((c) => c.type === "EXPENSE" && !c.parent_id);
         const allBillEntries = (billsGroup?.meta?.bills ?? []).filter(
-            (b) => !b.is_hidden && !(b.holder_user_id && hiddenMemberSet.has(b.holder_user_id)),
+            (b) => !b.holder_user_id && !b.is_hidden,
         );
         const allInstallmentPlans = (debtGroup?.meta?.installments ?? []).filter(
-            (p) => !p.is_hidden && !(p.holder_user_id && hiddenMemberSet.has(p.holder_user_id)),
+            (p) => !p.holder_user_id && !p.is_hidden,
         );
 
         const buildCashflowForScope = (scopeKey: string) => {

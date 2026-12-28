@@ -2499,10 +2499,14 @@ var formulaService = {
       if (b.coa_id === ACCOUNTING_COA_IDS.CREDIT_CARD) continue;
       if (isEntryHidden(b.is_hidden, b.holder_user_id)) continue;
       if (b.due_date >= params.cycle.start_date && b.due_date <= params.cycle.end_date) {
-        if (!isPerson || b.holder_user_id === params.userId) {
-          unpaidBillsAndInstallments += b.amount;
+        if (isPerson) {
+          if (b.holder_user_id === params.userId) {
+            unpaidBillsAndInstallments += b.amount;
+          } else if (!b.holder_user_id) {
+            sharedUnpaidBillsAndInstallments += b.amount;
+          }
         } else if (!b.holder_user_id) {
-          sharedUnpaidBillsAndInstallments += b.amount;
+          unpaidBillsAndInstallments += b.amount;
         }
       }
     }
@@ -2514,10 +2518,14 @@ var formulaService = {
         if (paidSet.has(pk)) continue;
         const dueDate = `${pk}-${dueDayStr}`;
         if (dueDate >= params.cycle.start_date && dueDate <= params.cycle.end_date) {
-          if (!isPerson || plan.holder_user_id === params.userId) {
-            unpaidBillsAndInstallments += plan.per_month;
+          if (isPerson) {
+            if (plan.holder_user_id === params.userId) {
+              unpaidBillsAndInstallments += plan.per_month;
+            } else if (!plan.holder_user_id) {
+              sharedUnpaidBillsAndInstallments += plan.per_month;
+            }
           } else if (!plan.holder_user_id) {
-            sharedUnpaidBillsAndInstallments += plan.per_month;
+            unpaidBillsAndInstallments += plan.per_month;
           }
         }
       }
@@ -3383,7 +3391,9 @@ var dashboardService = {
           hiddenBillsTotal += b.amount;
           continue;
         }
-        unpaidBillsTotal += b.amount;
+        if (isPersonScope || !b.holder_user_id) {
+          unpaidBillsTotal += b.amount;
+        }
         activeBills.push({
           id: b.id,
           kind: "BILL",
@@ -3426,7 +3436,9 @@ var dashboardService = {
             hiddenBillsTotal += plan.per_month;
             continue;
           }
-          unpaidInstallmentsTotal += plan.per_month;
+          if (isPersonScope || !plan.holder_user_id) {
+            unpaidInstallmentsTotal += plan.per_month;
+          }
           activeBills.push({
             id: `${plan.loan_journal_id}:${pk}`,
             kind: "INSTALLMENT",
@@ -6922,10 +6934,10 @@ var tvService = {
     const timelineSlice = (salaryTimeline.timeline ?? []).slice(0, 6);
     const parentExpenseCoas = dash.coas.filter((c) => c.type === "EXPENSE" && !c.parent_id);
     const allBillEntries = (billsGroup?.meta?.bills ?? []).filter(
-      (b) => !b.is_hidden && !(b.holder_user_id && hiddenMemberSet.has(b.holder_user_id))
+      (b) => !b.holder_user_id && !b.is_hidden
     );
     const allInstallmentPlans = (debtGroup?.meta?.installments ?? []).filter(
-      (p) => !p.is_hidden && !(p.holder_user_id && hiddenMemberSet.has(p.holder_user_id))
+      (p) => !p.holder_user_id && !p.is_hidden
     );
     const buildCashflowForScope = (scopeKey) => {
       const matchesOwner = (holderId, isFamily = false) => {

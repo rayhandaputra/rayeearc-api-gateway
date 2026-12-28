@@ -295,10 +295,15 @@ export const formulaService = {
             if (b.coa_id === ACCOUNTING_COA_IDS.CREDIT_CARD) continue; // Never double-count CC bill
             if (isEntryHidden(b.is_hidden, b.holder_user_id)) continue;
             if (b.due_date >= params.cycle.start_date && b.due_date <= params.cycle.end_date) {
-                if (!isPerson || b.holder_user_id === params.userId) {
-                    unpaidBillsAndInstallments += b.amount;
+                if (isPerson) {
+                    if (b.holder_user_id === params.userId) {
+                        unpaidBillsAndInstallments += b.amount;
+                    } else if (!b.holder_user_id) {
+                        sharedUnpaidBillsAndInstallments += b.amount;
+                    }
                 } else if (!b.holder_user_id) {
-                    sharedUnpaidBillsAndInstallments += b.amount;
+                    // Proyeksi keluarga hanya menghitung tagihan milik keluarga (tidak dicampur hutang pribadi member)
+                    unpaidBillsAndInstallments += b.amount;
                 }
             }
         }
@@ -311,10 +316,14 @@ export const formulaService = {
                 if (paidSet.has(pk)) continue;
                 const dueDate = `${pk}-${dueDayStr}`;
                 if (dueDate >= params.cycle.start_date && dueDate <= params.cycle.end_date) {
-                    if (!isPerson || plan.holder_user_id === params.userId) {
-                        unpaidBillsAndInstallments += plan.per_month;
+                    if (isPerson) {
+                        if (plan.holder_user_id === params.userId) {
+                            unpaidBillsAndInstallments += plan.per_month;
+                        } else if (!plan.holder_user_id) {
+                            sharedUnpaidBillsAndInstallments += plan.per_month;
+                        }
                     } else if (!plan.holder_user_id) {
-                        sharedUnpaidBillsAndInstallments += plan.per_month;
+                        unpaidBillsAndInstallments += plan.per_month;
                     }
                 }
             }

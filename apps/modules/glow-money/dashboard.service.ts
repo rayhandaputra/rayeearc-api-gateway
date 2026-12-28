@@ -325,7 +325,10 @@ export const dashboardService = {
                     hiddenBillsTotal += b.amount;
                     continue;
                 }
-                unpaidBillsTotal += b.amount;
+                // Proyeksi keluarga hanya menghitung tagihan milik keluarga (!holder_user_id)
+                if (isPersonScope || !b.holder_user_id) {
+                    unpaidBillsTotal += b.amount;
+                }
                 activeBills.push({
                     id: b.id,
                     kind: "BILL",
@@ -369,7 +372,9 @@ export const dashboardService = {
                         hiddenBillsTotal += plan.per_month;
                         continue;
                     }
-                    unpaidInstallmentsTotal += plan.per_month;
+                    if (isPersonScope || !plan.holder_user_id) {
+                        unpaidInstallmentsTotal += plan.per_month;
+                    }
                     activeBills.push({
                         id: `${plan.loan_journal_id}:${pk}`,
                         kind: "INSTALLMENT",
