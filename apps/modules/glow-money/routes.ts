@@ -9,6 +9,7 @@ import {
     checkTvQrStatus,
     confirmSalary,
     createBill,
+    createActorClaim,
     createCategory,
     createExpense,
     createFeatureNote,
@@ -18,8 +19,10 @@ import {
     deleteCategory,
     deleteFeatureNote,
     deleteUser,
+    executeBatchTransfer,
     executeCreditCardRollover,
     executePlannedTransfer,
+    getAllocationPlan,
     getBills,
     getDashboard,
     getMe,
@@ -27,12 +30,15 @@ import {
     getSalaryTimeline,
     getTvEvents,
     getTvFamilyHealth,
+    listActorClaims,
     listCategories,
     listFeatureNotes,
     listTvDevices,
     listUsers,
+    loginFirebaseGoogle,
     loginUser,
     logoutUser,
+    netOffActorClaims,
     payBill,
     payInstallment,
     postOpeningBalance,
@@ -44,6 +50,7 @@ import {
     startTvQrAuth,
     transferInternalAllowance,
     transferToSavings,
+    updateActorClaim,
     updateBill,
     updateCategory,
     updateFeatureNote,
@@ -55,6 +62,7 @@ export const glowMoneyRoutes = defineModuleRoutes(
     "/api",
     (r) => {
     r.post("/auth/login", loginRateLimitMiddleware, loginUser);
+    r.post("/auth/firebase-google", loginRateLimitMiddleware, loginFirebaseGoogle);
     r.post("/auth/logout", logoutUser);
     r.get("/auth/me", getMe);
     r.get("/dashboard", getDashboard);
@@ -102,4 +110,10 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.post("/money/feature-notes", createFeatureNote);
     r.patch("/money/feature-notes/:id", updateFeatureNote);
     r.delete("/money/feature-notes/:id", deleteFeatureNote);
+    r.get("/money/allocation-plan", getAllocationPlan);
+    r.post("/money/batch-transfer", executeBatchTransfer);
+    r.get("/money/actor-claims", listActorClaims);
+    r.post("/money/actor-claims", createActorClaim);
+    r.patch("/money/actor-claims/:id", updateActorClaim);
+    r.post("/money/actor-claims/net-off", netOffActorClaims);
 }, [requireAuthSession]);

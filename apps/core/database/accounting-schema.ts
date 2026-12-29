@@ -86,6 +86,7 @@ export const users = pgTable(
         familyCode: varchar("family_code", { length: 32 }).notNull(),
         isFamilyAdmin: boolean("is_family_admin").default(false).notNull(),
         tvPin: varchar("tv_pin", { length: 16 }),
+        googleEmail: varchar("google_email", { length: 255 }),
         isActive: boolean("is_active").default(true).notNull(),
         createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
         modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
@@ -405,4 +406,76 @@ export const moneyFeatureNotes = pgTable(
         modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
     },
     (t) => [index("idx_money_feature_notes_family").on(t.familyCode, t.isDone, t.createdOn)],
+);
+
+export interface TransferBatchItem {
+    coa_id: string;
+    name: string;
+    amount: number;
+    kind: "EXPENSE" | "BILL" | "SAVINGS";
+}
+
+export const accountingTransferBatches = pgTable(
+    "accounting_transfer_batches",
+    {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        periodKey: varchar("period_key", { length: 7 }).notNull(),
+        fromCoaId: varchar("from_coa_id", { length: 26 })
+            .references(() => accountingCoas.id, { onDelete: "restrict" })
+            .notNull(),
+        toCoaId: varchar("to_coa_id", { length: 26 })
+            .references(() => accountingCoas.id, { onDelete: "restrict" })
+            .notNull(),
+        recipientUserId: varchar("recipient_user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        journalId: varchar("journal_id", { length: 26 })
+            .references(() => accountingLedgerJournals.id, { onDelete: "cascade" })
+            .notNull(),
+        totalAmount: bigint("total_amount", { mode: "number" }).notNull(),
+        itemsJson: jsonb("items_json").$type<TransferBatchItem[]>().default([]).notNull(),
+        note: text("note"),
+        createdByUserId: varchar("created_by_user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_transfer_batches_family_period").on(t.familyCode, t.periodKey, t.createdOn)],
+);
+
+export type ActorClaimStatus = "DRAFT" | "NOTIFIED" | "SETTLED";
+
+export const accountingActorClaims = pgTable(
+    "accounting_actor_claims",
+    {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        periodKey: varchar("period_key", { length: 7 }).notNull(),
+        debtorUserId: varchar("debtor_user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        debtorLabel: varchar("debtor_label", { length: 64 }).notNull(),
+        creditorScope: varchar("creditor_scope", { length: 32 }).notNull(),
+        creditorLabel: varchar("creditor_label", { length: 64 }).notNull(),
+        sourceJournalId: varchar("source_journal_id", { length: 26 }).references(
+            () => accountingLedgerJournals.id,
+            { onDelete: "set null" },
+        ),
+        sourceBillId: varchar("source_bill_id", { length: 64 }),
+        targetBudgetCoaId: varchar("target_budget_coa_id", { length: 26 }).references(
+            () => accountingCoas.id,
+            { onDelete: "set null" },
+        ),
+        title: varchar("title", { length: 255 }).notNull(),
+        amount: bigint("amount", { mode: "number" }).notNull(),
+        status: varchar("status", { length: 24 }).$type<ActorClaimStatus>().default("DRAFT").notNull(),
+        picUserId: varchar("pic_user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        note: text("note"),
+        settledOn: timestamp("settled_on", { withTimezone: true }),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_actor_claims_family_period").on(t.familyCode, t.periodKey, t.status)],
 );

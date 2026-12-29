@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, or } from "drizzle-orm";
 import { argon2id, argon2Verify } from "hash-wasm";
 import { UnauthorizedError } from "../../builder";
 import { accountingDb, users } from "../../core/database/accounting-db";
@@ -168,5 +168,72 @@ export const authService = {
             exp: Date.now() + 1000 * 60 * 60 * 24 * 90, // 90 days
         };
         return signToken(payload);
+    },
+
+    async loginWithFirebaseGoogle(idToken: string) {
+        if (!idToken?.trim()) {
+            throw new UnauthorizedError("Google ID token is required");
+        }
+        const tokenRes = await fetch(
+            `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken.trim())}`,
+        );
+        if (!tokenRes.ok) {
+            throw new UnauthorizedError("Invalid Google token");
+        }
+        const info = (await tokenRes.json().catch(() => null)) as {
+            email?: string;
+            email_verified?: string | boolean;
+            aud?: string;
+            azp?: string;
+        } | null;
+
+        const email = info?.email?.trim().toLowerCase();
+        const verified = info?.email_verified === true || info?.email_verified === "true";
+        if (!email || !verified) {
+            throw new UnauthorizedError("Unverified Google account");
+        }
+
+        const expectedAud = process.env.GOOGLE_CLIENT_ID || process.env.FIREBASE_GOOGLE_CLIENT_ID;
+        if (expectedAud && info?.aud !== expectedAud && info?.azp !== expectedAud) {
+            throw new UnauthorizedError("Google token audience mismatch");
+        }
+
+        const [user] = await accountingDb
+            .select()
+            .from(users)
+            .where(
+                and(
+                    eq(users.isActive, true),
+                    or(eq(users.googleEmail, email), eq(users.email, email)),
+                ),
+            );
+
+        if (!user) {
+            throw new UnauthorizedError(`Email Google (${email}) belum terdaftar di keluarga ini`);
+        }
+
+        const payload: SessionPayload = {
+            user_id: user.id,
+            family_code: user.familyCode,
+            name: user.name,
+            member_label: user.memberLabel,
+            is_family_admin: user.isFamilyAdmin,
+            exp: Date.now() + 1000 * 60 * 60 * 24 * 30,
+        };
+        const token = signToken(payload);
+        const members = await this.listFamilyMembers(user.familyCode);
+
+        return {
+            token,
+            user: {
+                id: user.id,
+                email: user.email,
+                name: user.name,
+                member_label: user.memberLabel,
+                family_code: user.familyCode,
+                is_family_admin: user.isFamilyAdmin,
+            },
+            family_members: members,
+        };
     },
 };

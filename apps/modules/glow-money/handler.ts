@@ -39,6 +39,8 @@ import { tvQrService } from "./tv-qr.service";
 import { AgentChatSchema } from "../agent/constant";
 import { moneyAgentService } from "./money-agent.service";
 import { moneyDraftService } from "./money-draft.service";
+import { actorClaimService } from "./actor-claim.service";
+import { batchTransferService } from "./batch-transfer.service";
 import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
@@ -88,6 +90,21 @@ export const loginUser = defineEndpoint({
     body: LoginSchema,
     run: async ({ c, body }) => {
         const result = await authService.login(body.email, body.password);
+        const secure = isProdCookieEnv() ? "; Secure" : "";
+        const maxAge = 60 * 60 * 24 * 30;
+        const expires = new Date(Date.now() + maxAge * 1000).toUTCString();
+        c.header(
+            "Set-Cookie",
+            `rayeearc_session=${result.token}; Path=/; HttpOnly; SameSite=Lax${secure}; Max-Age=${maxAge}; Expires=${expires}`,
+        );
+        return result;
+    },
+});
+
+export const loginFirebaseGoogle = defineEndpoint({
+    run: async ({ c }) => {
+        const body = (await c.req.json().catch(() => ({}))) as { id_token?: string };
+        const result = await authService.loginWithFirebaseGoogle(body.id_token ?? "");
         const secure = isProdCookieEnv() ? "; Secure" : "";
         const maxAge = 60 * 60 * 24 * 30;
         const expires = new Date(Date.now() + maxAge * 1000).toUTCString();
@@ -544,5 +561,131 @@ export const deleteFeatureNote = defineEndpoint({
             c.req.param("id") ?? "",
             session?.family_code ?? "FAM_RAYHAN",
         );
+    },
+});
+
+export const getAllocationPlan = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const y = c.req.query("year") ? Number(c.req.query("year")) : undefined;
+        const m = c.req.query("month") ? Number(c.req.query("month")) : undefined;
+        return batchTransferService.getAllocationPlan({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            year: y,
+            month: m,
+        });
+    },
+});
+
+export const executeBatchTransfer = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            period_key?: string;
+            from_coa_id: string;
+            to_coa_id: string;
+            recipient_user_id?: string | null;
+            items: Array<{
+                coa_id: string;
+                name: string;
+                amount: number;
+                kind: "EXPENSE" | "BILL" | "SAVINGS";
+            }>;
+            note?: string;
+            transaction_date?: string;
+        };
+        const res = await batchTransferService.executeBatchTransfer({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            userId: session?.user_id ?? "usr_husband",
+            periodKey: body.period_key,
+            fromCoaId: body.from_coa_id,
+            toCoaId: body.to_coa_id,
+            recipientUserId: body.recipient_user_id,
+            items: body.items ?? [],
+            note: body.note,
+            transactionDate: body.transaction_date,
+        });
+        await notifyTv(c, "DATA_UPDATED", { kind: "BATCH_TRANSFER", ...res });
+        return res;
+    },
+});
+
+export const listActorClaims = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return actorClaimService.listClaims({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            periodKey: c.req.query("period_key") || undefined,
+            isFamilyAdmin: Boolean(session?.is_family_admin),
+        });
+    },
+});
+
+export const createActorClaim = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            period_key?: string;
+            debtor_user_id?: string | null;
+            debtor_label: string;
+            creditor_scope: string;
+            creditor_label: string;
+            source_journal_id?: string | null;
+            source_bill_id?: string | null;
+            target_budget_coa_id?: string | null;
+            title: string;
+            amount: number;
+            status?: "DRAFT" | "NOTIFIED" | "SETTLED";
+            note?: string | null;
+        };
+        return actorClaimService.createClaim({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            periodKey: body.period_key,
+            debtorUserId: body.debtor_user_id,
+            debtorLabel: body.debtor_label ?? "Suami",
+            creditorScope: body.creditor_scope ?? "FAMILY",
+            creditorLabel: body.creditor_label ?? "Keluarga",
+            sourceJournalId: body.source_journal_id,
+            sourceBillId: body.source_bill_id,
+            targetBudgetCoaId: body.target_budget_coa_id,
+            title: body.title ?? "",
+            amount: Number(body.amount ?? 0),
+            status: body.status,
+            picUserId: session?.user_id ?? null,
+            note: body.note,
+        });
+    },
+});
+
+export const updateActorClaim = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            status: "DRAFT" | "NOTIFIED" | "SETTLED";
+            note?: string;
+        };
+        return actorClaimService.updateClaimStatus({
+            id: c.req.param("id") ?? "",
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            status: body.status,
+            note: body.note,
+        });
+    },
+});
+
+export const netOffActorClaims = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            claim_ids: string[];
+            note?: string;
+        };
+        return actorClaimService.netOffClaims({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            claimIds: body.claim_ids ?? [],
+            note: body.note,
+        });
     },
 });
