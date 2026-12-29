@@ -47,6 +47,7 @@ export interface SessionPayload {
     family_code: string;
     name: string;
     member_label: string;
+    email?: string;
     is_family_admin: boolean;
     scope?: "full" | "tv_readonly";
     sid?: string;
@@ -101,6 +102,7 @@ export const authService = {
             family_code: user.familyCode,
             name: user.name,
             member_label: user.memberLabel,
+            email: user.googleEmail || user.email,
             is_family_admin: user.isFamilyAdmin,
             exp: Date.now() + 1000 * 60 * 60 * 24 * 30, // 30 days
         };
@@ -149,6 +151,7 @@ export const authService = {
                 id: session.user_id,
                 name: session.name,
                 member_label: session.member_label,
+                email: session.email ?? null,
                 family_code: session.family_code,
                 is_family_admin: session.is_family_admin,
             },
@@ -224,6 +227,7 @@ export const authService = {
             family_code: user.familyCode,
             name: user.name,
             member_label: user.memberLabel,
+            email: user.googleEmail || user.email,
             is_family_admin: user.isFamilyAdmin,
             exp: Date.now() + 1000 * 60 * 60 * 24 * 30,
         };

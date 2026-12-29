@@ -920,6 +920,7 @@ var init_auth_service = __esm({
           family_code: user.familyCode,
           name: user.name,
           member_label: user.memberLabel,
+          email: user.googleEmail || user.email,
           is_family_admin: user.isFamilyAdmin,
           exp: Date.now() + 1e3 * 60 * 60 * 24 * 30
           // 30 days
@@ -960,6 +961,7 @@ var init_auth_service = __esm({
             id: session.user_id,
             name: session.name,
             member_label: session.member_label,
+            email: session.email ?? null,
             family_code: session.family_code,
             is_family_admin: session.is_family_admin
           },
@@ -1017,6 +1019,7 @@ var init_auth_service = __esm({
           family_code: user.familyCode,
           name: user.name,
           member_label: user.memberLabel,
+          email: user.googleEmail || user.email,
           is_family_admin: user.isFamilyAdmin,
           exp: Date.now() + 1e3 * 60 * 60 * 24 * 30
         };
