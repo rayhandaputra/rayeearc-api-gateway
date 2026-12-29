@@ -907,7 +907,13 @@ var init_auth_service = __esm({
     EPHEMERAL_FALLBACK = randomBytes(32).toString("hex");
     authService = {
       async login(email, password) {
-        const [user] = await accountingDb.select().from(users).where(and(eq(users.email, email.trim().toLowerCase()), eq(users.isActive, true)));
+        const cleanEmail = email.trim().toLowerCase();
+        const [user] = await accountingDb.select().from(users).where(
+          and(
+            eq(users.isActive, true),
+            or(eq(users.email, cleanEmail), eq(users.googleEmail, cleanEmail))
+          )
+        );
         if (!user) {
           throw new UnauthorizedError("Invalid email or password");
         }

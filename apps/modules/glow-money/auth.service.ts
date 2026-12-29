@@ -83,10 +83,16 @@ export function verifySessionToken(token?: string | null): SessionPayload | null
 
 export const authService = {
     async login(email: string, password: string) {
+        const cleanEmail = email.trim().toLowerCase();
         const [user] = await accountingDb
             .select()
             .from(users)
-            .where(and(eq(users.email, email.trim().toLowerCase()), eq(users.isActive, true)));
+            .where(
+                and(
+                    eq(users.isActive, true),
+                    or(eq(users.email, cleanEmail), eq(users.googleEmail, cleanEmail)),
+                ),
+            );
 
         if (!user) {
             throw new UnauthorizedError("Invalid email or password");
