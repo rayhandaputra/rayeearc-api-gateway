@@ -982,23 +982,26 @@ var init_auth_service = __esm({
       },
       async loginWithFirebaseGoogle(idToken) {
         if (!idToken?.trim()) {
-          throw new UnauthorizedError("Google ID token is required");
+          throw new UnauthorizedError("Firebase ID token is required");
         }
-        const tokenRes = await fetch(
-          `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken.trim())}`
+        const firebaseApiKey = process.env.FIREBASE_WEB_API_KEY || "AIzaSyCsm3LWyvaXjyedSdAHoyQPCbHoecZyPsc";
+        const lookupRes = await fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idToken: idToken.trim() }),
+            signal: AbortSignal.timeout(1e4)
+          }
         );
-        if (!tokenRes.ok) {
-          throw new UnauthorizedError("Invalid Google token");
+        const payload = await lookupRes.json().catch(() => null);
+        const fbUser = payload?.users?.[0];
+        if (!lookupRes.ok || payload?.error || !fbUser?.email) {
+          throw new UnauthorizedError(payload?.error?.message ?? "Invalid Firebase ID token");
         }
-        const info = await tokenRes.json().catch(() => null);
-        const email = info?.email?.trim().toLowerCase();
-        const verified = info?.email_verified === true || info?.email_verified === "true";
-        if (!email || !verified) {
+        const email = fbUser.email.trim().toLowerCase();
+        if (!fbUser.emailVerified) {
           throw new UnauthorizedError("Unverified Google account");
-        }
-        const expectedAud = process.env.GOOGLE_CLIENT_ID || process.env.FIREBASE_GOOGLE_CLIENT_ID;
-        if (expectedAud && info?.aud !== expectedAud && info?.azp !== expectedAud) {
-          throw new UnauthorizedError("Google token audience mismatch");
         }
         const [user] = await accountingDb.select().from(users).where(
           and(
@@ -1009,7 +1012,7 @@ var init_auth_service = __esm({
         if (!user) {
           throw new UnauthorizedError(`Email Google (${email}) belum terdaftar di keluarga ini`);
         }
-        const payload = {
+        const sessionPayload = {
           user_id: user.id,
           family_code: user.familyCode,
           name: user.name,
@@ -1017,7 +1020,7 @@ var init_auth_service = __esm({
           is_family_admin: user.isFamilyAdmin,
           exp: Date.now() + 1e3 * 60 * 60 * 24 * 30
         };
-        const token = signToken(payload);
+        const token = signToken(sessionPayload);
         const members = await this.listFamilyMembers(user.familyCode);
         return {
           token,
