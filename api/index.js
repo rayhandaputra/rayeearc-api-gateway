@@ -2410,7 +2410,8 @@ var UpdateCategorySchema = z4.object({
   is_active: z4.boolean().optional(),
   fund_holder_user_id: z4.string().min(1).max(26).nullable().optional(),
   is_family_budget: z4.boolean().optional(),
-  is_spendable_cash: z4.boolean().optional()
+  is_spendable_cash: z4.boolean().optional(),
+  clear_period_key: PeriodKeySchema.optional()
 });
 var CategoryIdParamSchema = z4.object({
   id: z4.string().min(1).max(26)
@@ -3035,6 +3036,14 @@ var categoryService = {
       ...patch.is_spendable_cash !== void 0 ? { isSpendableCash: patch.is_spendable_cash } : {},
       modifiedOn: /* @__PURE__ */ new Date()
     }).where(eq5(accountingCoas.id, id)).returning();
+    if (patch.clear_period_key) {
+      await accountingDb.delete(accountingBudgetAdjustments).where(
+        and5(
+          eq5(accountingBudgetAdjustments.coaId, id),
+          eq5(accountingBudgetAdjustments.periodKey, patch.clear_period_key)
+        )
+      );
+    }
     return updated;
   },
   async deleteCategory(id) {
@@ -7873,6 +7882,7 @@ var tvService = {
       name: c.name,
       color_hex: c.color_hex,
       spent: c.actual_spent ?? 0,
+      base_budget: c.monthly_budget,
       budget: c.effective_budget,
       holder_label: c.is_family_budget ? "Bersama" : c.fund_holder_label ?? "Keluarga",
       is_family_budget: c.is_family_budget,
