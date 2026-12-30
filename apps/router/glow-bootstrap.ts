@@ -32,6 +32,7 @@ export const getGlowBootstrap = defineEndpoint({
             selfCareRoutines,
             fitnessRows,
             notebookRows,
+            notebookGroups,
             moneyDashboard,
             dailyLogs,
         ] = await Promise.all([
@@ -41,7 +42,8 @@ export const getGlowBootstrap = defineEndpoint({
             GlowGroceriesService.listAll(),
             GlowSelfCareService.listRoutines(),
             GlowFitnessService.list(),
-            GlowNotebookService.list(),
+            GlowNotebookService.list(session?.family_code ?? "FAM_RAYHAN").catch(() => []),
+            GlowNotebookService.listGroups(session?.family_code ?? "FAM_RAYHAN").catch(() => []),
             session
                 ? dashboardService.getDashboard(undefined, undefined, "month", "family", undefined, session.family_code)
                 : Promise.resolve(null),
@@ -129,6 +131,7 @@ export const getGlowBootstrap = defineEndpoint({
         const notebookPages = notebookRows.map((p) => ({
             id: String(p.id),
             category: String(p.category || "General"),
+            group_id: (p.group_id as string | null) ?? null,
             title: String(p.title),
             content: String(p.content ?? ""),
             updatedAt: formatShortDate(p.modified_on),
@@ -167,6 +170,7 @@ export const getGlowBootstrap = defineEndpoint({
             fitnessItems,
             selfCareItems,
             notebookPages,
+            notebookGroups,
             moneyExpenses,
             moneyBills,
             moneyIncomes,

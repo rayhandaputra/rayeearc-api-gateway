@@ -8895,12 +8895,14 @@ import { z as z7 } from "zod";
 var GLOW_NOTEBOOK_PREFIX = "/glow/notebook";
 var CreateNotebookPageSchema = z7.object({
   category: z7.string().trim().min(1).max(64).default("General"),
+  group_id: z7.string().min(1).max(26).nullable().optional(),
   title: z7.string().min(1).max(255).default("Untitled"),
   content: z7.string().default(""),
   sortOrder: z7.number().int().min(0).optional()
 });
 var UpdateNotebookPageSchema = z7.object({
   category: z7.string().trim().min(1).max(64).optional(),
+  group_id: z7.string().min(1).max(26).nullable().optional(),
   title: z7.string().min(1).max(255).optional(),
   content: z7.string().optional(),
   sortOrder: z7.number().int().min(0).optional()
@@ -8908,21 +8910,79 @@ var UpdateNotebookPageSchema = z7.object({
 var ReorderNotebookPagesSchema = z7.object({
   orderedIds: z7.array(z7.string().min(1).max(26)).min(1)
 });
+var CreateNotebookGroupSchema = z7.object({
+  section: z7.string().trim().min(1).max(64).default("General"),
+  parent_id: z7.string().min(1).max(26).nullable().optional(),
+  name: z7.string().trim().min(1).max(120),
+  sort_order: z7.number().int().min(0).optional()
+});
+var UpdateNotebookGroupSchema = z7.object({
+  section: z7.string().trim().min(1).max(64).optional(),
+  parent_id: z7.string().min(1).max(26).nullable().optional(),
+  name: z7.string().trim().min(1).max(120).optional(),
+  sort_order: z7.number().int().min(0).optional()
+});
+var ReorderNotebookGroupsSchema = z7.object({
+  orderedIds: z7.array(z7.string().min(1).max(26)).min(1)
+});
 var IdParamSchema4 = z7.object({
   id: z7.string().min(1).max(26)
+});
+var SectionParamSchema = z7.object({
+  name: z7.string().min(1).max(120)
 });
 
 // apps/modules/glow-notebook/handler.ts
 init_builder();
 
+// apps/modules/glow-notebook/service.ts
+init_builder();
+
 // apps/modules/glow-notebook/model.ts
 import { DataTypes as DataTypes5, Model as Model5 } from "sequelize";
+var GlowNotebookGroupModel = class extends Model5 {
+};
+GlowNotebookGroupModel.init(
+  {
+    ...baseColumns(),
+    section: { type: DataTypes5.STRING(64), allowNull: false, defaultValue: "General" },
+    parentId: {
+      type: DataTypes5.STRING(26),
+      allowNull: true,
+      field: "parent_id"
+    },
+    name: { type: DataTypes5.STRING(120), allowNull: false },
+    sortOrder: {
+      type: DataTypes5.INTEGER,
+      allowNull: false,
+      defaultValue: 0,
+      field: "sort_order"
+    },
+    familyCode: {
+      type: DataTypes5.STRING(32),
+      allowNull: false,
+      defaultValue: "FAM_RAYHAN",
+      field: "family_code"
+    },
+    userId: {
+      type: DataTypes5.STRING(26),
+      allowNull: true,
+      field: "user_id"
+    }
+  },
+  baseModelOptions(SequelizeConnection.main, "glow_notebook_groups")
+);
 var GlowNotebookPageModel = class extends Model5 {
 };
 GlowNotebookPageModel.init(
   {
     ...baseColumns(),
     category: { type: DataTypes5.STRING(64), allowNull: false, defaultValue: "General" },
+    groupId: {
+      type: DataTypes5.STRING(26),
+      allowNull: true,
+      field: "group_id"
+    },
     title: { type: DataTypes5.STRING(255), allowNull: false },
     content: { type: DataTypes5.TEXT, allowNull: false, defaultValue: "" },
     sortOrder: {
@@ -8930,77 +8990,398 @@ GlowNotebookPageModel.init(
       allowNull: false,
       defaultValue: 0,
       field: "sort_order"
+    },
+    familyCode: {
+      type: DataTypes5.STRING(32),
+      allowNull: false,
+      defaultValue: "FAM_RAYHAN",
+      field: "family_code"
+    },
+    userId: {
+      type: DataTypes5.STRING(26),
+      allowNull: true,
+      field: "user_id"
     }
   },
   baseModelOptions(SequelizeConnection.main, "glow_notebook_pages")
 );
 
 // apps/modules/glow-notebook/service.ts
+function validateGroupHierarchy(params) {
+  const { groups, movingGroupId, targetSection, targetParentId } = params;
+  const byId = new Map(groups.map((g) => [g.id, g]));
+  if (!targetParentId) {
+    return { ok: true, resolvedSection: targetSection };
+  }
+  if (movingGroupId && targetParentId === movingGroupId) {
+    return { ok: false, error: "Grup tidak boleh dipindahkan ke dalam dirinya sendiri." };
+  }
+  const parent = byId.get(targetParentId);
+  if (!parent) {
+    return { ok: false, error: "Grup tujuan tidak ditemukan." };
+  }
+  if (parent.parent_id !== null) {
+    return { ok: false, error: "Maksimal 2 level grup di bawah section." };
+  }
+  if (movingGroupId) {
+    let cursor = targetParentId;
+    while (cursor) {
+      if (cursor === movingGroupId) {
+        return { ok: false, error: "Grup tidak boleh dipindahkan ke turunannya sendiri." };
+      }
+      cursor = byId.get(cursor)?.parent_id ?? null;
+    }
+    const hasChildren = groups.some((g) => g.parent_id === movingGroupId);
+    if (hasChildren) {
+      return {
+        ok: false,
+        error: "Grup yang memiliki sub-grup tidak bisa menjadi sub-grup (maksimal 2 level)."
+      };
+    }
+  }
+  return { ok: true, resolvedSection: parent.section };
+}
+function mapGroup(plain) {
+  return {
+    id: String(plain.id),
+    section: String(plain.section || "General"),
+    parent_id: plain.parentId ?? plain.parent_id ?? null,
+    name: String(plain.name || "Grup"),
+    sort_order: Number(plain.sortOrder ?? plain.sort_order ?? 0)
+  };
+}
 var GlowNotebookService = {
-  list: async () => {
+  list: async (familyCode = "FAM_RAYHAN") => {
     const rows = await GlowNotebookPageModel.findAll({
+      where: { familyCode },
       order: [
         ["sortOrder", "ASC"],
         ["modified_on", "DESC"]
       ]
     });
-    return rows.map((r) => r.get({ plain: true }));
+    return rows.map((r) => {
+      const plain = r.get({ plain: true });
+      return {
+        ...plain,
+        group_id: plain.groupId ?? null
+      };
+    });
   },
-  create: async (body) => {
+  listGroups: async (familyCode = "FAM_RAYHAN") => {
+    const rows = await GlowNotebookGroupModel.findAll({
+      where: { familyCode },
+      order: [
+        ["sortOrder", "ASC"],
+        ["created_on", "ASC"]
+      ]
+    });
+    return rows.map((r) => mapGroup(r.get({ plain: true })));
+  },
+  create: async (body, ctx) => {
+    const familyCode = ctx?.familyCode ?? "FAM_RAYHAN";
+    let category = body.category || "General";
+    if (body.group_id) {
+      const grp = await GlowNotebookGroupModel.findOne({
+        where: { id: body.group_id, familyCode }
+      });
+      if (!grp) throw new NotFoundError("Grup catatan tidak ditemukan.");
+      category = String(grp.get({ plain: true }).section || category);
+    }
     const row = await GlowNotebookPageModel.create({
-      category: body.category || "General",
+      category,
+      groupId: body.group_id ?? null,
       title: body.title,
       content: body.content,
-      sortOrder: body.sortOrder ?? 0
+      sortOrder: body.sortOrder ?? 0,
+      familyCode,
+      userId: ctx?.userId ?? null
     });
-    return row.get({ plain: true });
+    const plain = row.get({ plain: true });
+    return { ...plain, group_id: plain.groupId ?? null };
   },
-  update: (id, patch) => updateRecordById(GlowNotebookPageModel, id, patch, "Notebook page"),
-  reorder: async (orderedIds) => {
+  update: async (id, patch, familyCode = "FAM_RAYHAN") => {
+    const existing = await GlowNotebookPageModel.findByPk(id);
+    if (!existing) throw new NotFoundError("Notebook page not found");
+    const existingPlain = existing.get({ plain: true });
+    if (existingPlain.familyCode && existingPlain.familyCode !== familyCode) {
+      throw new ForbiddenError("Akses ditolak.");
+    }
+    const dbPatch = {};
+    if (patch.title !== void 0) dbPatch.title = patch.title;
+    if (patch.content !== void 0) dbPatch.content = patch.content;
+    if (patch.sortOrder !== void 0) dbPatch.sortOrder = patch.sortOrder;
+    if (patch.category !== void 0) dbPatch.category = patch.category;
+    if (patch.group_id !== void 0) {
+      if (patch.group_id === null) {
+        dbPatch.groupId = null;
+      } else {
+        const grp = await GlowNotebookGroupModel.findOne({
+          where: { id: patch.group_id, familyCode }
+        });
+        if (!grp) throw new NotFoundError("Grup tujuan tidak ditemukan.");
+        dbPatch.groupId = patch.group_id;
+        dbPatch.category = String(grp.get({ plain: true }).section);
+      }
+    }
+    return updateRecordById(GlowNotebookPageModel, id, dbPatch, "Notebook page");
+  },
+  reorder: async (orderedIds, familyCode = "FAM_RAYHAN") => {
     await Promise.all(
       orderedIds.map(
         (id, index3) => GlowNotebookPageModel.update(
           { sortOrder: index3 },
-          { where: { id } }
+          { where: { id, familyCode } }
         )
       )
     );
     return { reordered: orderedIds.length };
   },
-  remove: (id) => softDeleteRecordById(GlowNotebookPageModel, id, "Notebook page")
+  remove: async (id, familyCode = "FAM_RAYHAN") => {
+    const existing = await GlowNotebookPageModel.findByPk(id);
+    if (!existing) throw new NotFoundError("Notebook page not found");
+    const plain = existing.get({ plain: true });
+    if (plain.familyCode && plain.familyCode !== familyCode) {
+      throw new ForbiddenError("Akses ditolak.");
+    }
+    return softDeleteRecordById(GlowNotebookPageModel, id, "Notebook page");
+  },
+  createGroup: async (body, ctx) => {
+    const familyCode = ctx?.familyCode ?? "FAM_RAYHAN";
+    const allGroups = await GlowNotebookService.listGroups(familyCode);
+    const check = validateGroupHierarchy({
+      groups: allGroups,
+      targetSection: body.section,
+      targetParentId: body.parent_id ?? null
+    });
+    if (!check.ok) throw new BadRequestError(check.error);
+    const row = await GlowNotebookGroupModel.create({
+      section: check.resolvedSection,
+      parentId: body.parent_id ?? null,
+      name: body.name.trim(),
+      sortOrder: body.sort_order ?? allGroups.length,
+      familyCode,
+      userId: ctx?.userId ?? null
+    });
+    return mapGroup(row.get({ plain: true }));
+  },
+  updateGroup: async (id, patch, familyCode = "FAM_RAYHAN") => {
+    const existing = await GlowNotebookGroupModel.findOne({ where: { id, familyCode } });
+    if (!existing) throw new NotFoundError("Grup tidak ditemukan.");
+    const current = mapGroup(existing.get({ plain: true }));
+    const nextSection = patch.section ?? current.section;
+    const nextParentId = patch.parent_id !== void 0 ? patch.parent_id : current.parent_id;
+    if (patch.section !== void 0 || patch.parent_id !== void 0) {
+      const allGroups = await GlowNotebookService.listGroups(familyCode);
+      const check = validateGroupHierarchy({
+        groups: allGroups,
+        movingGroupId: id,
+        targetSection: nextSection,
+        targetParentId: nextParentId
+      });
+      if (!check.ok) throw new BadRequestError(check.error);
+      if (check.resolvedSection !== current.section) {
+        await GlowNotebookGroupModel.update(
+          { section: check.resolvedSection },
+          { where: { parentId: id, familyCode } }
+        );
+        await GlowNotebookPageModel.update(
+          { category: check.resolvedSection },
+          { where: { groupId: id, familyCode } }
+        );
+      }
+    }
+    const dbPatch = {};
+    if (patch.name !== void 0) dbPatch.name = patch.name.trim();
+    if (patch.sort_order !== void 0) dbPatch.sortOrder = patch.sort_order;
+    if (patch.section !== void 0 || patch.parent_id !== void 0) {
+      dbPatch.parentId = nextParentId;
+      dbPatch.section = nextParentId ? await GlowNotebookGroupModel.findByPk(nextParentId).then(
+        (p) => p ? String(p.get({ plain: true }).section) : nextSection
+      ) : nextSection;
+    }
+    return updateRecordById(GlowNotebookGroupModel, id, dbPatch, "Notebook group");
+  },
+  reorderGroups: async (orderedIds, familyCode = "FAM_RAYHAN") => {
+    await Promise.all(
+      orderedIds.map(
+        (id, index3) => GlowNotebookGroupModel.update({ sortOrder: index3 }, { where: { id, familyCode } })
+      )
+    );
+    return { reordered: orderedIds.length };
+  },
+  deleteGroup: async (id, mode = "promote", familyCode = "FAM_RAYHAN") => {
+    const existing = await GlowNotebookGroupModel.findOne({ where: { id, familyCode } });
+    if (!existing) throw new NotFoundError("Grup tidak ditemukan.");
+    const current = mapGroup(existing.get({ plain: true }));
+    const childGroups = await GlowNotebookGroupModel.findAll({
+      where: { parentId: id, familyCode }
+    });
+    const childGroupIds = childGroups.map((c) => String(c.get({ plain: true }).id));
+    if (mode === "cascade") {
+      for (const cid of childGroupIds) {
+        const subPages = await GlowNotebookPageModel.findAll({ where: { groupId: cid, familyCode } });
+        for (const sp of subPages) {
+          await softDeleteRecordById(
+            GlowNotebookPageModel,
+            String(sp.get({ plain: true }).id),
+            "Notebook page"
+          );
+        }
+        await softDeleteRecordById(GlowNotebookGroupModel, cid, "Notebook group");
+      }
+      const ownPages = await GlowNotebookPageModel.findAll({ where: { groupId: id, familyCode } });
+      for (const p of ownPages) {
+        await softDeleteRecordById(
+          GlowNotebookPageModel,
+          String(p.get({ plain: true }).id),
+          "Notebook page"
+        );
+      }
+    } else {
+      await GlowNotebookGroupModel.update(
+        { parentId: current.parent_id },
+        { where: { parentId: id, familyCode } }
+      );
+      await GlowNotebookPageModel.update(
+        { groupId: current.parent_id },
+        { where: { groupId: id, familyCode } }
+      );
+    }
+    await softDeleteRecordById(GlowNotebookGroupModel, id, "Notebook group");
+    return { id, mode, deleted: true };
+  },
+  deleteSection: async (sectionName, familyCode = "FAM_RAYHAN") => {
+    const clean = decodeURIComponent(sectionName).trim();
+    const groups = await GlowNotebookGroupModel.findAll({
+      where: { section: clean, familyCode }
+    });
+    for (const g of groups) {
+      await softDeleteRecordById(
+        GlowNotebookGroupModel,
+        String(g.get({ plain: true }).id),
+        "Notebook group"
+      );
+    }
+    const pages = await GlowNotebookPageModel.findAll({
+      where: { category: clean, familyCode }
+    });
+    for (const p of pages) {
+      await softDeleteRecordById(
+        GlowNotebookPageModel,
+        String(p.get({ plain: true }).id),
+        "Notebook page"
+      );
+    }
+    return { section: clean, deleted_groups: groups.length, deleted_pages: pages.length };
+  }
 };
 
 // apps/modules/glow-notebook/handler.ts
 var listNotebookPages = defineEndpoint({
-  run: () => GlowNotebookService.list()
+  run: ({ c }) => {
+    const session = c.get("session");
+    return GlowNotebookService.list(session?.family_code ?? "FAM_RAYHAN");
+  }
 });
 var createNotebookPage = defineEndpoint({
   body: CreateNotebookPageSchema,
   status: http_status_default.CREATED,
-  run: ({ body }) => GlowNotebookService.create(body)
+  run: ({ c, body }) => {
+    const session = c.get("session");
+    return GlowNotebookService.create(body, {
+      familyCode: session?.family_code ?? "FAM_RAYHAN",
+      userId: session?.user_id ?? null
+    });
+  }
 });
 var updateNotebookPage = defineEndpoint({
   params: IdParamSchema4,
   body: UpdateNotebookPageSchema,
-  run: ({ params, body }) => GlowNotebookService.update(params.id, body)
+  run: ({ c, params, body }) => {
+    const session = c.get("session");
+    return GlowNotebookService.update(params.id, body, session?.family_code ?? "FAM_RAYHAN");
+  }
 });
 var reorderNotebookPages = defineEndpoint({
   body: ReorderNotebookPagesSchema,
-  run: ({ body }) => GlowNotebookService.reorder(body.orderedIds)
+  run: ({ c, body }) => {
+    const session = c.get("session");
+    return GlowNotebookService.reorder(body.orderedIds, session?.family_code ?? "FAM_RAYHAN");
+  }
 });
 var deleteNotebookPage = defineEndpoint({
   params: IdParamSchema4,
-  run: ({ params }) => GlowNotebookService.remove(params.id)
+  run: ({ c, params }) => {
+    const session = c.get("session");
+    return GlowNotebookService.remove(params.id, session?.family_code ?? "FAM_RAYHAN");
+  }
+});
+var listNotebookGroups = defineEndpoint({
+  run: ({ c }) => {
+    const session = c.get("session");
+    return GlowNotebookService.listGroups(session?.family_code ?? "FAM_RAYHAN");
+  }
+});
+var createNotebookGroup = defineEndpoint({
+  body: CreateNotebookGroupSchema,
+  status: http_status_default.CREATED,
+  run: ({ c, body }) => {
+    const session = c.get("session");
+    return GlowNotebookService.createGroup(body, {
+      familyCode: session?.family_code ?? "FAM_RAYHAN",
+      userId: session?.user_id ?? null
+    });
+  }
+});
+var updateNotebookGroup = defineEndpoint({
+  params: IdParamSchema4,
+  body: UpdateNotebookGroupSchema,
+  run: ({ c, params, body }) => {
+    const session = c.get("session");
+    return GlowNotebookService.updateGroup(params.id, body, session?.family_code ?? "FAM_RAYHAN");
+  }
+});
+var reorderNotebookGroups = defineEndpoint({
+  body: ReorderNotebookGroupsSchema,
+  run: ({ c, body }) => {
+    const session = c.get("session");
+    return GlowNotebookService.reorderGroups(body.orderedIds, session?.family_code ?? "FAM_RAYHAN");
+  }
+});
+var deleteNotebookGroup = defineEndpoint({
+  params: IdParamSchema4,
+  run: ({ c, params }) => {
+    const session = c.get("session");
+    const mode = c.req.query("mode") === "cascade" ? "cascade" : "promote";
+    return GlowNotebookService.deleteGroup(params.id, mode, session?.family_code ?? "FAM_RAYHAN");
+  }
+});
+var deleteNotebookSection = defineEndpoint({
+  params: SectionParamSchema,
+  run: ({ c, params }) => {
+    const session = c.get("session");
+    return GlowNotebookService.deleteSection(params.name, session?.family_code ?? "FAM_RAYHAN");
+  }
 });
 
 // apps/modules/glow-notebook/routes.ts
-var glowNotebookRoutes = defineModuleRoutes(GLOW_NOTEBOOK_PREFIX, (r) => {
-  r.get("/pages", listNotebookPages);
-  r.post("/pages", createNotebookPage);
-  r.patch("/pages/reorder", reorderNotebookPages);
-  r.patch("/pages/:id", updateNotebookPage);
-  r.delete("/pages/:id", deleteNotebookPage);
-});
+var glowNotebookRoutes = defineModuleRoutes(
+  GLOW_NOTEBOOK_PREFIX,
+  (r) => {
+    r.get("/pages", listNotebookPages);
+    r.post("/pages", createNotebookPage);
+    r.patch("/pages/reorder", reorderNotebookPages);
+    r.patch("/pages/:id", updateNotebookPage);
+    r.delete("/pages/:id", deleteNotebookPage);
+    r.get("/groups", listNotebookGroups);
+    r.post("/groups", createNotebookGroup);
+    r.patch("/groups/reorder", reorderNotebookGroups);
+    r.patch("/groups/:id", updateNotebookGroup);
+    r.delete("/groups/:id", deleteNotebookGroup);
+    r.delete("/sections/:name", deleteNotebookSection);
+  },
+  [requireAuthSession]
+);
 
 // apps/modules/glow-self-care/routes.ts
 init_builder();
@@ -10754,6 +11135,7 @@ var getGlowBootstrap = defineEndpoint({
       selfCareRoutines,
       fitnessRows,
       notebookRows,
+      notebookGroups,
       moneyDashboard,
       dailyLogs
     ] = await Promise.all([
@@ -10763,7 +11145,8 @@ var getGlowBootstrap = defineEndpoint({
       GlowGroceriesService.listAll(),
       GlowSelfCareService.listRoutines(),
       GlowFitnessService.list(),
-      GlowNotebookService.list(),
+      GlowNotebookService.list(session?.family_code ?? "FAM_RAYHAN").catch(() => []),
+      GlowNotebookService.listGroups(session?.family_code ?? "FAM_RAYHAN").catch(() => []),
       session ? dashboardService.getDashboard(void 0, void 0, "month", "family", void 0, session.family_code) : Promise.resolve(null),
       GlowDailyLogModel.findAll()
     ]);
@@ -10836,6 +11219,7 @@ var getGlowBootstrap = defineEndpoint({
     const notebookPages = notebookRows.map((p) => ({
       id: String(p.id),
       category: String(p.category || "General"),
+      group_id: p.group_id ?? null,
       title: String(p.title),
       content: String(p.content ?? ""),
       updatedAt: formatShortDate(p.modified_on)
@@ -10870,6 +11254,7 @@ var getGlowBootstrap = defineEndpoint({
       fitnessItems,
       selfCareItems,
       notebookPages,
+      notebookGroups,
       moneyExpenses,
       moneyBills,
       moneyIncomes,
