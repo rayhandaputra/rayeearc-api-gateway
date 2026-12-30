@@ -2905,7 +2905,8 @@ var categoryService = {
         0
       );
       const selfAdj = adjSumMap.get(id) ?? 0;
-      const total = Math.max(0, rolledUp + selfAdj);
+      const baseParent = coa.monthlyBudget > 0 ? coa.monthlyBudget : rolledUp;
+      const total = Math.max(0, baseParent + selfAdj);
       effectiveBudgetMemo.set(id, total);
       return total;
     };
