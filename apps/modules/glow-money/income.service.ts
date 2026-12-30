@@ -80,6 +80,16 @@ export const incomeService = {
                     .select()
                     .from(accountingCoas)
                     .where(eq(accountingCoas.id, ACCOUNTING_COA_IDS.SALARY_PKWTT));
+                const [fallbackWallet] = await accountingDb
+                    .select({ id: accountingCoas.id })
+                    .from(accountingCoas)
+                    .where(and(eq(accountingCoas.type, "ASSET"), eq(accountingCoas.isActive, true)));
+                const candidateWallet = salaryCoa?.defaultWalletCoaId ?? ACCOUNTING_COA_IDS.BANK_PAYROLL;
+                const [validWallet] = await accountingDb
+                    .select({ id: accountingCoas.id })
+                    .from(accountingCoas)
+                    .where(eq(accountingCoas.id, candidateWallet));
+                const resolvedWalletId = validWallet?.id ?? fallbackWallet?.id ?? null;
                 const payday = salaryGroup?.meta.payday ?? 28;
                 await accountingDb.insert(accountingIncomePlans).values({
                     id: `incp_${ulid().slice(-12).toLowerCase()}`,
@@ -91,8 +101,7 @@ export const incomeService = {
                     receivedAmount: 0,
                     expectedDate: `${periodKey}-${String(payday).padStart(2, "0")}`,
                     holderUserId: salaryCoa?.fundHolderUserId ?? null,
-                    targetWalletCoaId:
-                        salaryCoa?.defaultWalletCoaId ?? ACCOUNTING_COA_IDS.BANK_PAYROLL,
+                    targetWalletCoaId: resolvedWalletId,
                     isRecurring: true,
                     recurringDay: payday,
                     status: "PROJECTED",

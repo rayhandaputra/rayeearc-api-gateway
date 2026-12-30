@@ -30,14 +30,17 @@ CREATE INDEX IF NOT EXISTS idx_income_plans_family_period
 CREATE INDEX IF NOT EXISTS idx_income_plans_holder
     ON accounting_income_plans (family_code, holder_user_id, period_key);
 
--- Backfill default_wallet_coa_id on salary COA & holder from existing payroll COA if null
+-- Backfill default_wallet_coa_id on salary COA & holder from existing payroll/asset COA if null
 UPDATE accounting_coas
 SET
-    default_wallet_coa_id = COALESCE(default_wallet_coa_id, 'coa_02_payroll', (
+    default_wallet_coa_id = COALESCE(default_wallet_coa_id, (
         SELECT id FROM accounting_coas WHERE type = 'ASSET' AND is_active = TRUE ORDER BY sort_order ASC LIMIT 1
     )),
     fund_holder_user_id = COALESCE(
         fund_holder_user_id,
-        (SELECT fund_holder_user_id FROM accounting_coas WHERE id = 'coa_01' LIMIT 1)
+        (SELECT fund_holder_user_id FROM accounting_coas WHERE type = 'ASSET' AND is_active = TRUE ORDER BY sort_order ASC LIMIT 1)
     )
-WHERE type = 'INCOME' AND default_wallet_coa_id IS NULL;
+WHERE type = 'INCOME' AND (
+    default_wallet_coa_id IS NULL
+    OR NOT EXISTS (SELECT 1 FROM accounting_coas a WHERE a.id = accounting_coas.default_wallet_coa_id)
+);

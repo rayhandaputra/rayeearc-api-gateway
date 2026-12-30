@@ -485,8 +485,7 @@ export const dashboardService = {
             scope,
             userId,
         });
-        const unreceivedProjected =
-            includeSalaryProjection && salary.status === "PROJECTED" ? salary.amount : 0;
+        const unreceivedProjected = projectedFixedIncome;
         const formula = computeFormulaMetrics({
             ...formulaInput,
             unreceivedProjectedIncome: unreceivedProjected,
@@ -603,7 +602,7 @@ export const dashboardService = {
                     ? null
                     : {
                           period_key: periodKey,
-                          projected_fixed_income: includeSalaryProjection ? salary.amount : 0,
+                          projected_fixed_income: projectedFixedIncome,
                           planned_expense_budget: totalExpenseBudget,
                           planned_bills_and_installments: formula.tagihan_belum_dibayar,
                           planned_savings_allocation: formula.dana_kantong,

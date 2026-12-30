@@ -3230,6 +3230,10 @@ var incomeService = {
       }
       if (scheduledAmount > 0) {
         const [salaryCoa] = await accountingDb.select().from(accountingCoas).where(eq7(accountingCoas.id, ACCOUNTING_COA_IDS.SALARY_PKWTT));
+        const [fallbackWallet] = await accountingDb.select({ id: accountingCoas.id }).from(accountingCoas).where(and6(eq7(accountingCoas.type, "ASSET"), eq7(accountingCoas.isActive, true)));
+        const candidateWallet = salaryCoa?.defaultWalletCoaId ?? ACCOUNTING_COA_IDS.BANK_PAYROLL;
+        const [validWallet] = await accountingDb.select({ id: accountingCoas.id }).from(accountingCoas).where(eq7(accountingCoas.id, candidateWallet));
+        const resolvedWalletId = validWallet?.id ?? fallbackWallet?.id ?? null;
         const payday = salaryGroup?.meta.payday ?? 28;
         await accountingDb.insert(accountingIncomePlans).values({
           id: `incp_${ulid5().slice(-12).toLowerCase()}`,
@@ -3241,7 +3245,7 @@ var incomeService = {
           receivedAmount: 0,
           expectedDate: `${periodKey}-${String(payday).padStart(2, "0")}`,
           holderUserId: salaryCoa?.fundHolderUserId ?? null,
-          targetWalletCoaId: salaryCoa?.defaultWalletCoaId ?? ACCOUNTING_COA_IDS.BANK_PAYROLL,
+          targetWalletCoaId: resolvedWalletId,
           isRecurring: true,
           recurringDay: payday,
           status: "PROJECTED"
@@ -4091,8 +4095,8 @@ var dashboardService = {
     }
     if (projectedPlans.length === 0 && salary.status === "PROJECTED" && salary.amount > 0) {
       const payrollHolder = coaMap.get(ACCOUNTING_COA_IDS.BANK_PAYROLL)?.fundHolderUserId;
-      const includeSalaryProjection2 = !isPersonScope || payrollHolder === userId;
-      if (includeSalaryProjection2) {
+      const includeSalaryProjection = !isPersonScope || payrollHolder === userId;
+      if (includeSalaryProjection) {
         projectedFixedIncome = salary.amount;
         const salaryCoaName = coaMap.get(ACCOUNTING_COA_IDS.SALARY_PKWTT)?.name ?? "Gaji Tetap (PKWTT)";
         incomeBreakdownMap.set(`${salaryCoaName} (Proyeksi)`, projectedFixedIncome);
@@ -4227,7 +4231,7 @@ var dashboardService = {
       scope,
       userId
     });
-    const unreceivedProjected = includeSalaryProjection && salary.status === "PROJECTED" ? salary.amount : 0;
+    const unreceivedProjected = projectedFixedIncome;
     const formula = computeFormulaMetrics({
       ...formulaInput,
       unreceivedProjectedIncome: unreceivedProjected
@@ -4314,7 +4318,7 @@ var dashboardService = {
       formula: unifiedFormula,
       projection: salary.status === "PRE_RECORDING" ? null : {
         period_key: periodKey,
-        projected_fixed_income: includeSalaryProjection ? salary.amount : 0,
+        projected_fixed_income: projectedFixedIncome,
         planned_expense_budget: totalExpenseBudget,
         planned_bills_and_installments: formula.tagihan_belum_dibayar,
         planned_savings_allocation: formula.dana_kantong,
