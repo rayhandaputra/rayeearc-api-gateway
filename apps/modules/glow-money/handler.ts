@@ -797,6 +797,18 @@ export const createMoneyWallet = defineEndpoint({
     },
 });
 
+export const deleteMoneyWallet = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const res = await walletAndTxService.deleteWallet({
+            coaId: c.req.param("id") ?? "",
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+        });
+        await notifyTv(c, "DATA_UPDATED", { kind: "WALLET_DELETED", ...res });
+        return res;
+    },
+});
+
 export const updateMoneyWallet = defineEndpoint({
     run: async ({ c }) => {
         const session = c.get("session") as SessionPayload | undefined;

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { ulid } from "ulid";
 import { BadRequestError, NotFoundError } from "../../builder";
 import {
@@ -73,7 +73,10 @@ export const walletAndTxService = {
                 and(
                     eq(accountingCoas.id, params.coaId),
                     eq(accountingCoas.familyCode, params.familyCode),
-                    eq(accountingCoas.type, "ASSET"),
+                    or(
+                        eq(accountingCoas.type, "ASSET"),
+                        eq(accountingCoas.groupId, ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT),
+                    ),
                 ),
             );
         if (!coa) throw new NotFoundError("Dompet tidak ditemukan.");
@@ -92,6 +95,30 @@ export const walletAndTxService = {
             .where(eq(accountingCoas.id, params.coaId));
 
         return { id: params.coaId, updated: true };
+    },
+
+    async deleteWallet(params: { coaId: string; familyCode: string }) {
+        const [coa] = await accountingDb
+            .select()
+            .from(accountingCoas)
+            .where(
+                and(
+                    eq(accountingCoas.id, params.coaId),
+                    eq(accountingCoas.familyCode, params.familyCode),
+                    or(
+                        eq(accountingCoas.type, "ASSET"),
+                        eq(accountingCoas.groupId, ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT),
+                    ),
+                ),
+            );
+        if (!coa) throw new NotFoundError("Dompet tidak ditemukan.");
+
+        await accountingDb
+            .update(accountingCoas)
+            .set({ isActive: false, modifiedOn: new Date() })
+            .where(eq(accountingCoas.id, params.coaId));
+
+        return { id: params.coaId, deleted: true };
     },
 
     async depositWallet(params: {

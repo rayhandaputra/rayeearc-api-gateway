@@ -26,6 +26,7 @@ import {
     deleteCustomReminder,
     deleteFeatureNote,
     deleteIncomePlan,
+    deleteMoneyWallet,
     deleteShoppingPlan,
     deleteUser,
     depositMoneyWallet,
@@ -146,6 +147,7 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.patch("/transactions/:id", updateMoneyTransaction);
     r.post("/wallets", createMoneyWallet);
     r.patch("/wallets/:id", updateMoneyWallet);
+    r.delete("/wallets/:id", deleteMoneyWallet);
     r.post("/wallets/:id/deposit", depositMoneyWallet);
     r.post("/wallets/transfer", transferBetweenMoneyWallets);
     r.get("/money/shopping-plans", listShoppingPlans);

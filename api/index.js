@@ -8429,7 +8429,7 @@ var shoppingPlanService = {
 // apps/modules/glow-money/wallet-and-tx.service.ts
 init_builder();
 init_accounting_db();
-import { and as and19, eq as eq23 } from "drizzle-orm";
+import { and as and19, eq as eq23, or as or5 } from "drizzle-orm";
 import { ulid as ulid17 } from "ulid";
 var walletAndTxService = {
   async createWallet(params) {
@@ -8471,7 +8471,10 @@ var walletAndTxService = {
       and19(
         eq23(accountingCoas.id, params.coaId),
         eq23(accountingCoas.familyCode, params.familyCode),
-        eq23(accountingCoas.type, "ASSET")
+        or5(
+          eq23(accountingCoas.type, "ASSET"),
+          eq23(accountingCoas.groupId, ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT)
+        )
       )
     );
     if (!coa) throw new NotFoundError("Dompet tidak ditemukan.");
@@ -8483,6 +8486,21 @@ var walletAndTxService = {
       } : {}
     }).where(eq23(accountingCoas.id, params.coaId));
     return { id: params.coaId, updated: true };
+  },
+  async deleteWallet(params) {
+    const [coa] = await accountingDb.select().from(accountingCoas).where(
+      and19(
+        eq23(accountingCoas.id, params.coaId),
+        eq23(accountingCoas.familyCode, params.familyCode),
+        or5(
+          eq23(accountingCoas.type, "ASSET"),
+          eq23(accountingCoas.groupId, ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT)
+        )
+      )
+    );
+    if (!coa) throw new NotFoundError("Dompet tidak ditemukan.");
+    await accountingDb.update(accountingCoas).set({ isActive: false, modifiedOn: /* @__PURE__ */ new Date() }).where(eq23(accountingCoas.id, params.coaId));
+    return { id: params.coaId, deleted: true };
   },
   async depositWallet(params) {
     const amt = Math.round(params.amount);
@@ -9319,6 +9337,17 @@ var createMoneyWallet = defineEndpoint({
     return res;
   }
 });
+var deleteMoneyWallet = defineEndpoint({
+  run: async ({ c }) => {
+    const session = c.get("session");
+    const res = await walletAndTxService.deleteWallet({
+      coaId: c.req.param("id") ?? "",
+      familyCode: session?.family_code ?? "FAM_RAYHAN"
+    });
+    await notifyTv(c, "DATA_UPDATED", { kind: "WALLET_DELETED", ...res });
+    return res;
+  }
+});
 var updateMoneyWallet = defineEndpoint({
   run: async ({ c }) => {
     const session = c.get("session");
@@ -9617,6 +9646,7 @@ var glowMoneyRoutes = defineModuleRoutes(
     r.patch("/transactions/:id", updateMoneyTransaction);
     r.post("/wallets", createMoneyWallet);
     r.patch("/wallets/:id", updateMoneyWallet);
+    r.delete("/wallets/:id", deleteMoneyWallet);
     r.post("/wallets/:id/deposit", depositMoneyWallet);
     r.post("/wallets/transfer", transferBetweenMoneyWallets);
     r.get("/money/shopping-plans", listShoppingPlans);
