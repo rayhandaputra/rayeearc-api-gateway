@@ -125,6 +125,7 @@ export const authService = {
                 member_label: user.memberLabel,
                 family_code: user.familyCode,
                 is_family_admin: user.isFamilyAdmin,
+                include_family: user.includeFamily,
             },
             family_members: members,
         };
@@ -150,7 +151,13 @@ export const authService = {
         if (!session) {
             return { authenticated: false, user: null, family_members: [] };
         }
-        const members = await this.listFamilyMembers(session.family_code);
+        const [[dbUser], members] = await Promise.all([
+            accountingDb
+                .select({ includeFamily: users.includeFamily })
+                .from(users)
+                .where(eq(users.id, session.user_id)),
+            this.listFamilyMembers(session.family_code),
+        ]);
         return {
             authenticated: true,
             user: {
@@ -160,9 +167,29 @@ export const authService = {
                 email: session.email ?? null,
                 family_code: session.family_code,
                 is_family_admin: session.is_family_admin,
+                include_family: dbUser?.includeFamily ?? false,
             },
             family_members: members,
         };
+    },
+
+    async getUserIncludeFamily(userId?: string | null): Promise<boolean> {
+        if (!userId) return false;
+        const [row] = await accountingDb
+            .select({ includeFamily: users.includeFamily })
+            .from(users)
+            .where(eq(users.id, userId));
+        return Boolean(row?.includeFamily);
+    },
+
+    async updatePreferences(userId: string, prefs: { include_family?: boolean }) {
+        if (prefs.include_family !== undefined) {
+            await accountingDb
+                .update(users)
+                .set({ includeFamily: Boolean(prefs.include_family), modifiedOn: new Date() })
+                .where(eq(users.id, userId));
+        }
+        return { include_family: await this.getUserIncludeFamily(userId) };
     },
 
     issueTvSessionToken(familyCode: string, approvedByUserId: string, sid?: string): string {
@@ -249,6 +276,7 @@ export const authService = {
                 member_label: user.memberLabel,
                 family_code: user.familyCode,
                 is_family_admin: user.isFamilyAdmin,
+                include_family: user.includeFamily,
             },
             family_members: members,
         };

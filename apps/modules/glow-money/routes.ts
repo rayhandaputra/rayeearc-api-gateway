@@ -48,6 +48,7 @@ import {
     listFeatureNotes,
     listShoppingPlans,
     reverseIncomeJournal,
+    updateAuthPreferences,
     updateIncomeJournal,
     updateIncomeSource,
     upsertIncomePlan,
@@ -140,6 +141,7 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.patch("/money/actor-claims/:id", updateActorClaim);
     r.post("/money/actor-claims/net-off", netOffActorClaims);
     r.post("/auth/change-password", changeUserPassword);
+    r.patch("/auth/preferences", updateAuthPreferences);
     r.get("/money/agent/history", getMoneyChatHistory);
     r.patch("/transactions/:id", updateMoneyTransaction);
     r.post("/wallets", createMoneyWallet);

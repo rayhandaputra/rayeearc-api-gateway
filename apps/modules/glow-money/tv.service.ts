@@ -359,21 +359,36 @@ export const tvService = {
         const wallets = dash.coas
             .filter(
                 (c) =>
-                    c.type === "ASSET" &&
+                    (c.type === "ASSET" ||
+                        c.group_id === ACCOUNTING_GROUP_IDS.CREDIT_CARD ||
+                        c.id === ACCOUNTING_COA_IDS.CREDIT_CARD_MEGA) &&
                     (!isPersonScope ||
                         (c.fund_holder_user_id === params.userId && !c.is_family_budget) ||
                         (Boolean(params.includeFamily) && (c.is_family_budget || !c.fund_holder_user_id))),
             )
-            .map((c) => ({
-                id: c.id,
-                name: c.name,
-                balance: c.balance ?? 0,
-                is_spendable_cash: spendableMap.get(c.id) ?? true,
-                holder_user_id: c.fund_holder_user_id ?? null,
-                holder_label: c.is_family_budget ? "Keluarga" : (c.fund_holder_label ?? "Keluarga"),
-            }))
+            .map((c) => {
+                const isCredit =
+                    c.type === "LIABILITY" &&
+                    (c.group_id === ACCOUNTING_GROUP_IDS.CREDIT_CARD ||
+                        c.id === ACCOUNTING_COA_IDS.CREDIT_CARD_MEGA);
+                const creditLimit = isCredit
+                    ? (c.monthly_budget > 0 ? c.monthly_budget : dash.hot_money?.total_limit ?? 0)
+                    : 0;
+                const usedAmt = isCredit ? Math.max(0, c.balance ?? 0) : 0;
+                return {
+                    id: c.id,
+                    name: c.name,
+                    balance: isCredit ? creditLimit - usedAmt : (c.balance ?? 0),
+                    is_credit: isCredit,
+                    credit_limit: creditLimit,
+                    used_amount: usedAmt,
+                    is_spendable_cash: isCredit ? false : (spendableMap.get(c.id) ?? true),
+                    holder_user_id: c.fund_holder_user_id ?? null,
+                    holder_label: c.is_family_budget ? "Keluarga" : (c.fund_holder_label ?? "Keluarga"),
+                };
+            })
             .sort((a, b) => Number(b.is_spendable_cash) - Number(a.is_spendable_cash) || b.balance - a.balance)
-            .slice(0, 12);
+            .slice(0, 14);
 
         const recentActivities = dash.recent_transactions.slice(0, 8).map((t) => ({
             id: t.id,

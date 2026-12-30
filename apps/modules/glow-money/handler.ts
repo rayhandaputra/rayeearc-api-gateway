@@ -73,15 +73,27 @@ async function notifyTv(
 
 export const getDashboard = defineEndpoint({
     query: DashboardQuerySchema,
-    run: ({ query }) =>
-        dashboardService.getDashboard(
+    run: async ({ c, query }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const explicitScope = c.req.query("scope");
+        const prefInclude = session?.user_id
+            ? await authService.getUserIncludeFamily(session.user_id)
+            : false;
+        const effectiveScope =
+            explicitScope === "family" || explicitScope === "person"
+                ? explicitScope
+                : prefInclude
+                  ? "family"
+                  : "person";
+        return dashboardService.getDashboard(
             query.year,
             query.month,
             query.view,
-            query.scope,
-            query.user_id,
-            query.family_code,
-        ),
+            effectiveScope,
+            query.user_id ?? session?.user_id,
+            session?.family_code ?? query.family_code,
+        );
+    },
 });
 
 function isProdCookieEnv(): boolean {
@@ -170,11 +182,23 @@ export const getTvFamilyHealth = defineEndpoint({
     run: async ({ c, query }) => {
         const session = c.get("session") as SessionPayload | undefined;
         await tvQrService.touchDevice(session?.sid);
-        const includeFamily = c.req.query("include_family") === "true" || c.req.query("include_family") === "1";
+        const explicitInclude = c.req.query("include_family");
+        const prefInclude = session?.user_id
+            ? await authService.getUserIncludeFamily(session.user_id)
+            : false;
+        const includeFamily =
+            explicitInclude !== undefined
+                ? explicitInclude === "true" || explicitInclude === "1"
+                : prefInclude;
+        const effectiveMode = c.req.query("mode")
+            ? query.mode
+            : includeFamily
+              ? "family"
+              : "person";
         return tvService.getFamilyHealth({
             familyCode: session?.family_code ?? query.family_code,
-            mode: query.mode,
-            userId: query.user_id ?? (query.mode === "person" ? session?.user_id : undefined),
+            mode: effectiveMode,
+            userId: query.user_id ?? (effectiveMode === "person" ? session?.user_id : undefined),
             includeFamily,
             year: query.year,
             month: query.month,
@@ -748,6 +772,8 @@ export const createMoneyWallet = defineEndpoint({
             name: string;
             holder_user_id?: string | null;
             initial_deposit?: number;
+            wallet_type?: "CASH" | "CREDIT";
+            credit_limit?: number;
         };
         const res = await walletAndTxService.createWallet({
             familyCode: session?.family_code ?? "FAM_RAYHAN",
@@ -755,6 +781,8 @@ export const createMoneyWallet = defineEndpoint({
             name: body.name,
             holderUserId: body.holder_user_id,
             initialDeposit: body.initial_deposit,
+            walletType: body.wallet_type,
+            creditLimit: body.credit_limit,
             recordedBy: session?.member_label,
         });
         await notifyTv(c, "DATA_UPDATED", { kind: "WALLET_CREATED", ...res });
@@ -943,11 +971,20 @@ export const deleteCustomReminder = defineEndpoint({
 });
 
 export const getIncomeControl = defineEndpoint({
-    run: ({ c }) => {
+    run: async ({ c }) => {
         const session = c.get("session") as SessionPayload | undefined;
         const yearQ = c.req.query("year");
         const monthQ = c.req.query("month");
-        const scopeQ = c.req.query("scope") === "person" ? "person" : "family";
+        const explicitScope = c.req.query("scope");
+        const prefInclude = session?.user_id
+            ? await authService.getUserIncludeFamily(session.user_id)
+            : false;
+        const scopeQ =
+            explicitScope === "family" || explicitScope === "person"
+                ? explicitScope
+                : prefInclude
+                  ? "family"
+                  : "person";
         return incomeService.getIncomeControl({
             familyCode: session?.family_code ?? "FAM_RAYHAN",
             year: yearQ ? Number(yearQ) : undefined,
@@ -955,6 +992,14 @@ export const getIncomeControl = defineEndpoint({
             scope: scopeQ,
             userId: session?.user_id,
         });
+    },
+});
+
+export const updateAuthPreferences = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as { include_family?: boolean };
+        return authService.updatePreferences(session?.user_id ?? "usr_husband", body);
     },
 });
 

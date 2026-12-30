@@ -18,30 +18,34 @@ export const walletAndTxService = {
         name: string;
         holderUserId?: string | null;
         initialDeposit?: number;
+        walletType?: "CASH" | "CREDIT";
+        creditLimit?: number;
         recordedBy?: string;
     }) {
         const cleanName = params.name?.trim();
         if (!cleanName) throw new BadRequestError("Nama dompet/wallet wajib diisi.");
 
+        const isCredit = params.walletType === "CREDIT";
         const coaId = `coa_${ulid().slice(-10).toLowerCase()}`;
-        const code = `11${Math.floor(10 + Math.random() * 89)}`;
+        const code = `${isCredit ? "21" : "11"}${Math.floor(10 + Math.random() * 89)}`;
         await accountingDb.insert(accountingCoas).values({
             id: coaId,
             familyCode: params.familyCode,
-            groupId: ACCOUNTING_GROUP_IDS.LIQUID_CASH,
+            groupId: isCredit ? ACCOUNTING_GROUP_IDS.CREDIT_CARD : ACCOUNTING_GROUP_IDS.LIQUID_CASH,
             code,
             name: cleanName,
-            type: "ASSET",
-            colorHex: "#A63D17",
+            type: isCredit ? "LIABILITY" : "ASSET",
+            colorHex: isCredit ? "#DC2626" : "#A63D17",
             sortOrder: 90,
-            monthlyBudget: 0,
+            monthlyBudget: isCredit ? Math.max(0, Math.round(params.creditLimit ?? 0)) : 0,
             fundHolderUserId: params.holderUserId ?? params.userId,
             isFamilyBudget: params.holderUserId === null,
+            isSpendableCash: !isCredit,
             isActive: true,
         });
 
         const initAmt = Math.round(params.initialDeposit ?? 0);
-        if (initAmt > 0) {
+        if (!isCredit && initAmt > 0) {
             await this.depositWallet({
                 familyCode: params.familyCode,
                 userId: params.userId,
@@ -51,7 +55,7 @@ export const walletAndTxService = {
                 recordedBy: params.recordedBy ?? "Suami",
             });
         }
-        return { id: coaId, name: cleanName };
+        return { id: coaId, name: cleanName, is_credit: isCredit };
     },
 
     async updateWallet(params: {

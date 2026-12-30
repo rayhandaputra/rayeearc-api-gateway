@@ -85,6 +85,7 @@ export const users = pgTable(
         memberLabel: varchar("member_label", { length: 64 }).default("Member").notNull(),
         familyCode: varchar("family_code", { length: 32 }).notNull(),
         isFamilyAdmin: boolean("is_family_admin").default(false).notNull(),
+        includeFamily: boolean("include_family").default(false).notNull(),
         tvPin: varchar("tv_pin", { length: 16 }),
         googleEmail: varchar("google_email", { length: 255 }),
         isActive: boolean("is_active").default(true).notNull(),
