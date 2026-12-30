@@ -311,6 +311,7 @@ export const categoryService = {
             fund_holder_user_id?: string | null;
             is_family_budget?: boolean;
             is_spendable_cash?: boolean;
+            clear_period_key?: string;
         },
     ) {
         const allCoas = await accountingDb.select().from(accountingCoas);
@@ -368,6 +369,17 @@ export const categoryService = {
             })
             .where(eq(accountingCoas.id, id))
             .returning();
+
+        if (patch.clear_period_key) {
+            await accountingDb
+                .delete(accountingBudgetAdjustments)
+                .where(
+                    and(
+                        eq(accountingBudgetAdjustments.coaId, id),
+                        eq(accountingBudgetAdjustments.periodKey, patch.clear_period_key),
+                    ),
+                );
+        }
 
         return updated;
     },

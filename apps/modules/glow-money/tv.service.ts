@@ -343,6 +343,7 @@ export const tvService = {
                 name: c.name,
                 color_hex: c.color_hex,
                 spent: c.actual_spent ?? 0,
+                base_budget: c.monthly_budget,
                 budget: c.effective_budget,
                 holder_label: c.is_family_budget
                     ? "Bersama"

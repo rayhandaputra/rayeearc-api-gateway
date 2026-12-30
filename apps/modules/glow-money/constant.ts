@@ -311,6 +311,7 @@ export const UpdateCategorySchema = z.object({
     fund_holder_user_id: z.string().min(1).max(26).nullable().optional(),
     is_family_budget: z.boolean().optional(),
     is_spendable_cash: z.boolean().optional(),
+    clear_period_key: PeriodKeySchema.optional(),
 });
 
 export const CategoryIdParamSchema = z.object({
