@@ -349,7 +349,14 @@ export const createBill = defineEndpoint({
     body: CreateBillSchema,
     status: HttpStatusCode.CREATED,
     run: async ({ c, body }) => {
-        const res = await transactionService.createBill(body);
+        const session = c.get("session") as SessionPayload | undefined;
+        const res = await transactionService.createBill({
+            ...body,
+            holder_user_id:
+                body.holder_user_id !== undefined
+                    ? body.holder_user_id
+                    : (session?.user_id ?? null),
+        });
         await notifyTv(c);
         return res;
     },

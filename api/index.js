@@ -4861,12 +4861,13 @@ var transactionService = {
         const newBill = {
           id: `bill_${ulid7()}`,
           title: input.title.trim(),
-          amount: input.amount,
+          amount: Math.round(input.amount),
           coa_id: coaId2,
-          holder_user_id: input.holder_user_id ?? (kind === "ARREARS" ? "usr_husband" : null),
+          holder_user_id: input.holder_user_id !== void 0 ? input.holder_user_id : kind === "ARREARS" ? "usr_husband" : null,
           due_date: dueDate,
-          period_key: toPeriodKey(dueDate),
+          period_key: resolvePaydayCycleKeyFromDate(dueDate),
           bill_type: kind === "ARREARS" ? "ARREARS" : "REGULAR",
+          is_recurring: kind === "RECURRING_BILL",
           note: input.note?.trim() || null
         };
         const existing = billsGroup.meta.bills ?? [];
@@ -8970,7 +8971,11 @@ var createBill = defineEndpoint({
   body: CreateBillSchema,
   status: http_status_default.CREATED,
   run: async ({ c, body }) => {
-    const res = await transactionService.createBill(body);
+    const session = c.get("session");
+    const res = await transactionService.createBill({
+      ...body,
+      holder_user_id: body.holder_user_id !== void 0 ? body.holder_user_id : session?.user_id ?? null
+    });
     await notifyTv(c);
     return res;
   }

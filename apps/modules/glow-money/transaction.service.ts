@@ -357,12 +357,18 @@ export const transactionService = {
                 const newBill: ScheduledBillEntry = {
                     id: `bill_${ulid()}`,
                     title: input.title.trim(),
-                    amount: input.amount!,
+                    amount: Math.round(input.amount!),
                     coa_id: coaId,
-                    holder_user_id: input.holder_user_id ?? (kind === "ARREARS" ? "usr_husband" : null),
+                    holder_user_id:
+                        input.holder_user_id !== undefined
+                            ? input.holder_user_id
+                            : kind === "ARREARS"
+                              ? "usr_husband"
+                              : null,
                     due_date: dueDate,
-                    period_key: toPeriodKey(dueDate),
+                    period_key: resolvePaydayCycleKeyFromDate(dueDate),
                     bill_type: kind === "ARREARS" ? "ARREARS" : "REGULAR",
+                    is_recurring: kind === "RECURRING_BILL",
                     note: input.note?.trim() || null,
                 };
 
