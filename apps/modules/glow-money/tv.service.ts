@@ -5,7 +5,7 @@ import {
     accountingDb,
     accountingGroups,
 } from "../../core/database/accounting-db";
-import { ACCOUNTING_GROUP_IDS } from "./constant";
+import { ACCOUNTING_COA_IDS, ACCOUNTING_GROUP_IDS } from "./constant";
 import { dashboardService } from "./dashboard.service";
 import { resolvePaydayCycle } from "./formula.service";
 import { salaryService } from "./salary.service";
