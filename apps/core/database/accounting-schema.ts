@@ -559,6 +559,12 @@ export const moneyCustomReminders = pgTable(
 
 export type IncomePlanStatus = "PROJECTED" | "PARTIAL" | "RECEIVED" | "CANCELLED";
 
+export interface IncomeOverrideEntry {
+    effective_from: string; // YYYY-MM
+    amount: number;
+    note?: string | null;
+}
+
 export const accountingIncomePlans = pgTable(
     "accounting_income_plans",
     {
@@ -581,6 +587,10 @@ export const accountingIncomePlans = pgTable(
         ),
         isRecurring: boolean("is_recurring").default(false).notNull(),
         recurringDay: integer("recurring_day").default(28).notNull(),
+        overridesJson: jsonb("overrides_json")
+            .$type<IncomeOverrideEntry[]>()
+            .default([])
+            .notNull(),
         status: varchar("status", { length: 16 })
             .$type<IncomePlanStatus>()
             .default("PROJECTED")

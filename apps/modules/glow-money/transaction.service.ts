@@ -331,6 +331,7 @@ export const transactionService = {
         end_period?: string;
         due_day?: number;
         coa_id?: string | null;
+        is_recurring?: boolean;
     }) {
         const kind = input.kind ?? "RECURRING_BILL";
 
@@ -368,7 +369,10 @@ export const transactionService = {
                     due_date: dueDate,
                     period_key: resolvePaydayCycleKeyFromDate(dueDate),
                     bill_type: kind === "ARREARS" ? "ARREARS" : "REGULAR",
-                    is_recurring: kind === "RECURRING_BILL",
+                    is_recurring:
+                        input.is_recurring !== undefined
+                            ? input.is_recurring
+                            : kind === "RECURRING_BILL",
                     note: input.note?.trim() || null,
                 };
 
@@ -1120,6 +1124,7 @@ export const transactionService = {
             end_period?: string;
             due_day?: number;
             coa_id?: string | null;
+            is_recurring?: boolean;
         },
     ) {
         return accountingDb.transaction(async (tx) => {
@@ -1147,8 +1152,9 @@ export const transactionService = {
                     title: patch.title?.trim() ?? current.title,
                     amount: patch.amount ?? current.amount,
                     due_date: nextDueDate,
-                    period_key: toPeriodKey(nextDueDate),
+                    period_key: resolvePaydayCycleKeyFromDate(nextDueDate),
                     coa_id: patch.coa_id || current.coa_id,
+                    ...(patch.is_recurring !== undefined ? { is_recurring: patch.is_recurring } : {}),
                 };
                 const updatedBills = [...bills];
                 updatedBills[billIdx] = updatedBill;

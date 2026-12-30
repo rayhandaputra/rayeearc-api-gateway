@@ -849,6 +849,7 @@ var init_accounting_schema = __esm({
         ),
         isRecurring: boolean("is_recurring").default(false).notNull(),
         recurringDay: integer("recurring_day").default(28).notNull(),
+        overridesJson: jsonb2("overrides_json").$type().default([]).notNull(),
         status: varchar("status", { length: 16 }).$type().default("PROJECTED").notNull(),
         linkedJournalId: varchar("linked_journal_id", { length: 26 }).references(
           () => accountingLedgerJournals.id,
@@ -2296,7 +2297,8 @@ var CreateBillSchema = z4.object({
   start_period: PeriodKeySchema.optional(),
   end_period: PeriodKeySchema.optional(),
   due_day: z4.number().int().min(1).max(31).optional().default(28),
-  coa_id: z4.string().min(1).max(26).nullable().optional()
+  coa_id: z4.string().min(1).max(26).nullable().optional(),
+  is_recurring: z4.boolean().optional()
 });
 var BillIdParamSchema = z4.object({
   id: z4.string().min(1).max(120)
@@ -2318,7 +2320,8 @@ var UpdateBillOrInstallmentSchema = z4.object({
   start_period: PeriodKeySchema.optional(),
   end_period: PeriodKeySchema.optional(),
   due_day: z4.number().int().min(1).max(31).optional(),
-  coa_id: z4.string().min(1).max(26).nullable().optional()
+  coa_id: z4.string().min(1).max(26).nullable().optional(),
+  is_recurring: z4.boolean().optional()
 });
 var PayBillSchema = z4.object({
   bill_or_installment_id: z4.string().min(1).max(100).optional(),
@@ -3209,6 +3212,17 @@ function previousPeriodKey(periodKey) {
   if (m === 1) return formatPeriodKey(y - 1, 12);
   return formatPeriodKey(y, m - 1);
 }
+function resolveEffectivePlanAmount(baseAmount, overrides, periodKey) {
+  if (!overrides || overrides.length === 0) return baseAmount;
+  const sorted = [...overrides].sort((a, b) => a.effective_from.localeCompare(b.effective_from));
+  let resolved = baseAmount;
+  for (const ov of sorted) {
+    if (ov.effective_from <= periodKey) {
+      resolved = ov.amount;
+    }
+  }
+  return resolved;
+}
 var incomeService = {
   async ensureRecurringIncomePlansForPeriod(familyCode, periodKey) {
     const existing = await accountingDb.select().from(accountingIncomePlans).where(
@@ -3276,19 +3290,22 @@ var incomeService = {
     for (const [key, tpl] of latestTemplates.entries()) {
       if (existingKeys.has(key)) continue;
       const day = Math.min(28, Math.max(1, tpl.recurringDay ?? 28));
+      const overrides = tpl.overridesJson ?? [];
+      const effectiveAmt = resolveEffectivePlanAmount(tpl.plannedAmount, overrides, periodKey);
       await accountingDb.insert(accountingIncomePlans).values({
         id: `incp_${ulid5().slice(-12).toLowerCase()}`,
         familyCode,
         periodKey,
         coaId: tpl.coaId,
         title: tpl.title,
-        plannedAmount: tpl.plannedAmount,
+        plannedAmount: effectiveAmt,
         receivedAmount: 0,
         expectedDate: `${periodKey}-${String(day).padStart(2, "0")}`,
         holderUserId: tpl.holderUserId,
         targetWalletCoaId: tpl.targetWalletCoaId,
         isRecurring: true,
         recurringDay: day,
+        overridesJson: overrides,
         status: "PROJECTED"
       });
     }
@@ -3454,6 +3471,7 @@ var incomeService = {
         target_wallet_name: p.targetWalletCoaId ? coaMap.get(p.targetWalletCoaId)?.name ?? null : null,
         is_recurring: p.isRecurring,
         recurring_day: p.recurringDay,
+        overrides: p.overridesJson ?? [],
         status: p.status,
         linked_journal_id: p.linkedJournalId
       })),
@@ -3557,6 +3575,34 @@ var incomeService = {
     if (!existing) throw new NotFoundError("Rencana pemasukan tidak ditemukan.");
     await accountingDb.update(accountingIncomePlans).set({ deleted: true, status: "CANCELLED", modifiedOn: /* @__PURE__ */ new Date() }).where(eq7(accountingIncomePlans.id, id));
     return { deleted: true, id };
+  },
+  async addIncomeIntervention(input) {
+    const [plan] = await accountingDb.select().from(accountingIncomePlans).where(
+      and6(
+        eq7(accountingIncomePlans.id, input.planId),
+        eq7(accountingIncomePlans.familyCode, input.familyCode),
+        eq7(accountingIncomePlans.deleted, false)
+      )
+    );
+    if (!plan) throw new NotFoundError("Rencana pemasukan tidak ditemukan.");
+    const cleanPeriod = input.effective_from.trim();
+    if (!/^\d{4}-\d{2}$/.test(cleanPeriod)) {
+      throw new BadRequestError("Format periode intervensi harus YYYY-MM.");
+    }
+    const amt = Math.max(0, Math.round(input.amount));
+    const existing = plan.overridesJson ?? [];
+    const filtered = existing.filter((o) => o.effective_from !== cleanPeriod);
+    const nextOverrides = [
+      ...filtered,
+      { effective_from: cleanPeriod, amount: amt, note: input.note?.trim() || null }
+    ].sort((a, b) => a.effective_from.localeCompare(b.effective_from));
+    const nextPlanned = cleanPeriod <= plan.periodKey ? resolveEffectivePlanAmount(plan.plannedAmount, nextOverrides, plan.periodKey) : plan.plannedAmount;
+    await accountingDb.update(accountingIncomePlans).set({
+      overridesJson: nextOverrides,
+      plannedAmount: nextPlanned,
+      modifiedOn: /* @__PURE__ */ new Date()
+    }).where(eq7(accountingIncomePlans.id, plan.id));
+    return { id: plan.id, overrides: nextOverrides };
   },
   async confirmIncomeReceived(input) {
     const [plan] = await accountingDb.select().from(accountingIncomePlans).where(
@@ -4867,7 +4913,7 @@ var transactionService = {
           due_date: dueDate,
           period_key: resolvePaydayCycleKeyFromDate(dueDate),
           bill_type: kind === "ARREARS" ? "ARREARS" : "REGULAR",
-          is_recurring: kind === "RECURRING_BILL",
+          is_recurring: input.is_recurring !== void 0 ? input.is_recurring : kind === "RECURRING_BILL",
           note: input.note?.trim() || null
         };
         const existing = billsGroup.meta.bills ?? [];
@@ -5424,8 +5470,9 @@ var transactionService = {
           title: patch.title?.trim() ?? current2.title,
           amount: patch.amount ?? current2.amount,
           due_date: nextDueDate,
-          period_key: toPeriodKey(nextDueDate),
-          coa_id: patch.coa_id || current2.coa_id
+          period_key: resolvePaydayCycleKeyFromDate(nextDueDate),
+          coa_id: patch.coa_id || current2.coa_id,
+          ...patch.is_recurring !== void 0 ? { is_recurring: patch.is_recurring } : {}
         };
         const updatedBills = [...bills];
         updatedBills[billIdx] = updatedBill;
@@ -7687,6 +7734,7 @@ var tvService = {
         const overAmt = b.overpaid_amount ?? Math.max(0, paidAmt - origAmt);
         return {
           ...b,
+          coa_name: b.coa_id ? coaOwnerMap.get(b.coa_id)?.name ?? null : null,
           original_amount: origAmt,
           paid_amount: paidAmt,
           overpaid_amount: overAmt,
@@ -7695,6 +7743,7 @@ var tvService = {
           executor_user_id: executorUserId,
           executor_label: executorLabel,
           bill_type: b.bill_type ?? "REGULAR",
+          is_recurring: billEntry?.is_recurring ?? b.bill_type !== "ARREARS",
           schedule_rows: [
             {
               index: 1,
@@ -7711,6 +7760,7 @@ var tvService = {
       const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
       return {
         ...b,
+        coa_name: b.coa_id ? coaOwnerMap.get(b.coa_id)?.name ?? null : null,
         original_amount: plan.per_month,
         paid_amount: 0,
         overpaid_amount: 0,
@@ -7719,6 +7769,7 @@ var tvService = {
         executor_user_id: executorUserId,
         executor_label: executorLabel,
         bill_type: "INSTALLMENT",
+        is_recurring: false,
         tenor: plan.tenor,
         schedule_rows: plan.schedule.map((pk, idx) => ({
           index: idx + 1,
@@ -7931,6 +7982,16 @@ var tvService = {
     const formatShortIdr = (n) => `Rp ${Math.abs(Math.round(n)).toLocaleString("id-ID")}`;
     const recurringTemplates = allBillEntries.filter((b) => b.is_recurring);
     const activePeriodKey = dash.period.period_key;
+    const allIncomePlans = await accountingDb.select().from(accountingIncomePlans).where(eq19(accountingIncomePlans.familyCode, params.familyCode));
+    const activeRecurringIncomeTemplates = /* @__PURE__ */ new Map();
+    for (const p of allIncomePlans) {
+      if (p.deleted || !p.isRecurring) continue;
+      const k = `${p.coaId}::${p.title.trim().toLowerCase()}`;
+      const prev = activeRecurringIncomeTemplates.get(k);
+      if (!prev || p.periodKey > prev.periodKey) {
+        activeRecurringIncomeTemplates.set(k, p);
+      }
+    }
     let prevInstIds = /* @__PURE__ */ new Set();
     const monthlyProjection = timelineSlice.map((t) => {
       const [yStr, mStr] = t.period_key.split("-");
@@ -7963,7 +8024,28 @@ var tvService = {
         };
       }
       const isCurrent = t.period_key === activePeriodKey;
-      const salAmt = isCurrent ? salaryAmount : t.amount;
+      let futurePlannedIncome = 0;
+      if (relation === "FUTURE") {
+        const explicitInPeriod = allIncomePlans.filter(
+          (p) => !p.deleted && p.periodKey === t.period_key && p.status !== "CANCELLED"
+        );
+        const coveredKeys = new Set(
+          explicitInPeriod.map((p) => `${p.coaId}::${p.title.trim().toLowerCase()}`)
+        );
+        futurePlannedIncome += explicitInPeriod.reduce(
+          (sum, p) => sum + resolveEffectivePlanAmount(p.plannedAmount, p.overridesJson, t.period_key),
+          0
+        );
+        for (const [k, tpl] of activeRecurringIncomeTemplates.entries()) {
+          if (coveredKeys.has(k)) continue;
+          futurePlannedIncome += resolveEffectivePlanAmount(
+            tpl.plannedAmount,
+            tpl.overridesJson,
+            t.period_key
+          );
+        }
+      }
+      const salAmt = isCurrent ? salaryAmount : relation === "FUTURE" && futurePlannedIncome > 0 ? futurePlannedIncome : t.amount;
       const extAmt = isCurrent ? extraIncome : 0;
       const totInc = salAmt + extAmt;
       const monthAdjs = adjRows.filter((a) => a.periodKey === t.period_key);
@@ -9545,6 +9627,20 @@ var deleteIncomePlan = defineEndpoint({
     );
   }
 });
+var addIncomeIntervention = defineEndpoint({
+  status: http_status_default.CREATED,
+  run: async ({ c }) => {
+    const session = c.get("session");
+    const body = await c.req.json().catch(() => ({}));
+    return incomeService.addIncomeIntervention({
+      familyCode: session?.family_code ?? "FAM_RAYHAN",
+      planId: c.req.param("id") ?? "",
+      effective_from: body.effective_from,
+      amount: body.amount,
+      note: body.note
+    });
+  }
+});
 var confirmIncomePlan = defineEndpoint({
   run: async ({ c }) => {
     const session = c.get("session");
@@ -9663,6 +9759,7 @@ var glowMoneyRoutes = defineModuleRoutes(
     r.post("/income/plans", upsertIncomePlan);
     r.patch("/income/plans/:id", upsertIncomePlan);
     r.delete("/income/plans/:id", deleteIncomePlan);
+    r.post("/income/plans/:id/interventions", addIncomeIntervention);
     r.post("/income/plans/:id/confirm", confirmIncomePlan);
     r.patch("/income/journals/:id", updateIncomeJournal);
     r.delete("/income/journals/:id", reverseIncomeJournal);

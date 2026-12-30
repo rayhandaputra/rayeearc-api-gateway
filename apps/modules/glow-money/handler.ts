@@ -1085,6 +1085,25 @@ export const deleteIncomePlan = defineEndpoint({
     },
 });
 
+export const addIncomeIntervention = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            effective_from: string;
+            amount: number;
+            note?: string | null;
+        };
+        return incomeService.addIncomeIntervention({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            planId: c.req.param("id") ?? "",
+            effective_from: body.effective_from,
+            amount: body.amount,
+            note: body.note,
+        });
+    },
+});
+
 export const confirmIncomePlan = defineEndpoint({
     run: async ({ c }) => {
         const session = c.get("session") as SessionPayload | undefined;

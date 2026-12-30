@@ -183,6 +183,7 @@ export const CreateBillSchema = z.object({
     end_period: PeriodKeySchema.optional(),
     due_day: z.number().int().min(1).max(31).optional().default(28),
     coa_id: z.string().min(1).max(26).nullable().optional(),
+    is_recurring: z.boolean().optional(),
 });
 
 export const BillIdParamSchema = z.object({
@@ -209,6 +210,7 @@ export const UpdateBillOrInstallmentSchema = z.object({
     end_period: PeriodKeySchema.optional(),
     due_day: z.number().int().min(1).max(31).optional(),
     coa_id: z.string().min(1).max(26).nullable().optional(),
+    is_recurring: z.boolean().optional(),
 });
 
 export const PayBillSchema = z.object({

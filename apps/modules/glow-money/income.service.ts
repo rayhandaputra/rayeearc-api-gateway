@@ -8,6 +8,7 @@ import {
     accountingIncomePlans,
     accountingLedgerJournals,
     accountingLedgerMutations,
+    type IncomeOverrideEntry,
     type IncomePlanStatus,
 } from "../../core/database/accounting-db";
 import { categoryService } from "./category.service";
@@ -20,6 +21,22 @@ function previousPeriodKey(periodKey: string): string {
     if (!y || !m) return periodKey;
     if (m === 1) return formatPeriodKey(y - 1, 12);
     return formatPeriodKey(y, m - 1);
+}
+
+export function resolveEffectivePlanAmount(
+    baseAmount: number,
+    overrides: IncomeOverrideEntry[] | null | undefined,
+    periodKey: string,
+): number {
+    if (!overrides || overrides.length === 0) return baseAmount;
+    const sorted = [...overrides].sort((a, b) => a.effective_from.localeCompare(b.effective_from));
+    let resolved = baseAmount;
+    for (const ov of sorted) {
+        if (ov.effective_from <= periodKey) {
+            resolved = ov.amount;
+        }
+    }
+    return resolved;
 }
 
 export const incomeService = {
@@ -116,19 +133,22 @@ export const incomeService = {
         for (const [key, tpl] of latestTemplates.entries()) {
             if (existingKeys.has(key)) continue;
             const day = Math.min(28, Math.max(1, tpl.recurringDay ?? 28));
+            const overrides = tpl.overridesJson ?? [];
+            const effectiveAmt = resolveEffectivePlanAmount(tpl.plannedAmount, overrides, periodKey);
             await accountingDb.insert(accountingIncomePlans).values({
                 id: `incp_${ulid().slice(-12).toLowerCase()}`,
                 familyCode,
                 periodKey,
                 coaId: tpl.coaId,
                 title: tpl.title,
-                plannedAmount: tpl.plannedAmount,
+                plannedAmount: effectiveAmt,
                 receivedAmount: 0,
                 expectedDate: `${periodKey}-${String(day).padStart(2, "0")}`,
                 holderUserId: tpl.holderUserId,
                 targetWalletCoaId: tpl.targetWalletCoaId,
                 isRecurring: true,
                 recurringDay: day,
+                overridesJson: overrides,
                 status: "PROJECTED",
             });
         }
@@ -384,6 +404,7 @@ export const incomeService = {
                     : null,
                 is_recurring: p.isRecurring,
                 recurring_day: p.recurringDay,
+                overrides: p.overridesJson ?? [],
                 status: p.status,
                 linked_journal_id: p.linkedJournalId,
             })),
@@ -562,6 +583,54 @@ export const incomeService = {
             .set({ deleted: true, status: "CANCELLED", modifiedOn: new Date() })
             .where(eq(accountingIncomePlans.id, id));
         return { deleted: true, id };
+    },
+
+    async addIncomeIntervention(input: {
+        familyCode: string;
+        planId: string;
+        effective_from: string;
+        amount: number;
+        note?: string | null;
+    }) {
+        const [plan] = await accountingDb
+            .select()
+            .from(accountingIncomePlans)
+            .where(
+                and(
+                    eq(accountingIncomePlans.id, input.planId),
+                    eq(accountingIncomePlans.familyCode, input.familyCode),
+                    eq(accountingIncomePlans.deleted, false),
+                ),
+            );
+        if (!plan) throw new NotFoundError("Rencana pemasukan tidak ditemukan.");
+
+        const cleanPeriod = input.effective_from.trim();
+        if (!/^\d{4}-\d{2}$/.test(cleanPeriod)) {
+            throw new BadRequestError("Format periode intervensi harus YYYY-MM.");
+        }
+        const amt = Math.max(0, Math.round(input.amount));
+        const existing = plan.overridesJson ?? [];
+        const filtered = existing.filter((o) => o.effective_from !== cleanPeriod);
+        const nextOverrides = [
+            ...filtered,
+            { effective_from: cleanPeriod, amount: amt, note: input.note?.trim() || null },
+        ].sort((a, b) => a.effective_from.localeCompare(b.effective_from));
+
+        const nextPlanned =
+            cleanPeriod <= plan.periodKey
+                ? resolveEffectivePlanAmount(plan.plannedAmount, nextOverrides, plan.periodKey)
+                : plan.plannedAmount;
+
+        await accountingDb
+            .update(accountingIncomePlans)
+            .set({
+                overridesJson: nextOverrides,
+                plannedAmount: nextPlanned,
+                modifiedOn: new Date(),
+            })
+            .where(eq(accountingIncomePlans.id, plan.id));
+
+        return { id: plan.id, overrides: nextOverrides };
     },
 
     async confirmIncomeReceived(input: {

@@ -4,10 +4,12 @@ import {
     accountingCoas,
     accountingDb,
     accountingGroups,
+    accountingIncomePlans,
 } from "../../core/database/accounting-db";
 import { ACCOUNTING_COA_IDS, ACCOUNTING_GROUP_IDS } from "./constant";
 import { dashboardService } from "./dashboard.service";
 import { resolvePaydayCycle } from "./formula.service";
+import { resolveEffectivePlanAmount } from "./income.service";
 import { salaryService } from "./salary.service";
 
 const MONTH_SHORT_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
@@ -168,6 +170,7 @@ export const tvService = {
                 const overAmt = b.overpaid_amount ?? Math.max(0, paidAmt - origAmt);
                 return {
                     ...b,
+                    coa_name: b.coa_id ? (coaOwnerMap.get(b.coa_id)?.name ?? null) : null,
                     original_amount: origAmt,
                     paid_amount: paidAmt,
                     overpaid_amount: overAmt,
@@ -176,6 +179,7 @@ export const tvService = {
                     executor_user_id: executorUserId,
                     executor_label: executorLabel,
                     bill_type: b.bill_type ?? "REGULAR",
+                    is_recurring: billEntry?.is_recurring ?? (b.bill_type !== "ARREARS"),
                     schedule_rows: [
                         {
                             index: 1,
@@ -192,6 +196,7 @@ export const tvService = {
             const dueDayStr = String(Math.min(28, plan.due_day ?? 28)).padStart(2, "0");
             return {
                 ...b,
+                coa_name: b.coa_id ? (coaOwnerMap.get(b.coa_id)?.name ?? null) : null,
                 original_amount: plan.per_month,
                 paid_amount: 0,
                 overpaid_amount: 0,
@@ -200,6 +205,7 @@ export const tvService = {
                 executor_user_id: executorUserId,
                 executor_label: executorLabel,
                 bill_type: "INSTALLMENT" as const,
+                is_recurring: false,
                 tenor: plan.tenor,
                 schedule_rows: plan.schedule.map((pk, idx) => ({
                     index: idx + 1,
@@ -497,6 +503,23 @@ export const tvService = {
         const recurringTemplates = allBillEntries.filter((b) => b.is_recurring);
         const activePeriodKey = dash.period.period_key;
 
+        const allIncomePlans = await accountingDb
+            .select()
+            .from(accountingIncomePlans)
+            .where(eq(accountingIncomePlans.familyCode, params.familyCode));
+        const activeRecurringIncomeTemplates = new Map<
+            string,
+            typeof accountingIncomePlans.$inferSelect
+        >();
+        for (const p of allIncomePlans) {
+            if (p.deleted || !p.isRecurring) continue;
+            const k = `${p.coaId}::${p.title.trim().toLowerCase()}`;
+            const prev = activeRecurringIncomeTemplates.get(k);
+            if (!prev || p.periodKey > prev.periodKey) {
+                activeRecurringIncomeTemplates.set(k, p);
+            }
+        }
+
         let prevInstIds = new Set<string>();
         const monthlyProjection = timelineSlice.map((t) => {
             const [yStr, mStr] = t.period_key.split("-");
@@ -546,7 +569,33 @@ export const tvService = {
             }
 
             const isCurrent = t.period_key === activePeriodKey;
-            const salAmt = isCurrent ? salaryAmount : t.amount;
+            let futurePlannedIncome = 0;
+            if (relation === "FUTURE") {
+                const explicitInPeriod = allIncomePlans.filter(
+                    (p) => !p.deleted && p.periodKey === t.period_key && p.status !== "CANCELLED",
+                );
+                const coveredKeys = new Set(
+                    explicitInPeriod.map((p) => `${p.coaId}::${p.title.trim().toLowerCase()}`),
+                );
+                futurePlannedIncome += explicitInPeriod.reduce(
+                    (sum, p) =>
+                        sum + resolveEffectivePlanAmount(p.plannedAmount, p.overridesJson, t.period_key),
+                    0,
+                );
+                for (const [k, tpl] of activeRecurringIncomeTemplates.entries()) {
+                    if (coveredKeys.has(k)) continue;
+                    futurePlannedIncome += resolveEffectivePlanAmount(
+                        tpl.plannedAmount,
+                        tpl.overridesJson,
+                        t.period_key,
+                    );
+                }
+            }
+            const salAmt = isCurrent
+                ? salaryAmount
+                : relation === "FUTURE" && futurePlannedIncome > 0
+                  ? futurePlannedIncome
+                  : t.amount;
             const extAmt = isCurrent ? extraIncome : 0;
             const totInc = salAmt + extAmt;
             const monthAdjs = adjRows.filter((a) => a.periodKey === t.period_key);

@@ -1,6 +1,7 @@
 import { defineModuleRoutes } from "../../builder";
 import { loginRateLimitMiddleware, requireAuthSession } from "./auth.middleware";
 import {
+    addIncomeIntervention,
     assignUserCoas,
     approveTvQrAuth,
     borrowFromSavings,
@@ -164,6 +165,7 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.post("/income/plans", upsertIncomePlan);
     r.patch("/income/plans/:id", upsertIncomePlan);
     r.delete("/income/plans/:id", deleteIncomePlan);
+    r.post("/income/plans/:id/interventions", addIncomeIntervention);
     r.post("/income/plans/:id/confirm", confirmIncomePlan);
     r.patch("/income/journals/:id", updateIncomeJournal);
     r.delete("/income/journals/:id", reverseIncomeJournal);
