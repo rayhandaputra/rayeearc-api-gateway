@@ -120,7 +120,7 @@ export const transactionService = {
         note?: string;
         recorded_by?: "Suami" | "Istri";
     }) {
-        const periodKey = toPeriodKey(input.income_date);
+        const periodKey = resolvePaydayCycleKeyFromDate(input.income_date);
         const [incomeCoa] = await accountingDb
             .select()
             .from(accountingCoas)

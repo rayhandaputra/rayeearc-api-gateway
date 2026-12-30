@@ -8,6 +8,7 @@ import {
     changeUserPassword,
     chatWithMoneyAgent,
     checkTvQrStatus,
+    confirmIncomePlan,
     confirmSalary,
     createActorClaim,
     createBill,
@@ -16,6 +17,7 @@ import {
     createExpense,
     createFeatureNote,
     createIncome,
+    createIncomeSource,
     createMoneyWallet,
     createShoppingPlan,
     createUser,
@@ -23,6 +25,7 @@ import {
     deleteCategory,
     deleteCustomReminder,
     deleteFeatureNote,
+    deleteIncomePlan,
     deleteShoppingPlan,
     deleteUser,
     depositMoneyWallet,
@@ -32,6 +35,7 @@ import {
     getAllocationPlan,
     getBills,
     getDashboard,
+    getIncomeControl,
     getMe,
     getMoneyChatHistory,
     getOpeningBalancePreview,
@@ -43,6 +47,10 @@ import {
     listCustomReminders,
     listFeatureNotes,
     listShoppingPlans,
+    reverseIncomeJournal,
+    updateIncomeJournal,
+    updateIncomeSource,
+    upsertIncomePlan,
     listTvDevices,
     listUsers,
     loginFirebaseGoogle,
@@ -146,4 +154,13 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.post("/money/reminders", createCustomReminder);
     r.patch("/money/reminders/:id", updateCustomReminder);
     r.delete("/money/reminders/:id", deleteCustomReminder);
+    r.get("/income/control", getIncomeControl);
+    r.post("/income/sources", createIncomeSource);
+    r.patch("/income/sources/:id", updateIncomeSource);
+    r.post("/income/plans", upsertIncomePlan);
+    r.patch("/income/plans/:id", upsertIncomePlan);
+    r.delete("/income/plans/:id", deleteIncomePlan);
+    r.post("/income/plans/:id/confirm", confirmIncomePlan);
+    r.patch("/income/journals/:id", updateIncomeJournal);
+    r.delete("/income/journals/:id", reverseIncomeJournal);
 }, [requireAuthSession]);

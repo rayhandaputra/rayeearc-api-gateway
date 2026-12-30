@@ -159,6 +159,7 @@ export const accountingCoas = pgTable(
         ),
         isFamilyBudget: boolean("is_family_budget").default(false).notNull(),
         isSpendableCash: boolean("is_spendable_cash").default(true).notNull(),
+        defaultWalletCoaId: varchar("default_wallet_coa_id", { length: 26 }),
         isActive: boolean("is_active").default(true).notNull(),
         createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
         modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
@@ -258,7 +259,9 @@ export interface AiDraftPayload {
         | "SET_BUDGET_SCHEDULE"
         | "BORROW_SAVINGS"
         | "CC_ROLLOVER"
-        | "UPSERT_SALARY_SCHEDULE";
+        | "UPSERT_SALARY_SCHEDULE"
+        | "CREATE_INCOME_PLAN"
+        | "CONFIRM_INCOME";
     kind_label: string;
     amount: number;
     jumlah_teks: string;
@@ -551,4 +554,46 @@ export const moneyCustomReminders = pgTable(
         createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
     },
     (t) => [index("idx_custom_reminders_family_time").on(t.familyCode, t.isDone, t.remindAt)],
+);
+
+export type IncomePlanStatus = "PROJECTED" | "PARTIAL" | "RECEIVED" | "CANCELLED";
+
+export const accountingIncomePlans = pgTable(
+    "accounting_income_plans",
+    {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        periodKey: char("period_key", { length: 7 }).notNull(),
+        coaId: varchar("coa_id", { length: 26 })
+            .notNull()
+            .references(() => accountingCoas.id, { onDelete: "restrict" }),
+        title: varchar("title", { length: 160 }).notNull(),
+        plannedAmount: bigint("planned_amount", { mode: "number" }).default(0).notNull(),
+        receivedAmount: bigint("received_amount", { mode: "number" }).default(0).notNull(),
+        expectedDate: date("expected_date", { mode: "string" }),
+        holderUserId: varchar("holder_user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        targetWalletCoaId: varchar("target_wallet_coa_id", { length: 26 }).references(
+            () => accountingCoas.id,
+            { onDelete: "set null" },
+        ),
+        isRecurring: boolean("is_recurring").default(false).notNull(),
+        recurringDay: integer("recurring_day").default(28).notNull(),
+        status: varchar("status", { length: 16 })
+            .$type<IncomePlanStatus>()
+            .default("PROJECTED")
+            .notNull(),
+        linkedJournalId: varchar("linked_journal_id", { length: 26 }).references(
+            () => accountingLedgerJournals.id,
+            { onDelete: "set null" },
+        ),
+        deleted: boolean("deleted").default(false).notNull(),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+        modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [
+        index("idx_income_plans_family_period").on(t.familyCode, t.periodKey, t.deleted),
+        index("idx_income_plans_holder").on(t.familyCode, t.holderUserId, t.periodKey),
+    ],
 );

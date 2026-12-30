@@ -43,6 +43,7 @@ import { actorClaimService } from "./actor-claim.service";
 import { batchTransferService } from "./batch-transfer.service";
 import { categoryService } from "./category.service";
 import { customReminderService } from "./custom-reminder.service";
+import { incomeService } from "./income.service";
 import { shoppingPlanService } from "./shopping-plan.service";
 import { walletAndTxService } from "./wallet-and-tx.service";
 import { creditCardService } from "./credit-card.service";
@@ -937,6 +938,134 @@ export const deleteCustomReminder = defineEndpoint({
         return customReminderService.remove(
             c.req.param("id") ?? "",
             session?.family_code ?? "FAM_RAYHAN",
+        );
+    },
+});
+
+export const getIncomeControl = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const yearQ = c.req.query("year");
+        const monthQ = c.req.query("month");
+        const scopeQ = c.req.query("scope") === "person" ? "person" : "family";
+        return incomeService.getIncomeControl({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            year: yearQ ? Number(yearQ) : undefined,
+            month: monthQ ? Number(monthQ) : undefined,
+            scope: scopeQ,
+            userId: session?.user_id,
+        });
+    },
+});
+
+export const createIncomeSource = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            name: string;
+            monthly_budget?: number;
+            fund_holder_user_id?: string | null;
+            default_wallet_coa_id?: string | null;
+        };
+        return incomeService.createIncomeSource({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            ...body,
+        });
+    },
+});
+
+export const updateIncomeSource = defineEndpoint({
+    run: async ({ c }) => {
+        const body = (await c.req.json().catch(() => ({}))) as {
+            name?: string;
+            monthly_budget?: number;
+            fund_holder_user_id?: string | null;
+            default_wallet_coa_id?: string | null;
+        };
+        return incomeService.updateIncomeSource(c.req.param("id") ?? "", body);
+    },
+});
+
+export const upsertIncomePlan = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            id?: string;
+            period_key: string;
+            coa_id: string;
+            title: string;
+            planned_amount: number;
+            expected_date?: string | null;
+            holder_user_id?: string | null;
+            target_wallet_coa_id?: string | null;
+            is_recurring?: boolean;
+            recurring_day?: number;
+        };
+        return incomeService.upsertIncomePlan({
+            ...body,
+            id: c.req.param("id") || body.id,
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+        });
+    },
+});
+
+export const deleteIncomePlan = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return incomeService.deleteIncomePlan(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
+        );
+    },
+});
+
+export const confirmIncomePlan = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            amount?: number;
+            received_date?: string;
+            wallet_coa_id?: string;
+            recorded_by?: string;
+        };
+        return incomeService.confirmIncomeReceived({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            planId: c.req.param("id") ?? "",
+            amount: body.amount,
+            receivedDate: body.received_date,
+            walletCoaId: body.wallet_coa_id,
+            recordedBy: body.recorded_by ?? session?.member_label ?? "Suami",
+        });
+    },
+});
+
+export const updateIncomeJournal = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            coa_id: string;
+            wallet_coa_id: string;
+            amount: number;
+            income_date: string;
+            note?: string;
+        };
+        return incomeService.updateIncomeJournal(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
+            { ...body, recorded_by: session?.member_label ?? "Suami" },
+        );
+    },
+});
+
+export const reverseIncomeJournal = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return incomeService.reverseIncomeJournal(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
+            session?.member_label ?? "Suami",
         );
     },
 });

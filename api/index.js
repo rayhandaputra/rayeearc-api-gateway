@@ -486,6 +486,7 @@ __export(accounting_schema_exports, {
   accountingChatMessages: () => accountingChatMessages,
   accountingCoas: () => accountingCoas,
   accountingGroups: () => accountingGroups,
+  accountingIncomePlans: () => accountingIncomePlans,
   accountingLedgerJournals: () => accountingLedgerJournals,
   accountingLedgerMutations: () => accountingLedgerMutations,
   accountingTransferBatches: () => accountingTransferBatches,
@@ -511,7 +512,7 @@ import {
   uniqueIndex,
   varchar
 } from "drizzle-orm/pg-core";
-var users, accountingGroups, accountingCoas, accountingLedgerJournals, accountingLedgerMutations, accountingAiDrafts, accountingTvQrSessions, accountingTvEvents, accountingBudgetAdjustments, moneyFeatureNotes, accountingTransferBatches, accountingActorClaims, accountingChatMessages, moneyWeeklyShoppingPlans, moneyCustomReminders;
+var users, accountingGroups, accountingCoas, accountingLedgerJournals, accountingLedgerMutations, accountingAiDrafts, accountingTvQrSessions, accountingTvEvents, accountingBudgetAdjustments, moneyFeatureNotes, accountingTransferBatches, accountingActorClaims, accountingChatMessages, moneyWeeklyShoppingPlans, moneyCustomReminders, accountingIncomePlans;
 var init_accounting_schema = __esm({
   "apps/core/database/accounting-schema.ts"() {
     "use strict";
@@ -564,6 +565,7 @@ var init_accounting_schema = __esm({
         ),
         isFamilyBudget: boolean("is_family_budget").default(false).notNull(),
         isSpendableCash: boolean("is_spendable_cash").default(true).notNull(),
+        defaultWalletCoaId: varchar("default_wallet_coa_id", { length: 26 }),
         isActive: boolean("is_active").default(true).notNull(),
         createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull(),
         modifiedOn: timestamp2("modified_on", { withTimezone: true }).defaultNow().notNull()
@@ -825,6 +827,40 @@ var init_accounting_schema = __esm({
         createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull()
       },
       (t) => [index2("idx_custom_reminders_family_time").on(t.familyCode, t.isDone, t.remindAt)]
+    );
+    accountingIncomePlans = pgTable(
+      "accounting_income_plans",
+      {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        periodKey: char("period_key", { length: 7 }).notNull(),
+        coaId: varchar("coa_id", { length: 26 }).notNull().references(() => accountingCoas.id, { onDelete: "restrict" }),
+        title: varchar("title", { length: 160 }).notNull(),
+        plannedAmount: bigint("planned_amount", { mode: "number" }).default(0).notNull(),
+        receivedAmount: bigint("received_amount", { mode: "number" }).default(0).notNull(),
+        expectedDate: date("expected_date", { mode: "string" }),
+        holderUserId: varchar("holder_user_id", { length: 26 }).references(() => users.id, {
+          onDelete: "set null"
+        }),
+        targetWalletCoaId: varchar("target_wallet_coa_id", { length: 26 }).references(
+          () => accountingCoas.id,
+          { onDelete: "set null" }
+        ),
+        isRecurring: boolean("is_recurring").default(false).notNull(),
+        recurringDay: integer("recurring_day").default(28).notNull(),
+        status: varchar("status", { length: 16 }).$type().default("PROJECTED").notNull(),
+        linkedJournalId: varchar("linked_journal_id", { length: 26 }).references(
+          () => accountingLedgerJournals.id,
+          { onDelete: "set null" }
+        ),
+        deleted: boolean("deleted").default(false).notNull(),
+        createdOn: timestamp2("created_on", { withTimezone: true }).defaultNow().notNull(),
+        modifiedOn: timestamp2("modified_on", { withTimezone: true }).defaultNow().notNull()
+      },
+      (t) => [
+        index2("idx_income_plans_family_period").on(t.familyCode, t.periodKey, t.deleted),
+        index2("idx_income_plans_holder").on(t.familyCode, t.holderUserId, t.periodKey)
+      ]
     );
   }
 });
@@ -2376,8 +2412,8 @@ var AgentChatSchema = z5.object({
 // apps/modules/glow-money/money-agent.service.ts
 import { createOpenAI } from "@ai-sdk/openai";
 import { stepCountIs, streamText } from "ai";
-import { desc as desc6, eq as eq16 } from "drizzle-orm";
-import { ulid as ulid11 } from "ulid";
+import { desc as desc7, eq as eq17 } from "drizzle-orm";
+import { ulid as ulid12 } from "ulid";
 init_accounting_db();
 
 // apps/modules/glow-money/formula.service.ts
@@ -2744,8 +2780,8 @@ var formulaService = {
 // apps/modules/glow-money/money-tools.ts
 init_accounting_db();
 import { tool } from "ai";
-import { and as and13, eq as eq15 } from "drizzle-orm";
-import { ulid as ulid10 } from "ulid";
+import { and as and14, eq as eq16 } from "drizzle-orm";
+import { ulid as ulid11 } from "ulid";
 import { z as z6 } from "zod";
 
 // apps/modules/glow-money/category.service.ts
@@ -3142,12 +3178,480 @@ var creditCardService = {
 
 // apps/modules/glow-money/dashboard.service.ts
 init_accounting_db();
-import { and as and7, desc as desc2, eq as eq8, gte as gte4, inArray as inArray3, lte as lte4, ne as ne3, or as or3, sql as sql9 } from "drizzle-orm";
+import { and as and8, desc as desc3, eq as eq9, gte as gte5, inArray as inArray4, lte as lte5, ne as ne4, or as or4, sql as sql9 } from "drizzle-orm";
+
+// apps/modules/glow-money/income.service.ts
+init_builder();
+init_accounting_db();
+import { and as and6, desc as desc2, eq as eq7, gte as gte3, inArray as inArray3, lte as lte3, ne as ne3, or as or3 } from "drizzle-orm";
+import { ulid as ulid5 } from "ulid";
+function previousPeriodKey(periodKey) {
+  const [y, m] = periodKey.split("-").map(Number);
+  if (!y || !m) return periodKey;
+  if (m === 1) return formatPeriodKey(y - 1, 12);
+  return formatPeriodKey(y, m - 1);
+}
+var incomeService = {
+  async ensureRecurringIncomePlansForPeriod(familyCode, periodKey) {
+    const existing = await accountingDb.select().from(accountingIncomePlans).where(
+      and6(
+        eq7(accountingIncomePlans.familyCode, familyCode),
+        eq7(accountingIncomePlans.periodKey, periodKey),
+        eq7(accountingIncomePlans.deleted, false)
+      )
+    );
+    const priorRecurring = await accountingDb.select().from(accountingIncomePlans).where(
+      and6(
+        eq7(accountingIncomePlans.familyCode, familyCode),
+        eq7(accountingIncomePlans.isRecurring, true),
+        eq7(accountingIncomePlans.deleted, false)
+      )
+    ).orderBy(desc2(accountingIncomePlans.periodKey), desc2(accountingIncomePlans.createdOn));
+    const latestTemplates = /* @__PURE__ */ new Map();
+    for (const row of priorRecurring) {
+      if (row.periodKey >= periodKey) continue;
+      const key = `${row.coaId}::${row.title.trim().toLowerCase()}`;
+      if (!latestTemplates.has(key)) {
+        latestTemplates.set(key, row);
+      }
+    }
+    const hasSalaryTemplate = Array.from(latestTemplates.values()).some(
+      (t) => t.coaId === ACCOUNTING_COA_IDS.SALARY_PKWTT
+    );
+    const hasSalaryInPeriod = existing.some((e) => e.coaId === ACCOUNTING_COA_IDS.SALARY_PKWTT);
+    if (!hasSalaryTemplate && !hasSalaryInPeriod && periodKey >= "2026-12") {
+      const [salaryGroup] = await accountingDb.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+      const schedules = [...salaryGroup?.meta.schedules ?? []].sort(
+        (a, b) => a.effective_from.localeCompare(b.effective_from)
+      );
+      let scheduledAmount = 0;
+      for (const s of schedules) {
+        if (s.effective_from <= periodKey) scheduledAmount = s.amount;
+      }
+      if (scheduledAmount > 0) {
+        const [salaryCoa] = await accountingDb.select().from(accountingCoas).where(eq7(accountingCoas.id, ACCOUNTING_COA_IDS.SALARY_PKWTT));
+        const payday = salaryGroup?.meta.payday ?? 28;
+        await accountingDb.insert(accountingIncomePlans).values({
+          id: `incp_${ulid5().slice(-12).toLowerCase()}`,
+          familyCode,
+          periodKey,
+          coaId: ACCOUNTING_COA_IDS.SALARY_PKWTT,
+          title: salaryCoa?.name ?? "Gaji Tetap (PKWTT)",
+          plannedAmount: scheduledAmount,
+          receivedAmount: 0,
+          expectedDate: `${periodKey}-${String(payday).padStart(2, "0")}`,
+          holderUserId: salaryCoa?.fundHolderUserId ?? null,
+          targetWalletCoaId: salaryCoa?.defaultWalletCoaId ?? ACCOUNTING_COA_IDS.BANK_PAYROLL,
+          isRecurring: true,
+          recurringDay: payday,
+          status: "PROJECTED"
+        });
+      }
+    }
+    const existingKeys = new Set(
+      existing.map((e) => `${e.coaId}::${e.title.trim().toLowerCase()}`)
+    );
+    for (const [key, tpl] of latestTemplates.entries()) {
+      if (existingKeys.has(key)) continue;
+      const day = Math.min(28, Math.max(1, tpl.recurringDay ?? 28));
+      await accountingDb.insert(accountingIncomePlans).values({
+        id: `incp_${ulid5().slice(-12).toLowerCase()}`,
+        familyCode,
+        periodKey,
+        coaId: tpl.coaId,
+        title: tpl.title,
+        plannedAmount: tpl.plannedAmount,
+        receivedAmount: 0,
+        expectedDate: `${periodKey}-${String(day).padStart(2, "0")}`,
+        holderUserId: tpl.holderUserId,
+        targetWalletCoaId: tpl.targetWalletCoaId,
+        isRecurring: true,
+        recurringDay: day,
+        status: "PROJECTED"
+      });
+    }
+    const [autoSalaryJournal] = await accountingDb.select().from(accountingLedgerJournals).where(
+      and6(
+        eq7(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+        eq7(accountingLedgerJournals.periodKey, periodKey),
+        eq7(accountingLedgerJournals.isReversed, false)
+      )
+    );
+    if (autoSalaryJournal) {
+      const muts = await accountingDb.select().from(accountingLedgerMutations).where(eq7(accountingLedgerMutations.journalId, autoSalaryJournal.id));
+      const postedAmt = muts.find((m) => m.coaId === ACCOUNTING_COA_IDS.SALARY_PKWTT)?.credit ?? 0;
+      if (postedAmt > 0) {
+        const [salaryPlan] = await accountingDb.select().from(accountingIncomePlans).where(
+          and6(
+            eq7(accountingIncomePlans.familyCode, familyCode),
+            eq7(accountingIncomePlans.periodKey, periodKey),
+            eq7(accountingIncomePlans.coaId, ACCOUNTING_COA_IDS.SALARY_PKWTT),
+            eq7(accountingIncomePlans.deleted, false)
+          )
+        );
+        if (salaryPlan && salaryPlan.status !== "RECEIVED") {
+          await accountingDb.update(accountingIncomePlans).set({
+            receivedAmount: postedAmt,
+            status: postedAmt >= salaryPlan.plannedAmount ? "RECEIVED" : "PARTIAL",
+            linkedJournalId: autoSalaryJournal.id,
+            modifiedOn: /* @__PURE__ */ new Date()
+          }).where(eq7(accountingIncomePlans.id, salaryPlan.id));
+        }
+      }
+    }
+  },
+  async getIncomeControl(params) {
+    const cycle = params.year && params.month ? resolvePaydayCycle(params.year, params.month) : resolveActivePaydayCycle();
+    const isPersonScope = params.scope === "person" && Boolean(params.userId);
+    await this.ensureRecurringIncomePlansForPeriod(params.familyCode, cycle.cycle_key);
+    const [allCoas, allPlans, periodJournals, categoryBudgets] = await Promise.all([
+      accountingDb.select().from(accountingCoas).where(eq7(accountingCoas.isActive, true)),
+      accountingDb.select().from(accountingIncomePlans).where(
+        and6(
+          eq7(accountingIncomePlans.familyCode, params.familyCode),
+          eq7(accountingIncomePlans.periodKey, cycle.cycle_key),
+          eq7(accountingIncomePlans.deleted, false)
+        )
+      ).orderBy(accountingIncomePlans.expectedDate, accountingIncomePlans.createdOn),
+      accountingDb.select({
+        journalId: accountingLedgerJournals.id,
+        journalDate: accountingLedgerJournals.journalDate,
+        referenceType: accountingLedgerJournals.referenceType,
+        referenceId: accountingLedgerJournals.referenceId,
+        description: accountingLedgerJournals.description,
+        recordedBy: accountingLedgerJournals.recordedBy,
+        coaId: accountingLedgerMutations.coaId,
+        debit: accountingLedgerMutations.debit,
+        credit: accountingLedgerMutations.credit
+      }).from(accountingLedgerJournals).innerJoin(
+        accountingLedgerMutations,
+        eq7(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+      ).where(
+        and6(
+          eq7(accountingLedgerJournals.isReversed, false),
+          ne3(accountingLedgerJournals.referenceType, "REVERSAL"),
+          inArray3(accountingLedgerJournals.referenceType, [
+            "AUTO_SALARY",
+            "MANUAL_INCOME"
+          ]),
+          or3(
+            eq7(accountingLedgerJournals.periodKey, cycle.cycle_key),
+            and6(
+              gte3(accountingLedgerJournals.journalDate, cycle.start_date),
+              lte3(accountingLedgerJournals.journalDate, cycle.end_date)
+            )
+          )
+        )
+      ).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)),
+      categoryService.listCategories({ year: cycle.year, month: cycle.month })
+    ]);
+    const coaMap = new Map(allCoas.map((c) => [c.id, c]));
+    const incomeSources = allCoas.filter((c) => c.type === "INCOME").sort((a, b) => a.sortOrder - b.sortOrder).map((c) => ({
+      id: c.id,
+      name: c.name,
+      code: c.code,
+      monthly_budget: c.monthlyBudget,
+      fund_holder_user_id: c.fundHolderUserId,
+      default_wallet_coa_id: c.defaultWalletCoaId ?? null,
+      is_family_budget: c.isFamilyBudget
+    }));
+    const visiblePlans = allPlans.filter((p) => {
+      if (!isPersonScope) return true;
+      return p.holderUserId === params.userId || p.holderUserId === null;
+    });
+    const journalMap = /* @__PURE__ */ new Map();
+    for (const row of periodJournals) {
+      const coa = coaMap.get(row.coaId);
+      if (!coa) continue;
+      const entry = journalMap.get(row.journalId) ?? {
+        id: row.journalId,
+        journal_date: row.journalDate,
+        reference_type: row.referenceType,
+        reference_id: row.referenceId,
+        description: row.description,
+        recorded_by: row.recordedBy,
+        coa_id: "",
+        coa_name: "",
+        wallet_coa_id: "",
+        wallet_name: "",
+        amount: 0,
+        holder_user_id: null
+      };
+      if (coa.type === "INCOME" && row.credit > 0) {
+        entry.coa_id = coa.id;
+        entry.coa_name = coa.name;
+        entry.amount += row.credit;
+        entry.holder_user_id = coa.fundHolderUserId ?? null;
+      }
+      if (coa.type === "ASSET" && row.debit > 0) {
+        entry.wallet_coa_id = coa.id;
+        entry.wallet_name = coa.name;
+        entry.holder_user_id = entry.holder_user_id ?? coa.fundHolderUserId ?? null;
+      }
+      journalMap.set(row.journalId, entry);
+    }
+    const journals = Array.from(journalMap.values()).filter((j) => {
+      if (j.amount <= 0) return false;
+      if (!isPersonScope) return true;
+      return j.holder_user_id === params.userId || j.holder_user_id === null;
+    });
+    const plannedIncomeTotal = visiblePlans.filter((p) => p.status !== "CANCELLED").reduce((sum, p) => sum + Math.max(p.plannedAmount, p.receivedAmount), 0);
+    const unlinkedReceived = journals.filter((j) => !visiblePlans.some((p) => p.linkedJournalId === j.id || p.id === j.reference_id)).reduce((sum, j) => sum + j.amount, 0);
+    const receivedIncomeTotal = journals.reduce((sum, j) => sum + j.amount, 0);
+    const unreceivedProjectedIncome = visiblePlans.filter((p) => p.status === "PROJECTED" || p.status === "PARTIAL").reduce((sum, p) => sum + Math.max(0, p.plannedAmount - p.receivedAmount), 0);
+    const totalExpenseBudget = categoryBudgets.filter(
+      (c) => c.type === "EXPENSE" && !c.parent_id && (!isPersonScope || c.fund_holder_user_id === params.userId && !c.is_family_budget)
+    ).reduce((sum, c) => sum + c.effective_budget, 0);
+    const totalSavingsTarget = categoryBudgets.filter(
+      (c) => c.type === "ASSET" && !c.parent_id && (!isPersonScope || c.fund_holder_user_id === params.userId && !c.is_family_budget)
+    ).reduce((sum, c) => sum + c.effective_budget, 0);
+    const totalPlannedIncome = plannedIncomeTotal + unlinkedReceived;
+    const totalPlannedOutflow = totalExpenseBudget + totalSavingsTarget;
+    return {
+      period: {
+        year: cycle.year,
+        month: cycle.month,
+        period_key: cycle.cycle_key,
+        cycle_label: cycle.label,
+        start_date: cycle.start_date,
+        end_date: cycle.end_date
+      },
+      sources: incomeSources,
+      plans: visiblePlans.map((p) => ({
+        id: p.id,
+        period_key: p.periodKey,
+        coa_id: p.coaId,
+        coa_name: coaMap.get(p.coaId)?.name ?? "Pemasukan",
+        title: p.title,
+        planned_amount: p.plannedAmount,
+        received_amount: p.receivedAmount,
+        remaining_amount: Math.max(0, p.plannedAmount - p.receivedAmount),
+        expected_date: p.expectedDate,
+        holder_user_id: p.holderUserId,
+        target_wallet_coa_id: p.targetWalletCoaId,
+        target_wallet_name: p.targetWalletCoaId ? coaMap.get(p.targetWalletCoaId)?.name ?? null : null,
+        is_recurring: p.isRecurring,
+        recurring_day: p.recurringDay,
+        status: p.status,
+        linked_journal_id: p.linkedJournalId
+      })),
+      journals,
+      summary: {
+        planned_income_total: totalPlannedIncome,
+        received_income_total: receivedIncomeTotal,
+        unreceived_projected_income: unreceivedProjectedIncome,
+        total_expense_budget: totalExpenseBudget,
+        total_savings_target: totalSavingsTarget,
+        total_planned_outflow: totalPlannedOutflow,
+        allocation_gap: totalPlannedIncome - totalPlannedOutflow
+      }
+    };
+  },
+  async createIncomeSource(input) {
+    const cleanName = input.name.trim();
+    if (!cleanName) throw new BadRequestError("Nama sumber pemasukan wajib diisi.");
+    const coaId = `coa_${ulid5().slice(-10).toLowerCase()}`;
+    const code = `41${Math.floor(10 + Math.random() * 89)}`;
+    await accountingDb.insert(accountingCoas).values({
+      id: coaId,
+      familyCode: input.familyCode,
+      groupId: ACCOUNTING_GROUP_IDS.OTHER_INCOME,
+      code,
+      name: cleanName,
+      type: "INCOME",
+      monthlyBudget: Math.max(0, Math.round(input.monthly_budget ?? 0)),
+      fundHolderUserId: input.fund_holder_user_id ?? null,
+      defaultWalletCoaId: input.default_wallet_coa_id ?? null,
+      isFamilyBudget: input.fund_holder_user_id === null,
+      isActive: true
+    });
+    return { id: coaId, name: cleanName };
+  },
+  async updateIncomeSource(coaId, input) {
+    const [existing] = await accountingDb.select().from(accountingCoas).where(and6(eq7(accountingCoas.id, coaId), eq7(accountingCoas.type, "INCOME")));
+    if (!existing) throw new NotFoundError("Sumber pemasukan tidak ditemukan.");
+    await accountingDb.update(accountingCoas).set({
+      ...input.name !== void 0 ? { name: input.name.trim() || existing.name } : {},
+      ...input.monthly_budget !== void 0 ? { monthlyBudget: Math.max(0, Math.round(input.monthly_budget)) } : {},
+      ...input.fund_holder_user_id !== void 0 ? {
+        fundHolderUserId: input.fund_holder_user_id,
+        isFamilyBudget: input.fund_holder_user_id === null
+      } : {},
+      ...input.default_wallet_coa_id !== void 0 ? { defaultWalletCoaId: input.default_wallet_coa_id } : {},
+      modifiedOn: /* @__PURE__ */ new Date()
+    }).where(eq7(accountingCoas.id, coaId));
+    return { id: coaId };
+  },
+  async upsertIncomePlan(input) {
+    const cleanTitle = input.title.trim();
+    if (!cleanTitle) throw new BadRequestError("Judul rencana pemasukan wajib diisi.");
+    const planned = Math.max(0, Math.round(input.planned_amount));
+    const [coa] = await accountingDb.select().from(accountingCoas).where(and6(eq7(accountingCoas.id, input.coa_id), eq7(accountingCoas.type, "INCOME")));
+    if (!coa) throw new BadRequestError("COA Pemasukan tidak valid.");
+    if (input.id) {
+      const [existing] = await accountingDb.select().from(accountingIncomePlans).where(eq7(accountingIncomePlans.id, input.id));
+      if (!existing) throw new NotFoundError("Rencana pemasukan tidak ditemukan.");
+      const nextStatus = existing.receivedAmount >= planned && planned > 0 ? "RECEIVED" : existing.receivedAmount > 0 ? "PARTIAL" : "PROJECTED";
+      await accountingDb.update(accountingIncomePlans).set({
+        coaId: input.coa_id,
+        title: cleanTitle,
+        plannedAmount: planned,
+        expectedDate: input.expected_date ?? existing.expectedDate,
+        holderUserId: input.holder_user_id !== void 0 ? input.holder_user_id : existing.holderUserId,
+        targetWalletCoaId: input.target_wallet_coa_id !== void 0 ? input.target_wallet_coa_id : existing.targetWalletCoaId,
+        isRecurring: input.is_recurring ?? existing.isRecurring,
+        recurringDay: input.recurring_day ?? existing.recurringDay,
+        status: nextStatus,
+        modifiedOn: /* @__PURE__ */ new Date()
+      }).where(eq7(accountingIncomePlans.id, input.id));
+      return { id: input.id };
+    }
+    const id = `incp_${ulid5().slice(-12).toLowerCase()}`;
+    const day = Math.min(28, Math.max(1, input.recurring_day ?? 28));
+    await accountingDb.insert(accountingIncomePlans).values({
+      id,
+      familyCode: input.familyCode,
+      periodKey: input.period_key,
+      coaId: input.coa_id,
+      title: cleanTitle,
+      plannedAmount: planned,
+      receivedAmount: 0,
+      expectedDate: input.expected_date || `${input.period_key}-${String(day).padStart(2, "0")}`,
+      holderUserId: input.holder_user_id !== void 0 ? input.holder_user_id : coa.fundHolderUserId,
+      targetWalletCoaId: input.target_wallet_coa_id !== void 0 ? input.target_wallet_coa_id : coa.defaultWalletCoaId,
+      isRecurring: Boolean(input.is_recurring),
+      recurringDay: day,
+      status: "PROJECTED"
+    });
+    return { id };
+  },
+  async deleteIncomePlan(id, familyCode) {
+    const [existing] = await accountingDb.select().from(accountingIncomePlans).where(
+      and6(
+        eq7(accountingIncomePlans.id, id),
+        eq7(accountingIncomePlans.familyCode, familyCode)
+      )
+    );
+    if (!existing) throw new NotFoundError("Rencana pemasukan tidak ditemukan.");
+    await accountingDb.update(accountingIncomePlans).set({ deleted: true, status: "CANCELLED", modifiedOn: /* @__PURE__ */ new Date() }).where(eq7(accountingIncomePlans.id, id));
+    return { deleted: true, id };
+  },
+  async confirmIncomeReceived(input) {
+    const [plan] = await accountingDb.select().from(accountingIncomePlans).where(
+      and6(
+        eq7(accountingIncomePlans.id, input.planId),
+        eq7(accountingIncomePlans.familyCode, input.familyCode),
+        eq7(accountingIncomePlans.deleted, false)
+      )
+    );
+    if (!plan) throw new NotFoundError("Rencana pemasukan tidak ditemukan.");
+    const remaining = Math.max(0, plan.plannedAmount - plan.receivedAmount);
+    const amount = Math.round(input.amount ?? (remaining > 0 ? remaining : plan.plannedAmount));
+    if (amount <= 0) throw new BadRequestError("Nominal konfirmasi pemasukan harus > 0.");
+    const walletCoaId = input.walletCoaId ?? plan.targetWalletCoaId ?? ACCOUNTING_COA_IDS.BANK_PAYROLL;
+    const receivedDate = input.receivedDate || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    const cycleKey = plan.periodKey || resolvePaydayCycleKeyFromDate(receivedDate);
+    const result = await accountingDb.transaction(async (tx) => {
+      const journalId = await insertBalancedJournal(tx, {
+        journalDate: receivedDate,
+        referenceType: "MANUAL_INCOME",
+        referenceId: plan.id,
+        periodKey: cycleKey,
+        description: plan.title,
+        recordedBy: input.recordedBy ?? "Suami",
+        mutations: [
+          { coaId: walletCoaId, debit: amount, credit: 0, note: `Kas masuk: ${plan.title}` },
+          { coaId: plan.coaId, debit: 0, credit: amount, note: plan.title }
+        ]
+      });
+      const nextReceived = plan.receivedAmount + amount;
+      const nextStatus = nextReceived >= plan.plannedAmount ? "RECEIVED" : "PARTIAL";
+      await tx.update(accountingIncomePlans).set({
+        receivedAmount: nextReceived,
+        status: nextStatus,
+        linkedJournalId: journalId,
+        targetWalletCoaId: walletCoaId,
+        modifiedOn: /* @__PURE__ */ new Date()
+      }).where(eq7(accountingIncomePlans.id, plan.id));
+      return { journal_id: journalId, received_amount: nextReceived, status: nextStatus };
+    });
+    return result;
+  },
+  async reverseIncomeJournal(journalId, familyCode, recordedBy) {
+    const [journal] = await accountingDb.select().from(accountingLedgerJournals).where(eq7(accountingLedgerJournals.id, journalId));
+    if (!journal || journal.isReversed) {
+      throw new NotFoundError("Jurnal pemasukan tidak ditemukan atau sudah dibalik.");
+    }
+    const muts = await accountingDb.select().from(accountingLedgerMutations).where(eq7(accountingLedgerMutations.journalId, journalId));
+    const incomeAmt = muts.reduce((s, m) => s + m.credit, 0);
+    const reversalId = await accountingDb.transaction(async (tx) => {
+      const revId = await insertBalancedJournal(tx, {
+        journalDate: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10),
+        referenceType: "REVERSAL",
+        referenceId: journal.id,
+        periodKey: journal.periodKey,
+        description: `Pembatalan pemasukan: ${journal.description}`,
+        recordedBy: recordedBy ?? journal.recordedBy ?? "Suami",
+        reversedJournalId: journal.id,
+        mutations: muts.map((m) => ({
+          coaId: m.coaId,
+          debit: m.credit,
+          credit: m.debit,
+          note: `Reversal ${journal.id}`
+        }))
+      });
+      await tx.update(accountingLedgerJournals).set({ isReversed: true }).where(eq7(accountingLedgerJournals.id, journal.id));
+      const [linkedPlan] = await tx.select().from(accountingIncomePlans).where(
+        and6(
+          eq7(accountingIncomePlans.familyCode, familyCode),
+          or3(
+            eq7(accountingIncomePlans.linkedJournalId, journal.id),
+            ...journal.referenceId ? [eq7(accountingIncomePlans.id, journal.referenceId)] : []
+          )
+        )
+      );
+      if (linkedPlan) {
+        const nextRec = Math.max(0, linkedPlan.receivedAmount - incomeAmt);
+        const nextStatus = nextRec === 0 ? "PROJECTED" : nextRec >= linkedPlan.plannedAmount ? "RECEIVED" : "PARTIAL";
+        await tx.update(accountingIncomePlans).set({
+          receivedAmount: nextRec,
+          status: nextStatus,
+          linkedJournalId: nextRec === 0 ? null : linkedPlan.linkedJournalId,
+          modifiedOn: /* @__PURE__ */ new Date()
+        }).where(eq7(accountingIncomePlans.id, linkedPlan.id));
+      }
+      return revId;
+    });
+    return { reversed_journal_id: journalId, reversal_journal_id: reversalId };
+  },
+  async updateIncomeJournal(journalId, familyCode, input) {
+    await this.reverseIncomeJournal(journalId, familyCode, input.recorded_by);
+    const periodKey = resolvePaydayCycleKeyFromDate(input.income_date);
+    const [incomeCoa] = await accountingDb.select().from(accountingCoas).where(and6(eq7(accountingCoas.id, input.coa_id), eq7(accountingCoas.type, "INCOME")));
+    if (!incomeCoa) throw new BadRequestError("COA Pemasukan tidak valid.");
+    const newJournalId = await accountingDb.transaction(
+      (tx) => insertBalancedJournal(tx, {
+        journalDate: input.income_date,
+        referenceType: "MANUAL_INCOME",
+        periodKey,
+        description: input.note?.trim() || incomeCoa.name,
+        recordedBy: input.recorded_by ?? "Suami",
+        mutations: [
+          { coaId: input.wallet_coa_id, debit: input.amount, credit: 0, note: "Dana masuk" },
+          { coaId: input.coa_id, debit: 0, credit: input.amount, note: incomeCoa.name }
+        ]
+      })
+    );
+    return { journal_id: newJournalId };
+  },
+  // Unused helper export kept for testing cycle calculations
+  _previousPeriodKey: previousPeriodKey
+};
 
 // apps/modules/glow-money/salary.service.ts
 init_builder();
 init_accounting_db();
-import { and as and6, eq as eq7, gte as gte3, lte as lte3 } from "drizzle-orm";
+import { and as and7, eq as eq8, gte as gte4, lte as lte4 } from "drizzle-orm";
 var MONTH_NAMES_ID = [
   "Jan",
   "Feb",
@@ -3181,7 +3685,7 @@ var salaryService = {
   async ensureSalaryPosted(year, month) {
     const periodKey = formatPeriodKey(year, month);
     const prevYearKey = formatPeriodKey(year - 1, month);
-    const [group] = await accountingDb.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+    const [group] = await accountingDb.select().from(accountingGroups).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
     if (!group) {
       throw new NotFoundError("FIXED_SALARY_PKWTT group not found");
     }
@@ -3191,13 +3695,13 @@ var salaryService = {
     const prevYearAmount = resolveScheduledAmount(schedules, prevYearKey);
     const deltaFromPrevYear = prevYearAmount > 0 ? scheduledAmount - prevYearAmount : 0;
     const [existing] = await accountingDb.select().from(accountingLedgerJournals).where(
-      and6(
-        eq7(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
-        eq7(accountingLedgerJournals.periodKey, periodKey)
+      and7(
+        eq8(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+        eq8(accountingLedgerJournals.periodKey, periodKey)
       )
     );
     if (existing && !existing.isReversed) {
-      const muts = await accountingDb.select().from(accountingLedgerMutations).where(eq7(accountingLedgerMutations.journalId, existing.id));
+      const muts = await accountingDb.select().from(accountingLedgerMutations).where(eq8(accountingLedgerMutations.journalId, existing.id));
       const postedAmount = muts.find((m) => m.coaId === ACCOUNTING_COA_IDS.SALARY_PKWTT)?.credit ?? scheduledAmount;
       return {
         period_key: periodKey,
@@ -3235,7 +3739,7 @@ var salaryService = {
         "Periode sebelum Desember 2026 adalah pra-pencatatan. Konfirmasi gaji ditolak."
       );
     }
-    const [group] = await accountingDb.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+    const [group] = await accountingDb.select().from(accountingGroups).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
     if (!group) {
       throw new NotFoundError("FIXED_SALARY_PKWTT group not found");
     }
@@ -3253,9 +3757,9 @@ var salaryService = {
     try {
       const journalId = await accountingDb.transaction(async (tx) => {
         const [existing] = await tx.select({ id: accountingLedgerJournals.id, isReversed: accountingLedgerJournals.isReversed }).from(accountingLedgerJournals).where(
-          and6(
-            eq7(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
-            eq7(accountingLedgerJournals.periodKey, periodKey)
+          and7(
+            eq8(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+            eq8(accountingLedgerJournals.periodKey, periodKey)
           )
         );
         if (existing && !existing.isReversed) {
@@ -3304,7 +3808,7 @@ var salaryService = {
     if (from > to) {
       throw new BadRequestError("`from` period must be <= `to` period");
     }
-    const [group] = await accountingDb.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+    const [group] = await accountingDb.select().from(accountingGroups).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
     const schedules = group?.meta.schedules ?? [];
     const payday = group?.meta.payday ?? 28;
     const journals = await accountingDb.select({
@@ -3312,14 +3816,14 @@ var salaryService = {
       credit: accountingLedgerMutations.credit
     }).from(accountingLedgerJournals).innerJoin(
       accountingLedgerMutations,
-      eq7(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+      eq8(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
     ).where(
-      and6(
-        eq7(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
-        eq7(accountingLedgerJournals.isReversed, false),
-        eq7(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.SALARY_PKWTT),
-        gte3(accountingLedgerJournals.periodKey, from),
-        lte3(accountingLedgerJournals.periodKey, to)
+      and7(
+        eq8(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+        eq8(accountingLedgerJournals.isReversed, false),
+        eq8(accountingLedgerMutations.coaId, ACCOUNTING_COA_IDS.SALARY_PKWTT),
+        gte4(accountingLedgerJournals.periodKey, from),
+        lte4(accountingLedgerJournals.periodKey, to)
       )
     );
     const postedMap = /* @__PURE__ */ new Map();
@@ -3369,7 +3873,7 @@ var salaryService = {
   },
   async upsertSchedule(effectiveFrom, amount) {
     return accountingDb.transaction(async (tx) => {
-      const [group] = await tx.select().from(accountingGroups).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+      const [group] = await tx.select().from(accountingGroups).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
       if (!group) {
         throw new NotFoundError("FIXED_SALARY_PKWTT group not found");
       }
@@ -3382,7 +3886,7 @@ var salaryService = {
       await tx.update(accountingGroups).set({
         meta: { ...group.meta, schedules: updatedSchedules },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq7(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
+      }).where(eq8(accountingGroups.id, ACCOUNTING_GROUP_IDS.FIXED_SALARY_PKWTT));
       return { schedules: updatedSchedules };
     });
   }
@@ -3397,8 +3901,8 @@ var dashboardService = {
     const periodKey = activeCycle.cycle_key;
     const salary = await salaryService.ensureSalaryPosted(targetYear, targetMonth);
     const hotMoney = await creditCardService.getHotMoneySummary();
-    const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals, allowanceCycleRows, activeOpeningRows] = await Promise.all([
-      accountingDb.select().from(accountingCoas).where(eq8(accountingCoas.isActive, true)),
+    const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals, allowanceCycleRows, activeOpeningRows, incomeControl] = await Promise.all([
+      accountingDb.select().from(accountingCoas).where(eq9(accountingCoas.isActive, true)),
       categoryService.listCategories({ year: targetYear, month: targetMonth }),
       Promise.resolve().then(() => (init_auth_service(), auth_service_exports)).then((m) => m.authService.listFamilyMembers(familyCode)),
       accountingDb.select().from(accountingGroups),
@@ -3408,8 +3912,8 @@ var dashboardService = {
         credit: sql9`COALESCE(SUM(${accountingLedgerMutations.credit}), 0)::bigint`
       }).from(accountingLedgerMutations).innerJoin(
         accountingLedgerJournals,
-        eq8(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
-      ).where(eq8(accountingLedgerJournals.isPreCutoff, false)).groupBy(accountingLedgerMutations.coaId),
+        eq9(accountingLedgerJournals.id, accountingLedgerMutations.journalId)
+      ).where(eq9(accountingLedgerJournals.isPreCutoff, false)).groupBy(accountingLedgerMutations.coaId),
       accountingDb.select({
         journalId: accountingLedgerJournals.id,
         journalDate: accountingLedgerJournals.journalDate,
@@ -3421,25 +3925,25 @@ var dashboardService = {
         credit: accountingLedgerMutations.credit
       }).from(accountingLedgerJournals).innerJoin(
         accountingLedgerMutations,
-        eq8(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+        eq9(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
       ).where(
-        and7(
-          eq8(accountingLedgerJournals.isReversed, false),
-          ne3(accountingLedgerJournals.referenceType, "REVERSAL"),
-          or3(
-            and7(
-              inArray3(accountingLedgerJournals.referenceType, ["AUTO_SALARY", "MANUAL_EXPENSE"]),
-              eq8(accountingLedgerJournals.periodKey, periodKey)
+        and8(
+          eq9(accountingLedgerJournals.isReversed, false),
+          ne4(accountingLedgerJournals.referenceType, "REVERSAL"),
+          or4(
+            and8(
+              inArray4(accountingLedgerJournals.referenceType, ["AUTO_SALARY", "MANUAL_EXPENSE"]),
+              eq9(accountingLedgerJournals.periodKey, periodKey)
             ),
-            and7(
-              ne3(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
-              ne3(accountingLedgerJournals.referenceType, "MANUAL_EXPENSE"),
-              gte4(accountingLedgerJournals.journalDate, activeCycle.start_date),
-              lte4(accountingLedgerJournals.journalDate, activeCycle.end_date)
+            and8(
+              ne4(accountingLedgerJournals.referenceType, "AUTO_SALARY"),
+              ne4(accountingLedgerJournals.referenceType, "MANUAL_EXPENSE"),
+              gte5(accountingLedgerJournals.journalDate, activeCycle.start_date),
+              lte5(accountingLedgerJournals.journalDate, activeCycle.end_date)
             )
           )
         )
-      ).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)),
+      ).orderBy(desc3(accountingLedgerJournals.journalDate), desc3(accountingLedgerJournals.createdOn)),
       accountingDb.select({
         id: accountingLedgerJournals.id,
         journalDate: accountingLedgerJournals.journalDate,
@@ -3447,38 +3951,45 @@ var dashboardService = {
         description: accountingLedgerJournals.description,
         recordedBy: accountingLedgerJournals.recordedBy
       }).from(accountingLedgerJournals).where(
-        and7(
-          eq8(accountingLedgerJournals.isReversed, false),
-          ne3(accountingLedgerJournals.referenceType, "REVERSAL"),
-          or3(
-            eq8(accountingLedgerJournals.periodKey, periodKey),
-            and7(
-              gte4(accountingLedgerJournals.journalDate, activeCycle.start_date),
-              lte4(accountingLedgerJournals.journalDate, activeCycle.end_date)
+        and8(
+          eq9(accountingLedgerJournals.isReversed, false),
+          ne4(accountingLedgerJournals.referenceType, "REVERSAL"),
+          or4(
+            eq9(accountingLedgerJournals.periodKey, periodKey),
+            and8(
+              gte5(accountingLedgerJournals.journalDate, activeCycle.start_date),
+              lte5(accountingLedgerJournals.journalDate, activeCycle.end_date)
             )
           )
         )
-      ).orderBy(desc2(accountingLedgerJournals.journalDate), desc2(accountingLedgerJournals.createdOn)).limit(20),
+      ).orderBy(desc3(accountingLedgerJournals.journalDate), desc3(accountingLedgerJournals.createdOn)).limit(20),
       accountingDb.select({
         coaId: accountingLedgerMutations.coaId,
         debit: accountingLedgerMutations.debit
       }).from(accountingLedgerJournals).innerJoin(
         accountingLedgerMutations,
-        eq8(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+        eq9(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
       ).where(
-        and7(
-          eq8(accountingLedgerJournals.referenceType, "INTERNAL_ALLOWANCE"),
-          eq8(accountingLedgerJournals.isReversed, false),
-          gte4(accountingLedgerJournals.journalDate, activeCycle.start_date),
-          lte4(accountingLedgerJournals.journalDate, activeCycle.end_date)
+        and8(
+          eq9(accountingLedgerJournals.referenceType, "INTERNAL_ALLOWANCE"),
+          eq9(accountingLedgerJournals.isReversed, false),
+          gte5(accountingLedgerJournals.journalDate, activeCycle.start_date),
+          lte5(accountingLedgerJournals.journalDate, activeCycle.end_date)
         )
       ),
       accountingDb.select({ id: accountingLedgerJournals.id }).from(accountingLedgerJournals).where(
-        and7(
-          eq8(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
-          eq8(accountingLedgerJournals.isReversed, false)
+        and8(
+          eq9(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
+          eq9(accountingLedgerJournals.isReversed, false)
         )
-      ).limit(1)
+      ).limit(1),
+      incomeService.getIncomeControl({
+        familyCode,
+        year: targetYear,
+        month: targetMonth,
+        scope,
+        userId
+      })
     ]);
     const isPersonScope = scope === "person" && Boolean(userId);
     const coaMap = new Map(coas.map((c) => [c.id, c]));
@@ -3569,15 +4080,25 @@ var dashboardService = {
         periodSavingsTransferred += row.debit;
       }
     }
-    const payrollHolder = coaMap.get(ACCOUNTING_COA_IDS.BANK_PAYROLL)?.fundHolderUserId;
-    const includeSalaryProjection = !isPersonScope || payrollHolder === userId;
     const actualIncome = periodPostedIncome + internalAllowanceIn;
-    const projectedFixedIncome = includeSalaryProjection && salary.status === "PROJECTED" ? salary.amount : 0;
-    const totalIncome = actualIncome + projectedFixedIncome;
-    if (projectedFixedIncome > 0) {
-      const salaryCoaName = coaMap.get(ACCOUNTING_COA_IDS.SALARY_PKWTT)?.name ?? "Gaji Tetap (PKWTT)";
-      incomeBreakdownMap.set(`${salaryCoaName} (Proyeksi)`, projectedFixedIncome);
+    const projectedPlans = (incomeControl?.plans ?? []).filter(
+      (p) => (p.status === "PROJECTED" || p.status === "PARTIAL") && p.remaining_amount > 0
+    );
+    let projectedFixedIncome = projectedPlans.reduce((sum, p) => sum + p.remaining_amount, 0);
+    for (const p of projectedPlans) {
+      const label = `${p.title} (Proyeksi)`;
+      incomeBreakdownMap.set(label, (incomeBreakdownMap.get(label) ?? 0) + p.remaining_amount);
     }
+    if (projectedPlans.length === 0 && salary.status === "PROJECTED" && salary.amount > 0) {
+      const payrollHolder = coaMap.get(ACCOUNTING_COA_IDS.BANK_PAYROLL)?.fundHolderUserId;
+      const includeSalaryProjection2 = !isPersonScope || payrollHolder === userId;
+      if (includeSalaryProjection2) {
+        projectedFixedIncome = salary.amount;
+        const salaryCoaName = coaMap.get(ACCOUNTING_COA_IDS.SALARY_PKWTT)?.name ?? "Gaji Tetap (PKWTT)";
+        incomeBreakdownMap.set(`${salaryCoaName} (Proyeksi)`, projectedFixedIncome);
+      }
+    }
+    const totalIncome = actualIncome + projectedFixedIncome;
     const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);
     const debtGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.INTERNAL_DEBT);
     const activeBills = [];
@@ -3875,8 +4396,8 @@ var dashboardService = {
 // apps/modules/glow-money/feature-note.service.ts
 init_builder();
 init_accounting_db();
-import { and as and8, asc as asc3, desc as desc3, eq as eq9 } from "drizzle-orm";
-import { ulid as ulid5 } from "ulid";
+import { and as and9, asc as asc3, desc as desc4, eq as eq10 } from "drizzle-orm";
+import { ulid as ulid6 } from "ulid";
 function mapRow(r) {
   return {
     id: r.id,
@@ -3890,7 +4411,7 @@ function mapRow(r) {
 }
 var featureNoteService = {
   async list(familyCode = "FAM_RAYHAN") {
-    const rows = await accountingDb.select().from(moneyFeatureNotes).where(eq9(moneyFeatureNotes.familyCode, familyCode)).orderBy(asc3(moneyFeatureNotes.isDone), desc3(moneyFeatureNotes.createdOn));
+    const rows = await accountingDb.select().from(moneyFeatureNotes).where(eq10(moneyFeatureNotes.familyCode, familyCode)).orderBy(asc3(moneyFeatureNotes.isDone), desc4(moneyFeatureNotes.createdOn));
     return rows.map(mapRow);
   },
   async create(input) {
@@ -3899,7 +4420,7 @@ var featureNoteService = {
       throw new BadRequestError("Judul catatan fitur wajib diisi");
     }
     const [created] = await accountingDb.insert(moneyFeatureNotes).values({
-      id: `mfn_${ulid5()}`,
+      id: `mfn_${ulid6()}`,
       familyCode: input.familyCode ?? "FAM_RAYHAN",
       title: cleanTitle.slice(0, 255),
       detail: input.detail?.trim() || null,
@@ -3917,7 +4438,7 @@ var featureNoteService = {
       ...patch.is_done !== void 0 ? { isDone: patch.is_done } : {},
       modifiedOn: /* @__PURE__ */ new Date()
     }).where(
-      and8(eq9(moneyFeatureNotes.id, id), eq9(moneyFeatureNotes.familyCode, familyCode))
+      and9(eq10(moneyFeatureNotes.id, id), eq10(moneyFeatureNotes.familyCode, familyCode))
     ).returning();
     if (!updated) {
       throw new NotFoundError("Catatan fitur tidak ditemukan");
@@ -3926,7 +4447,7 @@ var featureNoteService = {
   },
   async remove(id, familyCode) {
     const [deleted] = await accountingDb.delete(moneyFeatureNotes).where(
-      and8(eq9(moneyFeatureNotes.id, id), eq9(moneyFeatureNotes.familyCode, familyCode))
+      and9(eq10(moneyFeatureNotes.id, id), eq10(moneyFeatureNotes.familyCode, familyCode))
     ).returning({ id: moneyFeatureNotes.id });
     if (!deleted) {
       throw new NotFoundError("Catatan fitur tidak ditemukan");
@@ -3938,13 +4459,13 @@ var featureNoteService = {
 // apps/modules/glow-money/money-draft.service.ts
 init_builder();
 init_accounting_db();
-import { and as and10, eq as eq12, gt as gt2, sql as sql12 } from "drizzle-orm";
-import { ulid as ulid7 } from "ulid";
+import { and as and11, eq as eq13, gt as gt2, sql as sql12 } from "drizzle-orm";
+import { ulid as ulid8 } from "ulid";
 
 // apps/modules/glow-money/debt.service.ts
 init_builder();
 init_accounting_db();
-import { eq as eq10, sql as sql10 } from "drizzle-orm";
+import { eq as eq11, sql as sql10 } from "drizzle-orm";
 function generateSchedulePeriods(startDate, tenor) {
   const [yStr, mStr] = startDate.slice(0, 7).split("-");
   let year = Number(yStr);
@@ -3966,7 +4487,7 @@ var debtService = {
     const perMonth = Math.ceil(input.amount / input.tenor);
     const schedule = generateSchedulePeriods(input.loan_date, input.tenor);
     return accountingDb.transaction(async (tx) => {
-      const [debtGroup] = await tx.select().from(accountingGroups).where(eq10(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT)).for("update");
+      const [debtGroup] = await tx.select().from(accountingGroups).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT)).for("update");
       if (!debtGroup) {
         throw new NotFoundError("INTERNAL_DEBT group not found");
       }
@@ -4015,7 +4536,7 @@ var debtService = {
           installments: [...existingPlans, newPlan]
         },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq10(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       return { journal_id: journalId, installment_plan: newPlan };
     });
   },
@@ -4078,7 +4599,7 @@ var debtService = {
         await tx.update(accountingGroups).set({
           meta: { ...debtGroup.meta, installments: updatedPlans },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq10(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+        }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
         return { journal_id: journalId, installment_plan: updatedPlan };
       });
     } catch (err) {
@@ -4094,8 +4615,8 @@ var debtService = {
 // apps/modules/glow-money/transaction.service.ts
 init_builder();
 init_accounting_db();
-import { and as and9, desc as desc4, eq as eq11, inArray as inArray4, sql as sql11 } from "drizzle-orm";
-import { ulid as ulid6 } from "ulid";
+import { and as and10, desc as desc5, eq as eq12, inArray as inArray5, sql as sql11 } from "drizzle-orm";
+import { ulid as ulid7 } from "ulid";
 function addMonthsPeriod(startPeriod, offset) {
   const [yStr, mStr] = startPeriod.split("-");
   const totalMonths = Number(yStr) * 12 + (Number(mStr) - 1) + offset;
@@ -4121,7 +4642,7 @@ var transactionService = {
     }
     const netCashPaid = input.gross_amount - input.discount_amount;
     const periodKey = input.period_key ?? resolvePaydayCycleKeyFromDate(input.expense_date);
-    const [expenseCoa] = await accountingDb.select().from(accountingCoas).where(eq11(accountingCoas.id, input.coa_id));
+    const [expenseCoa] = await accountingDb.select().from(accountingCoas).where(eq12(accountingCoas.id, input.coa_id));
     if (!expenseCoa || expenseCoa.type !== "EXPENSE") {
       throw new BadRequestError("Invalid EXPENSE COA");
     }
@@ -4162,8 +4683,8 @@ var transactionService = {
     return { journal_id: journalId, gross_amount: input.gross_amount, net_cash: netCashPaid };
   },
   async createIncome(input) {
-    const periodKey = toPeriodKey(input.income_date);
-    const [incomeCoa] = await accountingDb.select().from(accountingCoas).where(eq11(accountingCoas.id, input.coa_id));
+    const periodKey = resolvePaydayCycleKeyFromDate(input.income_date);
+    const [incomeCoa] = await accountingDb.select().from(accountingCoas).where(eq12(accountingCoas.id, input.coa_id));
     if (!incomeCoa || incomeCoa.type !== "INCOME") {
       throw new BadRequestError("Invalid INCOME COA");
     }
@@ -4186,7 +4707,7 @@ var transactionService = {
     if (input.from_coa_id === input.to_coa_id) {
       throw new BadRequestError("Sumber dan tujuan transfer tidak boleh sama");
     }
-    const coas = await accountingDb.select().from(accountingCoas).where(inArray4(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
+    const coas = await accountingDb.select().from(accountingCoas).where(inArray5(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
     const fromCoa = coas.find((c) => c.id === input.from_coa_id);
     const toCoa = coas.find((c) => c.id === input.to_coa_id);
     if (!fromCoa || fromCoa.type !== "ASSET" || !toCoa || toCoa.type !== "ASSET") {
@@ -4213,7 +4734,7 @@ var transactionService = {
     if (input.from_coa_id === input.to_coa_id) {
       throw new BadRequestError("Source and destination wallet must differ");
     }
-    const coas = await accountingDb.select().from(accountingCoas).where(inArray4(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
+    const coas = await accountingDb.select().from(accountingCoas).where(inArray5(accountingCoas.id, [input.from_coa_id, input.to_coa_id]));
     const fromCoa = coas.find((c) => c.id === input.from_coa_id);
     const toCoa = coas.find((c) => c.id === input.to_coa_id);
     if (!fromCoa || fromCoa.type !== "ASSET" || !toCoa || toCoa.type !== "ASSET") {
@@ -4251,10 +4772,10 @@ var transactionService = {
         }
         const refId = `${plan.id}:${input.period_key}`;
         const existing = await tx.select({ id: accountingLedgerJournals.id }).from(accountingLedgerJournals).where(
-          and9(
-            eq11(accountingLedgerJournals.referenceType, "INTERNAL_ALLOWANCE"),
-            eq11(accountingLedgerJournals.referenceId, refId),
-            eq11(accountingLedgerJournals.isReversed, false)
+          and10(
+            eq12(accountingLedgerJournals.referenceType, "INTERNAL_ALLOWANCE"),
+            eq12(accountingLedgerJournals.referenceId, refId),
+            eq12(accountingLedgerJournals.isReversed, false)
           )
         );
         if (existing.length > 0) {
@@ -4311,12 +4832,12 @@ var transactionService = {
       }
       const coaId2 = input.coa_id || ACCOUNTING_COA_IDS.UTILITIES;
       return accountingDb.transaction(async (tx) => {
-        const [billsGroup] = await tx.select().from(accountingGroups).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        const [billsGroup] = await tx.select().from(accountingGroups).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
         if (!billsGroup) {
           throw new NotFoundError("EXPENSE_BILLS group not found");
         }
         const newBill = {
-          id: `bill_${ulid6()}`,
+          id: `bill_${ulid7()}`,
           title: input.title.trim(),
           amount: input.amount,
           coa_id: coaId2,
@@ -4330,7 +4851,7 @@ var transactionService = {
         await tx.update(accountingGroups).set({
           meta: { ...billsGroup.meta, bills: [...existing, newBill] },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
         return newBill;
       });
     }
@@ -4365,11 +4886,11 @@ var transactionService = {
     const coaId = input.coa_id || ACCOUNTING_COA_IDS.INSTALLMENT_FALLBACK;
     const dueDay = input.due_day ?? 28;
     return accountingDb.transaction(async (tx) => {
-      const [debtGroup] = await tx.select().from(accountingGroups).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      const [debtGroup] = await tx.select().from(accountingGroups).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       if (!debtGroup) {
         throw new NotFoundError("INTERNAL_DEBT group not found");
       }
-      const planId = `inst_${ulid6()}`;
+      const planId = `inst_${ulid7()}`;
       const newPlan = {
         loan_journal_id: planId,
         title: input.title.trim(),
@@ -4388,7 +4909,7 @@ var transactionService = {
       await tx.update(accountingGroups).set({
         meta: { ...debtGroup.meta, installments: [...existingPlans, newPlan] },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       return newPlan;
     });
   },
@@ -4424,15 +4945,15 @@ var transactionService = {
         if (bill) {
           const payAmount2 = input.amount ?? bill.amount;
           const periodKey2 = input.period_key ?? bill.period_key;
-          const desc12 = input.description?.trim() || bill.title;
+          const desc13 = input.description?.trim() || bill.title;
           const isPartial = payAmount2 < bill.amount;
-          const idemKey2 = input.idempotency_key || (isPartial ? `pay:${bill.id}:${periodKey2}:p:${ulid6()}` : `pay:${bill.id}:${periodKey2}`);
+          const idemKey2 = input.idempotency_key || (isPartial ? `pay:${bill.id}:${periodKey2}:p:${ulid7()}` : `pay:${bill.id}:${periodKey2}`);
           let journalId2;
           if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
             const feeAmt = input.fee_amount ?? 0;
             const feeMode = input.fee_paid_from ?? "LIMIT";
             const mutations = [
-              { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount2, credit: 0, note: `Bayar ${desc12}` },
+              { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount2, credit: 0, note: `Bayar ${desc13}` },
               {
                 coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
                 debit: 0,
@@ -4452,7 +4973,7 @@ var transactionService = {
               referenceType: "CC_ROLLOVER",
               referenceId: bill.id,
               periodKey: periodKey2,
-              description: desc12,
+              description: desc13,
               recordedBy: input.recorded_by ?? "Suami",
               idempotencyKey: idemKey2,
               mutations
@@ -4464,27 +4985,27 @@ var transactionService = {
               referenceType: "BILL_PAYMENT",
               referenceId: bill.id,
               periodKey: periodKey2,
-              description: desc12,
+              description: desc13,
               recordedBy: input.recorded_by ?? "Suami",
               idempotencyKey: idemKey2,
               mutations: [
-                { coaId: bill.coa_id, debit: payAmount2, credit: 0, note: `Bayar tagihan ${desc12}` },
+                { coaId: bill.coa_id, debit: payAmount2, credit: 0, note: `Bayar tagihan ${desc13}` },
                 { coaId: sourceCoaId, debit: 0, credit: payAmount2, note: "Pembayaran tagihan" }
               ]
             });
           }
           if (input.gali_lobang) {
-            const [srcCoa] = await tx.select({ id: accountingCoas.id, name: accountingCoas.name, type: accountingCoas.type }).from(accountingCoas).where(eq11(accountingCoas.id, input.gali_lobang.source_coa_id));
+            const [srcCoa] = await tx.select({ id: accountingCoas.id, name: accountingCoas.name, type: accountingCoas.type }).from(accountingCoas).where(eq12(accountingCoas.id, input.gali_lobang.source_coa_id));
             if (!srcCoa || srcCoa.type !== "EXPENSE") {
               throw new BadRequestError("Kategori sumber Gali Lobang harus kategori pengeluaran");
             }
             await tx.insert(accountingBudgetAdjustments).values({
-              id: `badj_${ulid6()}`,
+              id: `badj_${ulid7()}`,
               familyCode: "FAM_RAYHAN",
               periodKey: input.gali_lobang.target_period_key,
               coaId: srcCoa.id,
               deltaAmount: -Math.abs(payAmount2),
-              reason: `Gali Lobang: ${desc12}`,
+              reason: `Gali Lobang: ${desc13}`,
               sourceBillId: bill.id,
               journalId: journalId2,
               createdByUserId: input.created_by_user_id ?? null
@@ -4506,7 +5027,7 @@ var transactionService = {
           await tx.update(accountingGroups).set({
             meta: { ...billsGroup.meta, bills: nextBills },
             modifiedOn: /* @__PURE__ */ new Date()
-          }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+          }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
           return {
             journal_id: journalId2,
             status: remainingBillAmount > 0 ? "PARTIAL" : overpaidAmount > 0 ? "OVERPAID" : "PAID",
@@ -4533,14 +5054,14 @@ var transactionService = {
         }
         const payAmount = input.amount ?? plan.per_month;
         const instNum = Math.max(1, plan.schedule.indexOf(periodKey) + 1);
-        const desc11 = input.description?.trim() || `${plan.title} (${instNum}/${plan.tenor})`;
+        const desc12 = input.description?.trim() || `${plan.title} (${instNum}/${plan.tenor})`;
         const idemKey = input.idempotency_key || `pay:${plan.loan_journal_id}:${periodKey}`;
         let journalId;
         if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
           const feeAmt = input.fee_amount ?? 0;
           const feeMode = input.fee_paid_from ?? "LIMIT";
           const mutations = [
-            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount, credit: 0, note: `Bayar ${desc11}` },
+            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount, credit: 0, note: `Bayar ${desc12}` },
             {
               coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
               debit: 0,
@@ -4560,7 +5081,7 @@ var transactionService = {
             referenceType: "CC_ROLLOVER",
             referenceId: `${plan.loan_journal_id}:${periodKey}`,
             periodKey,
-            description: desc11,
+            description: desc12,
             recordedBy: input.recorded_by ?? "Suami",
             idempotencyKey: idemKey,
             mutations
@@ -4597,7 +5118,7 @@ var transactionService = {
               coaId: targetLiabilityCoa,
               debit: principalAmt,
               credit: 0,
-              note: `Pokok ${desc11}`
+              note: `Pokok ${desc12}`
             });
           }
           if (totalExpenseFee > 0) {
@@ -4605,7 +5126,7 @@ var transactionService = {
               coaId: ACCOUNTING_COA_IDS.FINANCE_FEE,
               debit: totalExpenseFee,
               credit: 0,
-              note: interestAmt > 0 ? `Bunga/Admin ${desc11}` : `Admin ${desc11}`
+              note: interestAmt > 0 ? `Bunga/Admin ${desc12}` : `Admin ${desc12}`
             });
           }
           await assertSufficientAssetBalance(tx, sourceCoaId, principalAmt + totalExpenseFee);
@@ -4620,7 +5141,7 @@ var transactionService = {
             referenceType: "BILL_PAYMENT",
             referenceId: `${plan.loan_journal_id}:${periodKey}`,
             periodKey,
-            description: desc11,
+            description: desc12,
             recordedBy: input.recorded_by ?? "Suami",
             idempotencyKey: idemKey,
             mutations
@@ -4632,7 +5153,7 @@ var transactionService = {
             referenceType: "DEBT_INSTALLMENT",
             referenceId: `${plan.loan_journal_id}:${periodKey}`,
             periodKey,
-            description: desc11,
+            description: desc12,
             recordedBy: input.recorded_by ?? "Suami",
             idempotencyKey: idemKey,
             mutations: [
@@ -4646,7 +5167,7 @@ var transactionService = {
         await tx.update(accountingGroups).set({
           meta: { ...debtGroup.meta, installments: updatedPlans },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+        }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
         return { journal_id: journalId, status: "PAID" };
       });
     } catch (err) {
@@ -4659,7 +5180,7 @@ var transactionService = {
   },
   async reverseJournal(journalId, reversalDate) {
     return accountingDb.transaction(async (tx) => {
-      const [orig] = await tx.select().from(accountingLedgerJournals).where(eq11(accountingLedgerJournals.id, journalId));
+      const [orig] = await tx.select().from(accountingLedgerJournals).where(eq12(accountingLedgerJournals.id, journalId));
       if (!orig) {
         throw new NotFoundError("Catatan tidak ditemukan");
       }
@@ -4675,7 +5196,7 @@ var transactionService = {
       if (orig.referenceType === "OPENING_BALANCE") {
         throw new BadRequestError("Saldo awal hanya bisa diubah lewat menu Saldo Awal");
       }
-      const origMutations = await tx.select().from(accountingLedgerMutations).where(eq11(accountingLedgerMutations.journalId, journalId));
+      const origMutations = await tx.select().from(accountingLedgerMutations).where(eq12(accountingLedgerMutations.journalId, journalId));
       const revDate = reversalDate ?? (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
       const reversalJournalId = await insertBalancedJournal(tx, {
         journalDate: revDate,
@@ -4694,20 +5215,20 @@ var transactionService = {
           ownerUserId: m.ownerUserId
         }))
       });
-      await tx.update(accountingLedgerJournals).set({ isReversed: true }).where(eq11(accountingLedgerJournals.id, orig.id));
+      await tx.update(accountingLedgerJournals).set({ isReversed: true }).where(eq12(accountingLedgerJournals.id, orig.id));
       if ((orig.referenceType === "BILL_PAYMENT" || orig.referenceType === "DEBT_INSTALLMENT" || orig.referenceType === "CC_ROLLOVER") && orig.referenceId) {
         if (orig.referenceId.includes(":")) {
           const [loanId, pk] = orig.referenceId.split(":");
-          const [debtGroup] = await tx.select().from(accountingGroups).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+          const [debtGroup] = await tx.select().from(accountingGroups).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
           if (debtGroup) {
             const plans = (debtGroup.meta.installments ?? []).map(
               (p) => p.loan_journal_id === loanId ? { ...p, paid_periods: (p.paid_periods ?? []).filter((x) => x !== pk) } : p
             );
-            await tx.update(accountingGroups).set({ meta: { ...debtGroup.meta, installments: plans }, modifiedOn: /* @__PURE__ */ new Date() }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+            await tx.update(accountingGroups).set({ meta: { ...debtGroup.meta, installments: plans }, modifiedOn: /* @__PURE__ */ new Date() }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
           }
         } else if (orig.referenceId.startsWith("bill_")) {
-          await tx.delete(accountingBudgetAdjustments).where(eq11(accountingBudgetAdjustments.journalId, orig.id));
-          const [billsGroup] = await tx.select().from(accountingGroups).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+          await tx.delete(accountingBudgetAdjustments).where(eq12(accountingBudgetAdjustments.journalId, orig.id));
+          const [billsGroup] = await tx.select().from(accountingGroups).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
           const debitMut = origMutations.find((m) => m.debit > 0);
           if (billsGroup && debitMut) {
             const currentBills = billsGroup.meta.bills ?? [];
@@ -4741,7 +5262,7 @@ var transactionService = {
                 bills: updatedBills
               },
               modifiedOn: /* @__PURE__ */ new Date()
-            }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+            }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
           }
         }
       }
@@ -4750,7 +5271,7 @@ var transactionService = {
   },
   async getBills(status) {
     const groups = await accountingDb.select().from(accountingGroups).where(
-      inArray4(accountingGroups.id, [
+      inArray5(accountingGroups.id, [
         ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
         ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
       ])
@@ -4809,13 +5330,13 @@ var transactionService = {
         debit: accountingLedgerMutations.debit
       }).from(accountingLedgerJournals).innerJoin(
         accountingLedgerMutations,
-        eq11(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+        eq12(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
       ).where(
-        and9(
-          inArray4(accountingLedgerJournals.referenceType, ["BILL_PAYMENT", "DEBT_INSTALLMENT"]),
-          eq11(accountingLedgerJournals.isReversed, false)
+        and10(
+          inArray5(accountingLedgerJournals.referenceType, ["BILL_PAYMENT", "DEBT_INSTALLMENT"]),
+          eq12(accountingLedgerJournals.isReversed, false)
         )
-      ).orderBy(desc4(accountingLedgerJournals.journalDate));
+      ).orderBy(desc5(accountingLedgerJournals.journalDate));
       const agg = /* @__PURE__ */ new Map();
       for (const row of paidJournals) {
         if (row.debit <= 0) continue;
@@ -4863,7 +5384,7 @@ var transactionService = {
   async updateBillOrInstallment(id, patch) {
     return accountingDb.transaction(async (tx) => {
       const groups = await tx.select().from(accountingGroups).where(
-        inArray4(accountingGroups.id, [
+        inArray5(accountingGroups.id, [
           ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
           ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
         ])
@@ -4888,7 +5409,7 @@ var transactionService = {
         await tx.update(accountingGroups).set({
           meta: { ...billsGroup.meta, bills: updatedBills },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
         return updatedBill;
       }
       const baseId = id.includes(":") ? id.split(":")[0] : id;
@@ -4930,14 +5451,14 @@ var transactionService = {
       await tx.update(accountingGroups).set({
         meta: { ...debtGroup.meta, installments: updatedPlans },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+      }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
       return updatedPlan;
     });
   },
   async deleteBillOrInstallment(id) {
     return accountingDb.transaction(async (tx) => {
       const groups = await tx.select().from(accountingGroups).where(
-        inArray4(accountingGroups.id, [
+        inArray5(accountingGroups.id, [
           ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
           ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
         ])
@@ -4949,7 +5470,7 @@ var transactionService = {
         await tx.update(accountingGroups).set({
           meta: { ...billsGroup.meta, bills: bills.filter((b) => b.id !== id) },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
         return { id, deleted: true };
       }
       const baseId = id.includes(":") ? id.split(":")[0] : id;
@@ -4961,7 +5482,7 @@ var transactionService = {
             installments: plans.filter((p) => p.loan_journal_id !== baseId)
           },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+        }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
         return { id: baseId, deleted: true };
       }
       throw new NotFoundError("Bill or installment not found");
@@ -4970,7 +5491,7 @@ var transactionService = {
   async setBillVisibility(id, isHidden) {
     return accountingDb.transaction(async (tx) => {
       const groups = await tx.select().from(accountingGroups).where(
-        inArray4(accountingGroups.id, [
+        inArray5(accountingGroups.id, [
           ACCOUNTING_GROUP_IDS.EXPENSE_BILLS,
           ACCOUNTING_GROUP_IDS.INTERNAL_DEBT
         ])
@@ -4986,7 +5507,7 @@ var transactionService = {
         await tx.update(accountingGroups).set({
           meta: { ...billsGroup.meta, bills: updated },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+        }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
         return { id, is_hidden: isHidden };
       }
       const baseId = id.includes(":") ? id.split(":")[0] : id;
@@ -4999,7 +5520,7 @@ var transactionService = {
         await tx.update(accountingGroups).set({
           meta: { ...debtGroup.meta, installments: updated },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
+        }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT));
         return { id: baseId, is_hidden: isHidden };
       }
       throw new NotFoundError("Bill or installment not found");
@@ -5007,7 +5528,7 @@ var transactionService = {
   },
   async setHiddenBillMembers(hiddenMemberIds) {
     return accountingDb.transaction(async (tx) => {
-      const [billsGroup] = await tx.select().from(accountingGroups).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+      const [billsGroup] = await tx.select().from(accountingGroups).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
       if (!billsGroup) {
         throw new NotFoundError("EXPENSE_BILLS group not found");
       }
@@ -5015,7 +5536,7 @@ var transactionService = {
       await tx.update(accountingGroups).set({
         meta: { ...billsGroup.meta, hidden_member_ids: uniqueIds },
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq11(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
+      }).where(eq12(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS));
       return { hidden_member_ids: uniqueIds };
     });
   }
@@ -5042,11 +5563,11 @@ var moneyDraftService = {
   },
   async saveDraft(draftId, familyCode = "FAM_RAYHAN", userId) {
     const [claimed] = await accountingDb.update(accountingAiDrafts).set({ status: "SAVING", modifiedOn: /* @__PURE__ */ new Date() }).where(
-      and10(
-        eq12(accountingAiDrafts.id, draftId),
-        eq12(accountingAiDrafts.familyCode, familyCode),
-        eq12(accountingAiDrafts.createdByUserId, userId),
-        eq12(accountingAiDrafts.status, "DRAFT"),
+      and11(
+        eq13(accountingAiDrafts.id, draftId),
+        eq13(accountingAiDrafts.familyCode, familyCode),
+        eq13(accountingAiDrafts.createdByUserId, userId),
+        eq13(accountingAiDrafts.status, "DRAFT"),
         gt2(accountingAiDrafts.expiresAt, sql12`NOW()`)
       )
     ).returning();
@@ -5056,9 +5577,9 @@ var moneyDraftService = {
         expiresAt: accountingAiDrafts.expiresAt,
         createdByUserId: accountingAiDrafts.createdByUserId
       }).from(accountingAiDrafts).where(
-        and10(
-          eq12(accountingAiDrafts.id, draftId),
-          eq12(accountingAiDrafts.familyCode, familyCode)
+        and11(
+          eq13(accountingAiDrafts.id, draftId),
+          eq13(accountingAiDrafts.familyCode, familyCode)
         )
       );
       if (!existing) {
@@ -5086,14 +5607,14 @@ var moneyDraftService = {
       const requiresAccountCoa = p.kind === "EXPENSE" || p.kind === "INCOME" || p.kind === "TRANSFER" || p.kind === "PAY_BILL" || p.kind === "PAY_ALLOWANCE" || p.kind === "BORROW_SAVINGS" || p.kind === "CC_ROLLOVER";
       const requiresPositiveAmount = p.kind !== "DELETE_BILL" && p.kind !== "DELETE_CATEGORY" && p.kind !== "UPDATE_BILL" && p.kind !== "UPDATE_CATEGORY";
       if (requiresAccountCoa) {
-        const [account] = await accountingDb.select({ id: accountingCoas.id, isActive: accountingCoas.isActive }).from(accountingCoas).where(and10(eq12(accountingCoas.id, p.account_coa_id), eq12(accountingCoas.isActive, true)));
+        const [account] = await accountingDb.select({ id: accountingCoas.id, isActive: accountingCoas.isActive }).from(accountingCoas).where(and11(eq13(accountingCoas.id, p.account_coa_id), eq13(accountingCoas.isActive, true)));
         if (!account) {
           throw new BadRequestError("Rekening pada draf sudah tidak aktif");
         }
       }
       if (p.target_coa_id) {
         const [target] = await accountingDb.select({ id: accountingCoas.id, isActive: accountingCoas.isActive }).from(accountingCoas).where(
-          and10(eq12(accountingCoas.id, p.target_coa_id), eq12(accountingCoas.isActive, true))
+          and11(eq13(accountingCoas.id, p.target_coa_id), eq13(accountingCoas.isActive, true))
         );
         if (!target) {
           throw new BadRequestError("Kategori atau tujuan pada draf sudah tidak aktif");
@@ -5165,7 +5686,7 @@ var moneyDraftService = {
           note: p.note ?? void 0
         });
         if (p.gali_lobang_coa_id && p.gali_lobang_period_key) {
-          const adjId = `badj_${ulid7()}`;
+          const adjId = `badj_${ulid8()}`;
           await accountingDb.insert(accountingBudgetAdjustments).values({
             id: adjId,
             familyCode,
@@ -5191,7 +5712,7 @@ var moneyDraftService = {
           monthlyBudget: p.amount,
           budgetSchedule: p.budget_schedule ?? null,
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq12(accountingCoas.id, p.target_coa_id));
+        }).where(eq13(accountingCoas.id, p.target_coa_id));
       } else if (p.kind === "CREATE_INSTALLMENT") {
         await transactionService.createBill({
           kind: "INSTALLMENT",
@@ -5264,31 +5785,31 @@ var moneyDraftService = {
         journalId: txResult.journal_id ?? null,
         consumedOn: /* @__PURE__ */ new Date(),
         modifiedOn: /* @__PURE__ */ new Date()
-      }).where(eq12(accountingAiDrafts.id, draftId));
+      }).where(eq13(accountingAiDrafts.id, draftId));
       return {
         draft_id: draftId,
         status: "SAVED",
         journal_id: txResult.journal_id ?? null
       };
     } catch (err) {
-      await accountingDb.update(accountingAiDrafts).set({ status: "DRAFT", modifiedOn: /* @__PURE__ */ new Date() }).where(eq12(accountingAiDrafts.id, draftId));
+      await accountingDb.update(accountingAiDrafts).set({ status: "DRAFT", modifiedOn: /* @__PURE__ */ new Date() }).where(eq13(accountingAiDrafts.id, draftId));
       throw err;
     }
   },
   async cancelDraft(draftId, familyCode = "FAM_RAYHAN", userId) {
     const [updated] = await accountingDb.update(accountingAiDrafts).set({ status: "CANCELLED", consumedOn: /* @__PURE__ */ new Date(), modifiedOn: /* @__PURE__ */ new Date() }).where(
-      and10(
-        eq12(accountingAiDrafts.id, draftId),
-        eq12(accountingAiDrafts.familyCode, familyCode),
-        eq12(accountingAiDrafts.createdByUserId, userId),
-        eq12(accountingAiDrafts.status, "DRAFT")
+      and11(
+        eq13(accountingAiDrafts.id, draftId),
+        eq13(accountingAiDrafts.familyCode, familyCode),
+        eq13(accountingAiDrafts.createdByUserId, userId),
+        eq13(accountingAiDrafts.status, "DRAFT")
       )
     ).returning({ id: accountingAiDrafts.id });
     if (!updated) {
       const [existing] = await accountingDb.select({ createdByUserId: accountingAiDrafts.createdByUserId }).from(accountingAiDrafts).where(
-        and10(
-          eq12(accountingAiDrafts.id, draftId),
-          eq12(accountingAiDrafts.familyCode, familyCode)
+        and11(
+          eq13(accountingAiDrafts.id, draftId),
+          eq13(accountingAiDrafts.familyCode, familyCode)
         )
       );
       if (existing && existing.createdByUserId !== userId) {
@@ -5302,12 +5823,12 @@ var moneyDraftService = {
 
 // apps/modules/glow-money/tv-event.service.ts
 init_accounting_db();
-import { and as and11, asc as asc4, desc as desc5, eq as eq13, gt as gt3, lt, sql as sql13 } from "drizzle-orm";
-import { ulid as ulid8 } from "ulid";
+import { and as and12, asc as asc4, desc as desc6, eq as eq14, gt as gt3, lt, sql as sql13 } from "drizzle-orm";
+import { ulid as ulid9 } from "ulid";
 var DEFAULT_TTL_SECONDS = 60;
 var tvEventService = {
   async emit(params) {
-    const id = `tve_${ulid8()}`;
+    const id = `tve_${ulid9()}`;
     const ttl = params.ttlSeconds ?? DEFAULT_TTL_SECONDS;
     const expiresAt = new Date(Date.now() + ttl * 1e3);
     await accountingDb.insert(accountingTvEvents).values({
@@ -5333,11 +5854,11 @@ var tvEventService = {
     const cleanAfter = afterId?.trim() || "";
     if (!cleanAfter) {
       const [latest] = await accountingDb.select({ id: accountingTvEvents.id }).from(accountingTvEvents).where(
-        and11(
-          eq13(accountingTvEvents.familyCode, familyCode),
+        and12(
+          eq14(accountingTvEvents.familyCode, familyCode),
           gt3(accountingTvEvents.expiresAt, sql13`NOW()`)
         )
-      ).orderBy(desc5(accountingTvEvents.id)).limit(1);
+      ).orderBy(desc6(accountingTvEvents.id)).limit(1);
       return {
         latest_id: latest?.id ?? "",
         events: []
@@ -5349,8 +5870,8 @@ var tvEventService = {
       payload: accountingTvEvents.payload,
       created_on: accountingTvEvents.createdOn
     }).from(accountingTvEvents).where(
-      and11(
-        eq13(accountingTvEvents.familyCode, familyCode),
+      and12(
+        eq14(accountingTvEvents.familyCode, familyCode),
         gt3(accountingTvEvents.id, cleanAfter),
         gt3(accountingTvEvents.expiresAt, sql13`NOW()`)
       )
@@ -5372,16 +5893,16 @@ var tvEventService = {
 init_builder();
 init_accounting_db();
 init_auth_service();
-import { and as and12, asc as asc5, eq as eq14, inArray as inArray5 } from "drizzle-orm";
-import { ulid as ulid9 } from "ulid";
+import { and as and13, asc as asc5, eq as eq15, inArray as inArray6 } from "drizzle-orm";
+import { ulid as ulid10 } from "ulid";
 var userService = {
   async listUsersWithResponsibilities(familyCode = "FAM_RAYHAN", year, month) {
     const activeCycle = resolveActivePaydayCycle();
     const targetYear = year ?? activeCycle.year;
     const targetMonth = month ?? activeCycle.month;
     const [memberRows, allCoas] = await Promise.all([
-      accountingDb.select().from(users).where(and12(eq14(users.familyCode, familyCode), eq14(users.isActive, true))).orderBy(asc5(users.createdOn)),
-      accountingDb.select().from(accountingCoas).where(and12(eq14(accountingCoas.familyCode, familyCode), eq14(accountingCoas.isActive, true))).orderBy(asc5(accountingCoas.sortOrder), asc5(accountingCoas.code))
+      accountingDb.select().from(users).where(and13(eq15(users.familyCode, familyCode), eq15(users.isActive, true))).orderBy(asc5(users.createdOn)),
+      accountingDb.select().from(accountingCoas).where(and13(eq15(accountingCoas.familyCode, familyCode), eq15(accountingCoas.isActive, true))).orderBy(asc5(accountingCoas.sortOrder), asc5(accountingCoas.code))
     ]);
     const members = await Promise.all(
       memberRows.map(async (u) => {
@@ -5439,12 +5960,12 @@ var userService = {
   },
   async createUser(input) {
     const normalizedEmail = input.email.trim().toLowerCase();
-    const [existing] = await accountingDb.select({ id: users.id }).from(users).where(eq14(users.email, normalizedEmail));
+    const [existing] = await accountingDb.select({ id: users.id }).from(users).where(eq15(users.email, normalizedEmail));
     if (existing) {
       throw new ConflictError("Email sudah terdaftar");
     }
     const passwordHash = await hashPassword(input.password);
-    const id = `usr_${ulid9()}`;
+    const id = `usr_${ulid10()}`;
     const [created] = await accountingDb.insert(users).values({
       id,
       email: normalizedEmail,
@@ -5466,7 +5987,7 @@ var userService = {
     return created;
   },
   async updateUser(id, patch) {
-    const [target] = await accountingDb.select().from(users).where(eq14(users.id, id));
+    const [target] = await accountingDb.select().from(users).where(eq15(users.id, id));
     if (!target) {
       throw new NotFoundError("User not found");
     }
@@ -5480,7 +6001,7 @@ var userService = {
       ...patch.tv_pin !== void 0 ? { tvPin: patch.tv_pin?.trim() || null } : {},
       ...patch.is_active !== void 0 ? { isActive: patch.is_active } : {},
       modifiedOn: /* @__PURE__ */ new Date()
-    }).where(eq14(users.id, id)).returning({
+    }).where(eq15(users.id, id)).returning({
       id: users.id,
       email: users.email,
       name: users.name,
@@ -5491,28 +6012,28 @@ var userService = {
     return updated;
   },
   async deleteUser(id) {
-    const [target] = await accountingDb.select().from(users).where(eq14(users.id, id));
+    const [target] = await accountingDb.select().from(users).where(eq15(users.id, id));
     if (!target) {
       throw new NotFoundError("User not found");
     }
     await accountingDb.transaction(async (tx) => {
-      await tx.update(accountingCoas).set({ fundHolderUserId: null, modifiedOn: /* @__PURE__ */ new Date() }).where(eq14(accountingCoas.fundHolderUserId, id));
-      await tx.update(users).set({ isActive: false, modifiedOn: /* @__PURE__ */ new Date() }).where(eq14(users.id, id));
+      await tx.update(accountingCoas).set({ fundHolderUserId: null, modifiedOn: /* @__PURE__ */ new Date() }).where(eq15(accountingCoas.fundHolderUserId, id));
+      await tx.update(users).set({ isActive: false, modifiedOn: /* @__PURE__ */ new Date() }).where(eq15(users.id, id));
     });
     return { id, is_active: false };
   },
   async assignCoasToUser(userId, coaIds) {
-    const [target] = await accountingDb.select().from(users).where(eq14(users.id, userId));
+    const [target] = await accountingDb.select().from(users).where(eq15(users.id, userId));
     if (!target || !target.isActive) {
       throw new NotFoundError("User not found");
     }
     await accountingDb.transaction(async (tx) => {
-      await tx.update(accountingCoas).set({ fundHolderUserId: null, modifiedOn: /* @__PURE__ */ new Date() }).where(eq14(accountingCoas.fundHolderUserId, userId));
+      await tx.update(accountingCoas).set({ fundHolderUserId: null, modifiedOn: /* @__PURE__ */ new Date() }).where(eq15(accountingCoas.fundHolderUserId, userId));
       if (coaIds.length > 0) {
         await tx.update(accountingCoas).set({ fundHolderUserId: userId, modifiedOn: /* @__PURE__ */ new Date() }).where(
-          and12(
-            eq14(accountingCoas.familyCode, target.familyCode),
-            inArray5(accountingCoas.id, coaIds)
+          and13(
+            eq15(accountingCoas.familyCode, target.familyCode),
+            inArray6(accountingCoas.id, coaIds)
           )
         );
       }
@@ -5547,7 +6068,7 @@ async function resolveHolderByName(holderName, familyCode) {
   if (q === "keluarga" || q === "bersama" || q === "none" || q === "null") {
     return { ok: true, userId: null, label: "Keluarga" };
   }
-  const members = await accountingDb.select({ id: users.id, name: users.name, label: users.memberLabel }).from(users).where(and13(eq15(users.familyCode, familyCode), eq15(users.isActive, true)));
+  const members = await accountingDb.select({ id: users.id, name: users.name, label: users.memberLabel }).from(users).where(and14(eq16(users.familyCode, familyCode), eq16(users.isActive, true)));
   const match = members.find(
     (m) => m.name.toLowerCase().includes(q) || m.label.toLowerCase().includes(q)
   );
@@ -5571,9 +6092,9 @@ async function matchCoaByNameOrId(nameQuery, idFallback, allowedTypes) {
     type: accountingCoas.type,
     parentId: accountingCoas.parentId
   }).from(accountingCoas).where(
-    and13(
-      eq15(accountingCoas.familyCode, "FAM_RAYHAN"),
-      eq15(accountingCoas.isActive, true)
+    and14(
+      eq16(accountingCoas.familyCode, "FAM_RAYHAN"),
+      eq16(accountingCoas.isActive, true)
     )
   );
   const pool2 = allowedTypes ? rows.filter((r) => allowedTypes.includes(r.type)) : rows;
@@ -5846,7 +6367,7 @@ function createMoneyAgentTools(ctx) {
         let remainingAfterPay = null;
         let enrichedNote = input.note?.trim() || "";
         if (input.kind === "EXPENSE" && targetCoa) {
-          const [coaRow] = await accountingDb.select({ budgetSchedule: accountingCoas.budgetSchedule }).from(accountingCoas).where(eq15(accountingCoas.id, targetCoa.id));
+          const [coaRow] = await accountingDb.select({ budgetSchedule: accountingCoas.budgetSchedule }).from(accountingCoas).where(eq16(accountingCoas.id, targetCoa.id));
           const perOcc = coaRow?.budgetSchedule?.per_occurrence_amount ?? 0;
           if (perOcc > 0 && input.amount < perOcc) {
             const saved = perOcc - input.amount;
@@ -5912,7 +6433,7 @@ function createMoneyAgentTools(ctx) {
         }
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: input.kind,
             kind_label: KIND_LABELS[input.kind],
@@ -5971,7 +6492,7 @@ function createMoneyAgentTools(ctx) {
         const combinedNote = [galiLabel, input.note?.trim()].filter(Boolean).join(" \xB7 ");
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "CREATE_ARREARS",
             kind_label: KIND_LABELS.CREATE_ARREARS,
@@ -6017,7 +6538,7 @@ function createMoneyAgentTools(ctx) {
         }
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "CREATE_BILL",
             kind_label: KIND_LABELS.CREATE_BILL,
@@ -6062,7 +6583,7 @@ function createMoneyAgentTools(ctx) {
         const schedSummary = [freqText, daysText, perOccText].filter(Boolean).join(" \xB7 ");
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "SET_BUDGET_SCHEDULE",
             kind_label: KIND_LABELS.SET_BUDGET_SCHEDULE,
@@ -6153,7 +6674,7 @@ function createMoneyAgentTools(ctx) {
         const perMonth = Math.ceil(input.total_amount / input.tenor);
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "CREATE_INSTALLMENT",
             kind_label: KIND_LABELS.CREATE_INSTALLMENT,
@@ -6219,7 +6740,7 @@ function createMoneyAgentTools(ctx) {
         const nextAmt = input.new_amount ?? target.amount;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "UPDATE_BILL",
             kind_label: KIND_LABELS.UPDATE_BILL,
@@ -6278,7 +6799,7 @@ function createMoneyAgentTools(ctx) {
         const target = matches[0];
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "DELETE_BILL",
             kind_label: KIND_LABELS.DELETE_BILL,
@@ -6330,7 +6851,7 @@ function createMoneyAgentTools(ctx) {
         if (!holderMatch.ok) return holderMatch;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "CREATE_CATEGORY",
             kind_label: KIND_LABELS.CREATE_CATEGORY,
@@ -6390,7 +6911,7 @@ function createMoneyAgentTools(ctx) {
         const amt = input.new_monthly_budget ?? 0;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "UPDATE_CATEGORY",
             kind_label: KIND_LABELS.UPDATE_CATEGORY,
@@ -6432,7 +6953,7 @@ function createMoneyAgentTools(ctx) {
         if (!cMatch.ok) return cMatch;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "DELETE_CATEGORY",
             kind_label: KIND_LABELS.DELETE_CATEGORY,
@@ -6474,7 +6995,7 @@ function createMoneyAgentTools(ctx) {
         if (!accMatch.ok) return accMatch;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "BORROW_SAVINGS",
             kind_label: KIND_LABELS.BORROW_SAVINGS,
@@ -6515,7 +7036,7 @@ function createMoneyAgentTools(ctx) {
         if (!accMatch.ok) return accMatch;
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "CC_ROLLOVER",
             kind_label: KIND_LABELS.CC_ROLLOVER,
@@ -6550,7 +7071,7 @@ function createMoneyAgentTools(ctx) {
       execute: async (input) => {
         const savedDraft = await moneyDraftService.createDraft(
           {
-            draft_id: `drf_${ulid10()}`,
+            draft_id: `drf_${ulid11()}`,
             status: "DRAFT",
             kind: "UPSERT_SALARY_SCHEDULE",
             kind_label: KIND_LABELS.UPSERT_SALARY_SCHEDULE,
@@ -6714,6 +7235,82 @@ function createMoneyAgentTools(ctx) {
         });
         return { ok: true, pesan: "TV diminta menyegarkan data terbaru." };
       }
+    }),
+    createIncomePlanTool: tool({
+      description: "Catat rencana / target pemasukan di siklus berjalan atau berulang tiap bulan (mis. bonus, tunjangan, bansos, gaji).",
+      inputSchema: z6.object({
+        title: z6.string().min(2).max(160),
+        planned_amount: z6.number().positive(),
+        income_source_name: z6.string().optional(),
+        wallet_name: z6.string().optional(),
+        is_recurring: z6.boolean().optional(),
+        period_key: z6.string().optional()
+      }),
+      execute: async (input) => {
+        const active = resolveActivePaydayCycle();
+        const periodKey = input.period_key?.trim() || active.cycle_key;
+        const coas = await accountingDb.select().from(accountingCoas).where(eq16(accountingCoas.isActive, true));
+        const incMatch = coas.find(
+          (c) => c.type === "INCOME" && input.income_source_name && c.name.toLowerCase().includes(input.income_source_name.toLowerCase())
+        ) ?? coas.find((c) => c.type === "INCOME");
+        const walletMatch = coas.find(
+          (c) => c.type === "ASSET" && input.wallet_name && c.name.toLowerCase().includes(input.wallet_name.toLowerCase())
+        ) ?? coas.find((c) => c.type === "ASSET");
+        if (!incMatch) return { ok: false, pesan: "Sumber pemasukan (COA INCOME) tidak ditemukan." };
+        const res = await incomeService.upsertIncomePlan({
+          familyCode,
+          period_key: periodKey,
+          coa_id: incMatch.id,
+          title: input.title,
+          planned_amount: input.planned_amount,
+          holder_user_id: userId,
+          target_wallet_coa_id: walletMatch?.id ?? null,
+          is_recurring: Boolean(input.is_recurring)
+        });
+        return {
+          ok: true,
+          plan_id: res.id,
+          pesan: `Rencana pemasukan "${input.title}" sebesar Rp ${Math.round(input.planned_amount).toLocaleString("id-ID")} untuk siklus ${periodKey} berhasil dicatat${input.is_recurring ? " (berulang tiap siklus)" : ""}.`
+        };
+      }
+    }),
+    confirmIncomePlanTool: tool({
+      description: "Konfirmasi bahwa rencana pemasukan (gaji, bonus, dll) sudah benar-benar masuk ke rekening/wallet.",
+      inputSchema: z6.object({
+        query: z6.string().min(2).max(120),
+        amount: z6.number().positive().optional(),
+        wallet_name: z6.string().optional()
+      }),
+      execute: async (input) => {
+        const control = await incomeService.getIncomeControl({
+          familyCode,
+          scope: "family",
+          userId
+        });
+        const match = control.plans.find(
+          (p) => p.status !== "RECEIVED" && (p.title.toLowerCase().includes(input.query.toLowerCase()) || p.coa_name.toLowerCase().includes(input.query.toLowerCase()))
+        );
+        if (!match) {
+          return {
+            ok: false,
+            pesan: `Tidak ada rencana pemasukan belum cair yang cocok dengan "${input.query}".`
+          };
+        }
+        const coas = await accountingDb.select().from(accountingCoas).where(eq16(accountingCoas.isActive, true));
+        const walletMatch = input.wallet_name ? coas.find(
+          (c) => c.type === "ASSET" && c.name.toLowerCase().includes(input.wallet_name.toLowerCase())
+        ) : void 0;
+        const res = await incomeService.confirmIncomeReceived({
+          familyCode,
+          planId: match.id,
+          amount: input.amount,
+          walletCoaId: walletMatch?.id ?? match.target_wallet_coa_id ?? void 0
+        });
+        return {
+          ok: true,
+          pesan: `Pemasukan "${match.title}" dikonfirmasi masuk (Rp ${res.received_amount.toLocaleString("id-ID")}).`
+        };
+      }
     })
   };
 }
@@ -6739,7 +7336,8 @@ var MONEY_AGENT_SYSTEM_PROMPT = [
   "14) Pemasukan di luar gaji seperti 'hemat promo / diskon / cashback' langsung dicatat dengan createTransactionDraft(kind='INCOME', category_name='promo'); sedangkan 'bansos pemerintah / subsidi / bonus / hadiah' dicatat dengan createTransactionDraft(kind='INCOME', category_name='bansos'). Server otomatis memetakan ke akun yang benar.",
   "15) Siklus anggaran berjalan tgl 28 s.d. 27 bulan berikutnya (mis. 'periode 28 desember 2026' = period_key '2026-12'). Jika tanggal transaksi sebelum 28 Des tapi pengguna menyebut 'untuk periode 28 desember', tetap isi transaction_date asli DAN set period_key='2026-12'. Jika ada beberapa transaksi dalam 1 pesan, panggil createTransactionDraft untuk masing-masing transaksi. Jika 1 transaksi patungan 2 rekening (mis. '10.000 + ditambahin uang istri 20.000'), pecah jadi 2 draf terpisah (10.000 rekening Suami/Bank Payroll + 20.000 Dompet Istri). Jika ada tahun typo (mis. 2025 di tengah rangkaian 2026), gunakan tahun konsisten 2026 dan sebutkan di balasan.",
   "16) Untuk mencatat 'hutang <barang> ke istri dari budget <pos>' (mis. '25.000 hutang tas slempang ke istri dari budget jajan ean di periode anggaran 28 desember 2026'), panggil createArrearsDraft dengan title='<barang> (ke Istri)', gali_lobang_category_name='<pos>', period_key siklus yang diminta (mis. '2026-12').",
-  "17) Untuk perintah pindah dana seperti 'pindahkan 300.000 ke kantong suami' / 'pindah dana ke dompet suami', panggil createTransactionDraft dengan kind='TRANSFER', account_name='Bank Payroll (Suami)' (atau sumber yang disebut), dan category_name='kantong suami' (atau nama wallet tujuan)."
+  "17) Untuk perintah pindah dana seperti 'pindahkan 300.000 ke kantong suami' / 'pindah dana ke dompet suami', panggil createTransactionDraft dengan kind='TRANSFER', account_name='Bank Payroll (Suami)' (atau sumber yang disebut), dan category_name='kantong suami' (atau nama wallet tujuan).",
+  "18) Untuk perintah mencatat rencana/target pemasukan (mis. 'catat rencana bonus 500rb', 'buat pemasukan rutin tunjangan 300rb'), panggil createIncomePlanTool. Untuk konfirmasi pemasukan/gaji sudah cair/masuk ('konfirmasi gaji sudah masuk', 'bonus 500rb sudah cair'), panggil confirmIncomePlanTool."
 ].join(" ");
 var openai = createOpenAI({
   apiKey: AI_CONFIG.apiKey,
@@ -6747,7 +7345,7 @@ var openai = createOpenAI({
 });
 var moneyAgentService = {
   async getChatHistory(familyCode = "FAM_RAYHAN", limit = 60) {
-    const rows = await accountingDb.select().from(accountingChatMessages).where(eq16(accountingChatMessages.familyCode, familyCode)).orderBy(desc6(accountingChatMessages.createdOn)).limit(limit);
+    const rows = await accountingDb.select().from(accountingChatMessages).where(eq17(accountingChatMessages.familyCode, familyCode)).orderBy(desc7(accountingChatMessages.createdOn)).limit(limit);
     return rows.reverse().map((r) => ({
       id: r.id,
       role: r.role,
@@ -6767,7 +7365,7 @@ var moneyAgentService = {
     const lastUserText = typeof lastUserMsg?.content === "string" ? lastUserMsg.content.trim() : "";
     if (lastUserText) {
       await accountingDb.insert(accountingChatMessages).values({
-        id: `chm_${ulid11()}`,
+        id: `chm_${ulid12()}`,
         familyCode,
         userId: ctx?.user_id ?? null,
         role: "user",
@@ -6796,7 +7394,7 @@ var moneyAgentService = {
         const savedText = (text3 || "").trim() || (draftIds.length > 0 ? "Draf siap disimpan." : "");
         if (savedText || draftIds.length > 0) {
           await accountingDb.insert(accountingChatMessages).values({
-            id: `chm_${ulid11()}`,
+            id: `chm_${ulid12()}`,
             familyCode,
             userId: ctx?.user_id ?? null,
             role: "assistant",
@@ -6823,8 +7421,8 @@ var moneyAgentService = {
 // apps/modules/glow-money/actor-claim.service.ts
 init_builder();
 init_accounting_db();
-import { and as and14, desc as desc7, eq as eq17, inArray as inArray6 } from "drizzle-orm";
-import { ulid as ulid12 } from "ulid";
+import { and as and15, desc as desc8, eq as eq18, inArray as inArray7 } from "drizzle-orm";
+import { ulid as ulid13 } from "ulid";
 function computeClaimSummary(claims) {
   const active = claims.filter((c) => c.status !== "SETTLED");
   let istriOwesFamily = 0;
@@ -6853,11 +7451,11 @@ var actorClaimService = {
     const familyCode = params.familyCode ?? "FAM_RAYHAN";
     const periodKey = params.periodKey ?? resolveActivePaydayCycle().cycle_key;
     const rows = await accountingDb.select().from(accountingActorClaims).where(
-      and14(
-        eq17(accountingActorClaims.familyCode, familyCode),
-        eq17(accountingActorClaims.periodKey, periodKey)
+      and15(
+        eq18(accountingActorClaims.familyCode, familyCode),
+        eq18(accountingActorClaims.periodKey, periodKey)
       )
-    ).orderBy(desc7(accountingActorClaims.createdOn));
+    ).orderBy(desc8(accountingActorClaims.createdOn));
     const mapped = rows.map((r) => ({
       id: r.id,
       period_key: r.periodKey,
@@ -6887,7 +7485,7 @@ var actorClaimService = {
     if (params.amount <= 0) {
       throw new BadRequestError("Nominal klaim harus lebih dari 0.");
     }
-    const id = `clm_${ulid12()}`;
+    const id = `clm_${ulid13()}`;
     const periodKey = params.periodKey ?? resolveActivePaydayCycle().cycle_key;
     await accountingDb.insert(accountingActorClaims).values({
       id,
@@ -6910,9 +7508,9 @@ var actorClaimService = {
   },
   async updateClaimStatus(params) {
     const [existing] = await accountingDb.select().from(accountingActorClaims).where(
-      and14(
-        eq17(accountingActorClaims.id, params.id),
-        eq17(accountingActorClaims.familyCode, params.familyCode)
+      and15(
+        eq18(accountingActorClaims.id, params.id),
+        eq18(accountingActorClaims.familyCode, params.familyCode)
       )
     );
     if (!existing) {
@@ -6922,7 +7520,7 @@ var actorClaimService = {
       status: params.status,
       note: params.note ?? existing.note,
       settledOn: params.status === "SETTLED" ? /* @__PURE__ */ new Date() : existing.settledOn
-    }).where(eq17(accountingActorClaims.id, params.id));
+    }).where(eq18(accountingActorClaims.id, params.id));
     await tvEventService.emitSafe({
       familyCode: params.familyCode,
       eventType: "DATA_UPDATED",
@@ -6939,9 +7537,9 @@ var actorClaimService = {
       settledOn: /* @__PURE__ */ new Date(),
       note: params.note?.trim() || "Diselesaikan via Net-Off lintas aktor"
     }).where(
-      and14(
-        eq17(accountingActorClaims.familyCode, params.familyCode),
-        inArray6(accountingActorClaims.id, params.claimIds)
+      and15(
+        eq18(accountingActorClaims.familyCode, params.familyCode),
+        inArray7(accountingActorClaims.id, params.claimIds)
       )
     );
     return { settled_count: params.claimIds.length };
@@ -6951,12 +7549,12 @@ var actorClaimService = {
 // apps/modules/glow-money/batch-transfer.service.ts
 init_builder();
 init_accounting_db();
-import { and as and15, desc as desc8, eq as eq19 } from "drizzle-orm";
-import { ulid as ulid13 } from "ulid";
+import { and as and16, desc as desc9, eq as eq20 } from "drizzle-orm";
+import { ulid as ulid14 } from "ulid";
 
 // apps/modules/glow-money/tv.service.ts
 init_accounting_db();
-import { eq as eq18 } from "drizzle-orm";
+import { eq as eq19 } from "drizzle-orm";
 var MONTH_SHORT_ID2 = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 function shiftPeriod(year, month, deltaMonths) {
   const total = year * 12 + (month - 1) + deltaMonths;
@@ -6977,16 +7575,16 @@ var tvService = {
     const fromKey = shiftPeriod(dash.period.year, dash.period.month, -2);
     const toKey = shiftPeriod(dash.period.year, dash.period.month, 3);
     const [debtGroup, billsGroup, coaMetaRows, salaryTimeline, adjRows] = await Promise.all([
-      accountingDb.select().from(accountingGroups).where(eq18(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT)).then((r) => r[0]),
-      accountingDb.select().from(accountingGroups).where(eq18(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS)).then((r) => r[0]),
+      accountingDb.select().from(accountingGroups).where(eq19(accountingGroups.id, ACCOUNTING_GROUP_IDS.INTERNAL_DEBT)).then((r) => r[0]),
+      accountingDb.select().from(accountingGroups).where(eq19(accountingGroups.id, ACCOUNTING_GROUP_IDS.EXPENSE_BILLS)).then((r) => r[0]),
       accountingDb.select({
         id: accountingCoas.id,
         isSpendableCash: accountingCoas.isSpendableCash,
         fundHolderUserId: accountingCoas.fundHolderUserId,
         isFamilyBudget: accountingCoas.isFamilyBudget
-      }).from(accountingCoas).where(eq18(accountingCoas.isActive, true)),
+      }).from(accountingCoas).where(eq19(accountingCoas.isActive, true)),
       salaryService.getTimeline(fromKey, toKey).catch(() => ({ timeline: [] })),
-      accountingDb.select().from(accountingBudgetAdjustments).where(eq18(accountingBudgetAdjustments.familyCode, params.familyCode))
+      accountingDb.select().from(accountingBudgetAdjustments).where(eq19(accountingBudgetAdjustments.familyCode, params.familyCode))
     ]);
     const spendableMap = new Map(coaMetaRows.map((r) => [r.id, r.isSpendableCash]));
     const coaOwnerMap = new Map(
@@ -7521,13 +8119,13 @@ var batchTransferService = {
         month: cycle.month
       }),
       accountingDb.select().from(accountingTransferBatches).where(
-        and15(
-          eq19(accountingTransferBatches.familyCode, familyCode),
-          eq19(accountingTransferBatches.periodKey, periodKey)
+        and16(
+          eq20(accountingTransferBatches.familyCode, familyCode),
+          eq20(accountingTransferBatches.periodKey, periodKey)
         )
-      ).orderBy(desc8(accountingTransferBatches.createdOn)),
-      accountingDb.select().from(users).where(and15(eq19(users.familyCode, familyCode), eq19(users.isActive, true))),
-      accountingDb.select().from(accountingCoas).where(eq19(accountingCoas.isActive, true))
+      ).orderBy(desc9(accountingTransferBatches.createdOn)),
+      accountingDb.select().from(users).where(and16(eq20(users.familyCode, familyCode), eq20(users.isActive, true))),
+      accountingDb.select().from(accountingCoas).where(eq20(accountingCoas.isActive, true))
     ]);
     const wifeUser = familyUsers.find((u) => u.memberLabel.toLowerCase() === "istri") ?? null;
     const husbandUser = familyUsers.find((u) => u.memberLabel.toLowerCase() === "suami") ?? null;
@@ -7624,7 +8222,7 @@ var batchTransferService = {
     const cycle = resolveActivePaydayCycle();
     const periodKey = params.periodKey ?? cycle.cycle_key;
     const txDate = params.transactionDate ?? (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-    const batchId = `trb_${ulid13()}`;
+    const batchId = `trb_${ulid14()}`;
     const summaryNote = params.note?.trim() || `Batch transfer ${params.items.length} pos (${params.items.map((i) => i.name).slice(0, 3).join(", ")}${params.items.length > 3 ? ", ..." : ""})`;
     const result = await accountingDb.transaction(async (tx) => {
       const journalId = await insertBalancedJournal(tx, {
@@ -7669,11 +8267,11 @@ var batchTransferService = {
 // apps/modules/glow-money/custom-reminder.service.ts
 init_builder();
 init_accounting_db();
-import { and as and16, asc as asc6, eq as eq20 } from "drizzle-orm";
-import { ulid as ulid14 } from "ulid";
+import { and as and17, asc as asc6, eq as eq21 } from "drizzle-orm";
+import { ulid as ulid15 } from "ulid";
 var customReminderService = {
   async list(familyCode = "FAM_RAYHAN") {
-    const rows = await accountingDb.select().from(moneyCustomReminders).where(eq20(moneyCustomReminders.familyCode, familyCode)).orderBy(asc6(moneyCustomReminders.remindAt));
+    const rows = await accountingDb.select().from(moneyCustomReminders).where(eq21(moneyCustomReminders.familyCode, familyCode)).orderBy(asc6(moneyCustomReminders.remindAt));
     return rows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -7688,7 +8286,7 @@ var customReminderService = {
     if (!params.title?.trim()) throw new BadRequestError("Judul pengingat wajib diisi.");
     const dt = new Date(params.remindAt);
     if (Number.isNaN(dt.getTime())) throw new BadRequestError("Tanggal & jam tidak valid.");
-    const id = `rmd_${ulid14()}`;
+    const id = `rmd_${ulid15()}`;
     await accountingDb.insert(moneyCustomReminders).values({
       id,
       familyCode: params.familyCode,
@@ -7703,9 +8301,9 @@ var customReminderService = {
   },
   async update(id, familyCode, patch) {
     const [existing] = await accountingDb.select().from(moneyCustomReminders).where(
-      and16(
-        eq20(moneyCustomReminders.id, id),
-        eq20(moneyCustomReminders.familyCode, familyCode)
+      and17(
+        eq21(moneyCustomReminders.id, id),
+        eq21(moneyCustomReminders.familyCode, familyCode)
       )
     );
     if (!existing) throw new NotFoundError("Pengingat tidak ditemukan.");
@@ -7714,14 +8312,14 @@ var customReminderService = {
       ...patch.title !== void 0 ? { title: patch.title.trim() } : {},
       ...patch.remind_at !== void 0 ? { remindAt: new Date(patch.remind_at) } : {},
       ...patch.enable_alarm !== void 0 ? { enableAlarm: patch.enable_alarm } : {}
-    }).where(eq20(moneyCustomReminders.id, id));
+    }).where(eq21(moneyCustomReminders.id, id));
     return { id, updated: true };
   },
   async remove(id, familyCode) {
     await accountingDb.delete(moneyCustomReminders).where(
-      and16(
-        eq20(moneyCustomReminders.id, id),
-        eq20(moneyCustomReminders.familyCode, familyCode)
+      and17(
+        eq21(moneyCustomReminders.id, id),
+        eq21(moneyCustomReminders.familyCode, familyCode)
       )
     );
     return { id, deleted: true };
@@ -7731,17 +8329,17 @@ var customReminderService = {
 // apps/modules/glow-money/shopping-plan.service.ts
 init_builder();
 init_accounting_db();
-import { and as and17, desc as desc9, eq as eq21 } from "drizzle-orm";
-import { ulid as ulid15 } from "ulid";
+import { and as and18, desc as desc10, eq as eq22 } from "drizzle-orm";
+import { ulid as ulid16 } from "ulid";
 var shoppingPlanService = {
   async listPlans(familyCode = "FAM_RAYHAN", periodKey) {
     const pk = periodKey || resolveActivePaydayCycle().cycle_key;
     const rows = await accountingDb.select().from(moneyWeeklyShoppingPlans).where(
-      and17(
-        eq21(moneyWeeklyShoppingPlans.familyCode, familyCode),
-        eq21(moneyWeeklyShoppingPlans.periodKey, pk)
+      and18(
+        eq22(moneyWeeklyShoppingPlans.familyCode, familyCode),
+        eq22(moneyWeeklyShoppingPlans.periodKey, pk)
       )
-    ).orderBy(desc9(moneyWeeklyShoppingPlans.createdOn));
+    ).orderBy(desc10(moneyWeeklyShoppingPlans.createdOn));
     return rows.map((r) => ({
       id: r.id,
       period_key: r.periodKey,
@@ -7755,7 +8353,7 @@ var shoppingPlanService = {
   },
   async createPlan(params) {
     if (!params.title?.trim()) throw new BadRequestError("Judul rencana belanja wajib diisi.");
-    const id = `shp_${ulid15()}`;
+    const id = `shp_${ulid16()}`;
     const pk = params.periodKey || resolveActivePaydayCycle().cycle_key;
     await accountingDb.insert(moneyWeeklyShoppingPlans).values({
       id,
@@ -7771,9 +8369,9 @@ var shoppingPlanService = {
   },
   async updatePlan(id, familyCode, patch) {
     const [existing] = await accountingDb.select().from(moneyWeeklyShoppingPlans).where(
-      and17(
-        eq21(moneyWeeklyShoppingPlans.id, id),
-        eq21(moneyWeeklyShoppingPlans.familyCode, familyCode)
+      and18(
+        eq22(moneyWeeklyShoppingPlans.id, id),
+        eq22(moneyWeeklyShoppingPlans.familyCode, familyCode)
       )
     );
     if (!existing) throw new NotFoundError("Rencana belanja tidak ditemukan.");
@@ -7783,14 +8381,14 @@ var shoppingPlanService = {
       ...patch.items !== void 0 ? { itemsJson: patch.items } : {},
       ...patch.budget_mappings !== void 0 ? { budgetMappingsJson: patch.budget_mappings } : {},
       modifiedOn: /* @__PURE__ */ new Date()
-    }).where(eq21(moneyWeeklyShoppingPlans.id, id));
+    }).where(eq22(moneyWeeklyShoppingPlans.id, id));
     return { id, updated: true };
   },
   async deletePlan(id, familyCode) {
     await accountingDb.delete(moneyWeeklyShoppingPlans).where(
-      and17(
-        eq21(moneyWeeklyShoppingPlans.id, id),
-        eq21(moneyWeeklyShoppingPlans.familyCode, familyCode)
+      and18(
+        eq22(moneyWeeklyShoppingPlans.id, id),
+        eq22(moneyWeeklyShoppingPlans.familyCode, familyCode)
       )
     );
     return { id, deleted: true };
@@ -7800,13 +8398,13 @@ var shoppingPlanService = {
 // apps/modules/glow-money/wallet-and-tx.service.ts
 init_builder();
 init_accounting_db();
-import { and as and18, eq as eq22 } from "drizzle-orm";
-import { ulid as ulid16 } from "ulid";
+import { and as and19, eq as eq23 } from "drizzle-orm";
+import { ulid as ulid17 } from "ulid";
 var walletAndTxService = {
   async createWallet(params) {
     const cleanName = params.name?.trim();
     if (!cleanName) throw new BadRequestError("Nama dompet/wallet wajib diisi.");
-    const coaId = `coa_${ulid16().slice(-10).toLowerCase()}`;
+    const coaId = `coa_${ulid17().slice(-10).toLowerCase()}`;
     const code = `11${Math.floor(10 + Math.random() * 89)}`;
     await accountingDb.insert(accountingCoas).values({
       id: coaId,
@@ -7837,10 +8435,10 @@ var walletAndTxService = {
   },
   async updateWallet(params) {
     const [coa] = await accountingDb.select().from(accountingCoas).where(
-      and18(
-        eq22(accountingCoas.id, params.coaId),
-        eq22(accountingCoas.familyCode, params.familyCode),
-        eq22(accountingCoas.type, "ASSET")
+      and19(
+        eq23(accountingCoas.id, params.coaId),
+        eq23(accountingCoas.familyCode, params.familyCode),
+        eq23(accountingCoas.type, "ASSET")
       )
     );
     if (!coa) throw new NotFoundError("Dompet tidak ditemukan.");
@@ -7850,7 +8448,7 @@ var walletAndTxService = {
         fundHolderUserId: params.holderUserId,
         isFamilyBudget: params.holderUserId === null
       } : {}
-    }).where(eq22(accountingCoas.id, params.coaId));
+    }).where(eq23(accountingCoas.id, params.coaId));
     return { id: params.coaId, updated: true };
   },
   async depositWallet(params) {
@@ -7862,7 +8460,7 @@ var walletAndTxService = {
       const journalId = await insertBalancedJournal(tx, {
         journalDate: txDate,
         referenceType: "MANUAL_INCOME",
-        referenceId: `dep_${ulid16()}`,
+        referenceId: `dep_${ulid17()}`,
         periodKey,
         description: params.note?.trim() || "Depo saldo dompet",
         recordedBy: params.recordedBy ?? "Suami",
@@ -7888,7 +8486,7 @@ var walletAndTxService = {
       const journalId = await insertBalancedJournal(tx, {
         journalDate: txDate,
         referenceType: "MANUAL_TRANSFER",
-        referenceId: `trf_${ulid16()}`,
+        referenceId: `trf_${ulid17()}`,
         periodKey,
         description: params.note?.trim() || "Transfer antar dompet",
         recordedBy: params.recordedBy ?? "Suami",
@@ -7904,13 +8502,13 @@ var walletAndTxService = {
   },
   async updateTransaction(params) {
     const [journal] = await accountingDb.select().from(accountingLedgerJournals).where(
-      and18(
-        eq22(accountingLedgerJournals.id, params.journalId),
-        eq22(accountingLedgerJournals.familyCode, params.familyCode)
+      and19(
+        eq23(accountingLedgerJournals.id, params.journalId),
+        eq23(accountingLedgerJournals.familyCode, params.familyCode)
       )
     );
     if (!journal) throw new NotFoundError("Transaksi tidak ditemukan.");
-    const lines = await accountingDb.select().from(accountingLedgerMutations).where(eq22(accountingLedgerMutations.journalId, params.journalId));
+    const lines = await accountingDb.select().from(accountingLedgerMutations).where(eq23(accountingLedgerMutations.journalId, params.journalId));
     await accountingDb.transaction(async (tx) => {
       const nextDate = params.journalDate ?? journal.journalDate;
       await tx.update(accountingLedgerJournals).set({
@@ -7919,16 +8517,16 @@ var walletAndTxService = {
           journalDate: nextDate,
           periodKey: resolvePaydayCycleKeyFromDate(nextDate)
         } : {}
-      }).where(eq22(accountingLedgerJournals.id, params.journalId));
+      }).where(eq23(accountingLedgerJournals.id, params.journalId));
       const debitLine = lines.find((l) => Number(l.debit) > 0);
       const creditLine = lines.find((l) => Number(l.credit) > 0);
       if (params.targetCoaId && debitLine) {
-        await tx.update(accountingLedgerMutations).set({ coaId: params.targetCoaId }).where(eq22(accountingLedgerMutations.id, debitLine.id));
+        await tx.update(accountingLedgerMutations).set({ coaId: params.targetCoaId }).where(eq23(accountingLedgerMutations.id, debitLine.id));
       }
       if (params.amount !== void 0 && params.amount > 0 && debitLine && creditLine) {
         const amt = Math.round(params.amount);
-        await tx.update(accountingLedgerMutations).set({ debit: amt }).where(eq22(accountingLedgerMutations.id, debitLine.id));
-        await tx.update(accountingLedgerMutations).set({ credit: amt }).where(eq22(accountingLedgerMutations.id, creditLine.id));
+        await tx.update(accountingLedgerMutations).set({ debit: amt }).where(eq23(accountingLedgerMutations.id, debitLine.id));
+        await tx.update(accountingLedgerMutations).set({ credit: amt }).where(eq23(accountingLedgerMutations.id, creditLine.id));
       }
     });
     return { id: params.journalId, updated: true };
@@ -7938,29 +8536,29 @@ var walletAndTxService = {
 // apps/modules/glow-money/opening-balance.service.ts
 init_builder();
 init_accounting_db();
-import { and as and19, asc as asc7, eq as eq23, inArray as inArray8, ne as ne4 } from "drizzle-orm";
+import { and as and20, asc as asc7, eq as eq24, inArray as inArray9, ne as ne5 } from "drizzle-orm";
 var openingBalanceService = {
   async getPreview(cutoffDate = "2026-12-28") {
     const [coas, activeOpening, equityGroup] = await Promise.all([
       accountingDb.select().from(accountingCoas).where(
-        and19(
-          eq23(accountingCoas.isActive, true),
-          inArray8(accountingCoas.type, ["ASSET", "LIABILITY"]),
-          ne4(accountingCoas.id, ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS)
+        and20(
+          eq24(accountingCoas.isActive, true),
+          inArray9(accountingCoas.type, ["ASSET", "LIABILITY"]),
+          ne5(accountingCoas.id, ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS)
         )
       ).orderBy(asc7(accountingCoas.type), asc7(accountingCoas.code)),
       accountingDb.select().from(accountingLedgerJournals).where(
-        and19(
-          eq23(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
-          eq23(accountingLedgerJournals.isReversed, false)
+        and20(
+          eq24(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
+          eq24(accountingLedgerJournals.isReversed, false)
         )
       ),
-      accountingDb.select().from(accountingGroups).where(eq23(accountingGroups.id, ACCOUNTING_GROUP_IDS.FAMILY_EQUITY))
+      accountingDb.select().from(accountingGroups).where(eq24(accountingGroups.id, ACCOUNTING_GROUP_IDS.FAMILY_EQUITY))
     ]);
     const activeJournal = activeOpening[0] ?? null;
     let existingBalances = /* @__PURE__ */ new Map();
     if (activeJournal) {
-      const muts = await accountingDb.select().from(accountingLedgerMutations).where(eq23(accountingLedgerMutations.journalId, activeJournal.id));
+      const muts = await accountingDb.select().from(accountingLedgerMutations).where(eq24(accountingLedgerMutations.journalId, activeJournal.id));
       for (const m of muts) {
         existingBalances.set(m.coaId, m.debit > 0 ? m.debit : m.credit);
       }
@@ -7983,9 +8581,9 @@ var openingBalanceService = {
   async postOpeningBalance(input) {
     return accountingDb.transaction(async (tx) => {
       const [existingActive] = await tx.select().from(accountingLedgerJournals).where(
-        and19(
-          eq23(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
-          eq23(accountingLedgerJournals.isReversed, false)
+        and20(
+          eq24(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
+          eq24(accountingLedgerJournals.isReversed, false)
         )
       );
       if (existingActive && !input.repost) {
@@ -7994,7 +8592,7 @@ var openingBalanceService = {
         );
       }
       if (existingActive && input.repost) {
-        const oldMuts = await tx.select().from(accountingLedgerMutations).where(eq23(accountingLedgerMutations.journalId, existingActive.id));
+        const oldMuts = await tx.select().from(accountingLedgerMutations).where(eq24(accountingLedgerMutations.journalId, existingActive.id));
         await insertBalancedJournal(tx, {
           journalDate: input.cutoff_date,
           referenceType: "REVERSAL",
@@ -8011,7 +8609,7 @@ var openingBalanceService = {
             ownerUserId: m.ownerUserId
           }))
         });
-        await tx.update(accountingLedgerJournals).set({ isReversed: true }).where(eq23(accountingLedgerJournals.id, existingActive.id));
+        await tx.update(accountingLedgerJournals).set({ isReversed: true }).where(eq24(accountingLedgerJournals.id, existingActive.id));
       }
       const cutoffPeriod = toPeriodKey(input.cutoff_date);
       const allJournals = await tx.select({
@@ -8020,16 +8618,16 @@ var openingBalanceService = {
         referenceType: accountingLedgerJournals.referenceType,
         periodKey: accountingLedgerJournals.periodKey
       }).from(accountingLedgerJournals).where(
-        and19(
-          ne4(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
-          ne4(accountingLedgerJournals.referenceType, "REVERSAL")
+        and20(
+          ne5(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
+          ne5(accountingLedgerJournals.referenceType, "REVERSAL")
         )
       );
       for (const j of allJournals) {
         const isPre = j.referenceType === "AUTO_SALARY" ? j.periodKey < cutoffPeriod : j.journalDate < input.cutoff_date;
-        await tx.update(accountingLedgerJournals).set({ isPreCutoff: isPre }).where(eq23(accountingLedgerJournals.id, j.id));
+        await tx.update(accountingLedgerJournals).set({ isPreCutoff: isPre }).where(eq24(accountingLedgerJournals.id, j.id));
       }
-      const coas = await tx.select().from(accountingCoas).where(eq23(accountingCoas.isActive, true));
+      const coas = await tx.select().from(accountingCoas).where(eq24(accountingCoas.isActive, true));
       const coaMap = new Map(coas.map((c) => [c.id, c]));
       const mutations = [];
       let totalAssets = 0;
@@ -8079,12 +8677,12 @@ var openingBalanceService = {
         description: `Saldo Awal Cut-Off ${input.cutoff_date}`,
         mutations
       }) : null;
-      const [eqGrp] = await tx.select().from(accountingGroups).where(eq23(accountingGroups.id, ACCOUNTING_GROUP_IDS.FAMILY_EQUITY));
+      const [eqGrp] = await tx.select().from(accountingGroups).where(eq24(accountingGroups.id, ACCOUNTING_GROUP_IDS.FAMILY_EQUITY));
       if (eqGrp) {
         await tx.update(accountingGroups).set({
           meta: { ...eqGrp.meta, cutoff_date: input.cutoff_date },
           modifiedOn: /* @__PURE__ */ new Date()
-        }).where(eq23(accountingGroups.id, ACCOUNTING_GROUP_IDS.FAMILY_EQUITY));
+        }).where(eq24(accountingGroups.id, ACCOUNTING_GROUP_IDS.FAMILY_EQUITY));
       }
       return {
         journal_id: journalId,
@@ -8808,6 +9406,94 @@ var deleteCustomReminder = defineEndpoint({
     );
   }
 });
+var getIncomeControl = defineEndpoint({
+  run: ({ c }) => {
+    const session = c.get("session");
+    const yearQ = c.req.query("year");
+    const monthQ = c.req.query("month");
+    const scopeQ = c.req.query("scope") === "person" ? "person" : "family";
+    return incomeService.getIncomeControl({
+      familyCode: session?.family_code ?? "FAM_RAYHAN",
+      year: yearQ ? Number(yearQ) : void 0,
+      month: monthQ ? Number(monthQ) : void 0,
+      scope: scopeQ,
+      userId: session?.user_id
+    });
+  }
+});
+var createIncomeSource = defineEndpoint({
+  status: http_status_default.CREATED,
+  run: async ({ c }) => {
+    const session = c.get("session");
+    const body = await c.req.json().catch(() => ({}));
+    return incomeService.createIncomeSource({
+      familyCode: session?.family_code ?? "FAM_RAYHAN",
+      ...body
+    });
+  }
+});
+var updateIncomeSource = defineEndpoint({
+  run: async ({ c }) => {
+    const body = await c.req.json().catch(() => ({}));
+    return incomeService.updateIncomeSource(c.req.param("id") ?? "", body);
+  }
+});
+var upsertIncomePlan = defineEndpoint({
+  status: http_status_default.CREATED,
+  run: async ({ c }) => {
+    const session = c.get("session");
+    const body = await c.req.json().catch(() => ({}));
+    return incomeService.upsertIncomePlan({
+      ...body,
+      id: c.req.param("id") || body.id,
+      familyCode: session?.family_code ?? "FAM_RAYHAN"
+    });
+  }
+});
+var deleteIncomePlan = defineEndpoint({
+  run: ({ c }) => {
+    const session = c.get("session");
+    return incomeService.deleteIncomePlan(
+      c.req.param("id") ?? "",
+      session?.family_code ?? "FAM_RAYHAN"
+    );
+  }
+});
+var confirmIncomePlan = defineEndpoint({
+  run: async ({ c }) => {
+    const session = c.get("session");
+    const body = await c.req.json().catch(() => ({}));
+    return incomeService.confirmIncomeReceived({
+      familyCode: session?.family_code ?? "FAM_RAYHAN",
+      planId: c.req.param("id") ?? "",
+      amount: body.amount,
+      receivedDate: body.received_date,
+      walletCoaId: body.wallet_coa_id,
+      recordedBy: body.recorded_by ?? session?.member_label ?? "Suami"
+    });
+  }
+});
+var updateIncomeJournal = defineEndpoint({
+  run: async ({ c }) => {
+    const session = c.get("session");
+    const body = await c.req.json().catch(() => ({}));
+    return incomeService.updateIncomeJournal(
+      c.req.param("id") ?? "",
+      session?.family_code ?? "FAM_RAYHAN",
+      { ...body, recorded_by: session?.member_label ?? "Suami" }
+    );
+  }
+});
+var reverseIncomeJournal = defineEndpoint({
+  run: ({ c }) => {
+    const session = c.get("session");
+    return incomeService.reverseIncomeJournal(
+      c.req.param("id") ?? "",
+      session?.family_code ?? "FAM_RAYHAN",
+      session?.member_label ?? "Suami"
+    );
+  }
+});
 
 // apps/modules/glow-money/routes.ts
 var glowMoneyRoutes = defineModuleRoutes(
@@ -8883,6 +9569,15 @@ var glowMoneyRoutes = defineModuleRoutes(
     r.post("/money/reminders", createCustomReminder);
     r.patch("/money/reminders/:id", updateCustomReminder);
     r.delete("/money/reminders/:id", deleteCustomReminder);
+    r.get("/income/control", getIncomeControl);
+    r.post("/income/sources", createIncomeSource);
+    r.patch("/income/sources/:id", updateIncomeSource);
+    r.post("/income/plans", upsertIncomePlan);
+    r.patch("/income/plans/:id", upsertIncomePlan);
+    r.delete("/income/plans/:id", deleteIncomePlan);
+    r.post("/income/plans/:id/confirm", confirmIncomePlan);
+    r.patch("/income/journals/:id", updateIncomeJournal);
+    r.delete("/income/journals/:id", reverseIncomeJournal);
   },
   [requireAuthSession]
 );
@@ -10464,20 +11159,20 @@ var ItemContextQuerySchema = z12.object({
 
 // apps/modules/items/service.ts
 init_builder();
-import { and as and20, desc as desc10, eq as eq24, sql as sql14 } from "drizzle-orm";
+import { and as and21, desc as desc11, eq as eq25, sql as sql14 } from "drizzle-orm";
 var ItemsService = {
   list: async (filters = {}) => {
     const conditions = [];
     if (filters.status) {
-      conditions.push(eq24(items.status, filters.status));
+      conditions.push(eq25(items.status, filters.status));
     }
     if (filters.domainId) {
-      conditions.push(eq24(items.domainId, filters.domainId));
+      conditions.push(eq25(items.domainId, filters.domainId));
     }
     if (filters.type) {
-      conditions.push(eq24(items.type, filters.type));
+      conditions.push(eq25(items.type, filters.type));
     }
-    return db.select().from(items).where(conditions.length > 0 ? and20(...conditions) : void 0).orderBy(desc10(items.createdAt));
+    return db.select().from(items).where(conditions.length > 0 ? and21(...conditions) : void 0).orderBy(desc11(items.createdAt));
   },
   create: async (data) => {
     const [created] = await db.insert(items).values({
@@ -10494,7 +11189,7 @@ var ItemsService = {
     return created;
   },
   findOrFail: async (id) => {
-    const [item] = await db.select().from(items).where(eq24(items.id, id)).limit(1);
+    const [item] = await db.select().from(items).where(eq25(items.id, id)).limit(1);
     if (!item) {
       throw new NotFoundError(`Item ${id} not found`);
     }
@@ -10505,7 +11200,7 @@ var ItemsService = {
     const [updated] = await db.update(items).set({
       ...data,
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq24(items.id, id)).returning();
+    }).where(eq25(items.id, id)).returning();
     if (!updated) {
       throw new NotFoundError(`Item ${id} not found`);
     }
@@ -10513,8 +11208,8 @@ var ItemsService = {
   },
   remove: async (id) => {
     await ItemsService.findOrFail(id);
-    await db.delete(items).where(eq24(items.parentId, id));
-    await db.delete(items).where(eq24(items.id, id));
+    await db.delete(items).where(eq25(items.parentId, id));
+    await db.delete(items).where(eq25(items.id, id));
     return { id, deleted: true };
   },
   getContextTree: async (itemId, maxDepth = 5) => {

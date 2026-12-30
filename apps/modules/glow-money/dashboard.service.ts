@@ -11,6 +11,7 @@ import { categoryService } from "./category.service";
 import { creditCardService } from "./credit-card.service";
 import { computeFormulaMetrics, formulaService, resolveActivePaydayCycle, resolvePaydayCycle } from "./formula.service";
 import { formatPeriodKey } from "./ledger.helper";
+import { incomeService } from "./income.service";
 import { salaryService } from "./salary.service";
 
 export const dashboardService = {
@@ -34,8 +35,8 @@ export const dashboardService = {
         // 2. Hot Money (Credit Card) strictly separated
         const hotMoney = await creditCardService.getHotMoneySummary();
 
-        // 3. Load COAs (with recursive budget metadata), Family Members, Groups, All-time Asset/Debt balances, and Period Ledger
-        const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals, allowanceCycleRows, activeOpeningRows] =
+        // 3. Load COAs (with recursive budget metadata), Family Members, Groups, All-time Asset/Debt balances, Period Ledger, and Income Control Plans
+        const [coas, categoryBudgets, familyMembers, groups, balanceRows, periodRows, recentJournals, allowanceCycleRows, activeOpeningRows, incomeControl] =
             await Promise.all([
                 accountingDb
                     .select()
@@ -144,6 +145,13 @@ export const dashboardService = {
                         ),
                     )
                     .limit(1),
+                incomeService.getIncomeControl({
+                    familyCode,
+                    year: targetYear,
+                    month: targetMonth,
+                    scope,
+                    userId,
+                }),
             ]);
 
         const isPersonScope = scope === "person" && Boolean(userId);
@@ -268,18 +276,28 @@ export const dashboardService = {
             }
         }
 
-        // If PKWTT salary is PROJECTED (before 28th), track separately from actual posted income
-        const payrollHolder = coaMap.get(ACCOUNTING_COA_IDS.BANK_PAYROLL)?.fundHolderUserId;
-        const includeSalaryProjection = !isPersonScope || payrollHolder === userId;
+        // Aggregate all unreceived PROJECTED/PARTIAL relational income plans (salary + recurring + one-off)
         const actualIncome = periodPostedIncome + internalAllowanceIn;
-        const projectedFixedIncome =
-            includeSalaryProjection && salary.status === "PROJECTED" ? salary.amount : 0;
-        const totalIncome = actualIncome + projectedFixedIncome;
-        if (projectedFixedIncome > 0) {
-            const salaryCoaName =
-                coaMap.get(ACCOUNTING_COA_IDS.SALARY_PKWTT)?.name ?? "Gaji Tetap (PKWTT)";
-            incomeBreakdownMap.set(`${salaryCoaName} (Proyeksi)`, projectedFixedIncome);
+        const projectedPlans = (incomeControl?.plans ?? []).filter(
+            (p) => (p.status === "PROJECTED" || p.status === "PARTIAL") && p.remaining_amount > 0,
+        );
+        let projectedFixedIncome = projectedPlans.reduce((sum, p) => sum + p.remaining_amount, 0);
+        for (const p of projectedPlans) {
+            const label = `${p.title} (Proyeksi)`;
+            incomeBreakdownMap.set(label, (incomeBreakdownMap.get(label) ?? 0) + p.remaining_amount);
         }
+        // Fallback if no relational plan exists yet for legacy salary schedule
+        if (projectedPlans.length === 0 && salary.status === "PROJECTED" && salary.amount > 0) {
+            const payrollHolder = coaMap.get(ACCOUNTING_COA_IDS.BANK_PAYROLL)?.fundHolderUserId;
+            const includeSalaryProjection = !isPersonScope || payrollHolder === userId;
+            if (includeSalaryProjection) {
+                projectedFixedIncome = salary.amount;
+                const salaryCoaName =
+                    coaMap.get(ACCOUNTING_COA_IDS.SALARY_PKWTT)?.name ?? "Gaji Tetap (PKWTT)";
+                incomeBreakdownMap.set(`${salaryCoaName} (Proyeksi)`, projectedFixedIncome);
+            }
+        }
+        const totalIncome = actualIncome + projectedFixedIncome;
 
         // Unpaid bills & installments in this period
         const billsGroup = groups.find((g) => g.id === ACCOUNTING_GROUP_IDS.EXPENSE_BILLS);

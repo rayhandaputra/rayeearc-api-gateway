@@ -9,6 +9,7 @@ import { dashboardService } from "./dashboard.service";
 import { featureNoteService } from "./feature-note.service";
 import { resolveActivePaydayCycle } from "./formula.service";
 import { resolvePaydayCycleKeyFromDate } from "./ledger.helper";
+import { incomeService } from "./income.service";
 import { moneyDraftService } from "./money-draft.service";
 import { salaryService } from "./salary.service";
 import { transactionService } from "./transaction.service";
@@ -1336,6 +1337,107 @@ export function createMoneyAgentTools(ctx?: { family_code?: string; user_id?: st
                 createdByUserId: userId,
             });
             return { ok: true, pesan: "TV diminta menyegarkan data terbaru." };
+        },
+    }),
+
+    createIncomePlanTool: tool({
+        description:
+            "Catat rencana / target pemasukan di siklus berjalan atau berulang tiap bulan (mis. bonus, tunjangan, bansos, gaji).",
+        inputSchema: z.object({
+            title: z.string().min(2).max(160),
+            planned_amount: z.number().positive(),
+            income_source_name: z.string().optional(),
+            wallet_name: z.string().optional(),
+            is_recurring: z.boolean().optional(),
+            period_key: z.string().optional(),
+        }),
+        execute: async (input) => {
+            const active = resolveActivePaydayCycle();
+            const periodKey = input.period_key?.trim() || active.cycle_key;
+            const coas = await accountingDb
+                .select()
+                .from(accountingCoas)
+                .where(eq(accountingCoas.isActive, true));
+            const incMatch =
+                coas.find(
+                    (c) =>
+                        c.type === "INCOME" &&
+                        input.income_source_name &&
+                        c.name.toLowerCase().includes(input.income_source_name.toLowerCase()),
+                ) ?? coas.find((c) => c.type === "INCOME");
+            const walletMatch =
+                coas.find(
+                    (c) =>
+                        c.type === "ASSET" &&
+                        input.wallet_name &&
+                        c.name.toLowerCase().includes(input.wallet_name.toLowerCase()),
+                ) ?? coas.find((c) => c.type === "ASSET");
+            if (!incMatch) return { ok: false, pesan: "Sumber pemasukan (COA INCOME) tidak ditemukan." };
+            const res = await incomeService.upsertIncomePlan({
+                familyCode,
+                period_key: periodKey,
+                coa_id: incMatch.id,
+                title: input.title,
+                planned_amount: input.planned_amount,
+                holder_user_id: userId,
+                target_wallet_coa_id: walletMatch?.id ?? null,
+                is_recurring: Boolean(input.is_recurring),
+            });
+            return {
+                ok: true,
+                plan_id: res.id,
+                pesan: `Rencana pemasukan "${input.title}" sebesar Rp ${Math.round(input.planned_amount).toLocaleString("id-ID")} untuk siklus ${periodKey} berhasil dicatat${input.is_recurring ? " (berulang tiap siklus)" : ""}.`,
+            };
+        },
+    }),
+
+    confirmIncomePlanTool: tool({
+        description:
+            "Konfirmasi bahwa rencana pemasukan (gaji, bonus, dll) sudah benar-benar masuk ke rekening/wallet.",
+        inputSchema: z.object({
+            query: z.string().min(2).max(120),
+            amount: z.number().positive().optional(),
+            wallet_name: z.string().optional(),
+        }),
+        execute: async (input) => {
+            const control = await incomeService.getIncomeControl({
+                familyCode,
+                scope: "family",
+                userId,
+            });
+            const match = control.plans.find(
+                (p) =>
+                    p.status !== "RECEIVED" &&
+                    (p.title.toLowerCase().includes(input.query.toLowerCase()) ||
+                        p.coa_name.toLowerCase().includes(input.query.toLowerCase())),
+            );
+            if (!match) {
+                return {
+                    ok: false,
+                    pesan: `Tidak ada rencana pemasukan belum cair yang cocok dengan "${input.query}".`,
+                };
+            }
+            const coas = await accountingDb
+                .select()
+                .from(accountingCoas)
+                .where(eq(accountingCoas.isActive, true));
+            const walletMatch = input.wallet_name
+                ? coas.find(
+                      (c) =>
+                          c.type === "ASSET" &&
+                          c.name.toLowerCase().includes(input.wallet_name!.toLowerCase()),
+                  )
+                : undefined;
+            const res = await incomeService.confirmIncomeReceived({
+                familyCode,
+                planId: match.id,
+                amount: input.amount,
+                walletCoaId: walletMatch?.id ?? match.target_wallet_coa_id ?? undefined,
+            });
+            return {
+                ok: true,
+                pesan: `Pemasukan "${match.title}" dikonfirmasi masuk (Rp ${res.received_amount.toLocaleString("id-ID")}).`,
+            };
         },
     }),
     };
