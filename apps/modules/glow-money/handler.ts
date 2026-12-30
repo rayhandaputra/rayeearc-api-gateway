@@ -42,6 +42,9 @@ import { moneyDraftService } from "./money-draft.service";
 import { actorClaimService } from "./actor-claim.service";
 import { batchTransferService } from "./batch-transfer.service";
 import { categoryService } from "./category.service";
+import { customReminderService } from "./custom-reminder.service";
+import { shoppingPlanService } from "./shopping-plan.service";
+import { walletAndTxService } from "./wallet-and-tx.service";
 import { creditCardService } from "./credit-card.service";
 import { dashboardService } from "./dashboard.service";
 import { debtService } from "./debt.service";
@@ -166,10 +169,12 @@ export const getTvFamilyHealth = defineEndpoint({
     run: async ({ c, query }) => {
         const session = c.get("session") as SessionPayload | undefined;
         await tvQrService.touchDevice(session?.sid);
+        const includeFamily = c.req.query("include_family") === "true" || c.req.query("include_family") === "1";
         return tvService.getFamilyHealth({
             familyCode: session?.family_code ?? query.family_code,
             mode: query.mode,
-            userId: query.user_id,
+            userId: query.user_id ?? (query.mode === "person" ? session?.user_id : undefined),
+            includeFamily,
             year: query.year,
             month: query.month,
         });
@@ -687,5 +692,251 @@ export const netOffActorClaims = defineEndpoint({
             claimIds: body.claim_ids ?? [],
             note: body.note,
         });
+    },
+});
+
+export const changeUserPassword = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            old_password?: string;
+            new_password?: string;
+        };
+        return authService.changePassword(
+            session?.user_id ?? "usr_husband",
+            body.old_password ?? "",
+            body.new_password ?? "",
+        );
+    },
+});
+
+export const getMoneyChatHistory = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return moneyAgentService.getChatHistory(session?.family_code ?? "FAM_RAYHAN");
+    },
+});
+
+export const updateMoneyTransaction = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            target_coa_id?: string;
+            amount?: number;
+            description?: string;
+            journal_date?: string;
+        };
+        const res = await walletAndTxService.updateTransaction({
+            journalId: c.req.param("id") ?? "",
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            targetCoaId: body.target_coa_id,
+            amount: body.amount,
+            description: body.description,
+            journalDate: body.journal_date,
+        });
+        await notifyTv(c, "DATA_UPDATED", { kind: "TX_UPDATED", ...res });
+        return res;
+    },
+});
+
+export const createMoneyWallet = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            name: string;
+            holder_user_id?: string | null;
+            initial_deposit?: number;
+        };
+        const res = await walletAndTxService.createWallet({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            userId: session?.user_id ?? "usr_husband",
+            name: body.name,
+            holderUserId: body.holder_user_id,
+            initialDeposit: body.initial_deposit,
+            recordedBy: session?.member_label,
+        });
+        await notifyTv(c, "DATA_UPDATED", { kind: "WALLET_CREATED", ...res });
+        return res;
+    },
+});
+
+export const updateMoneyWallet = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            name?: string;
+            holder_user_id?: string | null;
+        };
+        return walletAndTxService.updateWallet({
+            coaId: c.req.param("id") ?? "",
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            name: body.name,
+            holderUserId: body.holder_user_id,
+        });
+    },
+});
+
+export const depositMoneyWallet = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            amount: number;
+            note?: string;
+            deposit_date?: string;
+        };
+        const res = await walletAndTxService.depositWallet({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            userId: session?.user_id ?? "usr_husband",
+            coaId: c.req.param("id") ?? "",
+            amount: Number(body.amount ?? 0),
+            note: body.note,
+            recordedBy: session?.member_label,
+            depositDate: body.deposit_date,
+        });
+        await notifyTv(c, "DATA_UPDATED", { kind: "WALLET_DEPOSIT", ...res });
+        return res;
+    },
+});
+
+export const transferBetweenMoneyWallets = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            from_coa_id: string;
+            to_coa_id: string;
+            amount: number;
+            note?: string;
+            transfer_date?: string;
+        };
+        const res = await walletAndTxService.transferBetweenWallets({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            userId: session?.user_id ?? "usr_husband",
+            fromCoaId: body.from_coa_id,
+            toCoaId: body.to_coa_id,
+            amount: Number(body.amount ?? 0),
+            note: body.note,
+            recordedBy: session?.member_label,
+            transferDate: body.transfer_date,
+        });
+        await notifyTv(c, "DATA_UPDATED", { kind: "WALLET_TRANSFER", ...res });
+        return res;
+    },
+});
+
+export const listShoppingPlans = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return shoppingPlanService.listPlans(
+            session?.family_code ?? "FAM_RAYHAN",
+            c.req.query("period_key") || undefined,
+        );
+    },
+});
+
+export const createShoppingPlan = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            period_key?: string;
+            week_label: string;
+            title: string;
+            items?: Array<{ id: string; name: string; qty?: string; estimated_amount?: number; done: boolean }>;
+            budget_mappings?: Array<{ coa_id: string; coa_name: string; custom_amount: number }>;
+        };
+        return shoppingPlanService.createPlan({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            userId: session?.user_id ?? "usr_husband",
+            periodKey: body.period_key,
+            weekLabel: body.week_label,
+            title: body.title,
+            items: body.items,
+            budgetMappings: body.budget_mappings,
+        });
+    },
+});
+
+export const updateShoppingPlan = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            title?: string;
+            week_label?: string;
+            items?: Array<{ id: string; name: string; qty?: string; estimated_amount?: number; done: boolean }>;
+            budget_mappings?: Array<{ coa_id: string; coa_name: string; custom_amount: number }>;
+        };
+        return shoppingPlanService.updatePlan(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
+            body,
+        );
+    },
+});
+
+export const deleteShoppingPlan = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return shoppingPlanService.deletePlan(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
+        );
+    },
+});
+
+export const listCustomReminders = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return customReminderService.list(session?.family_code ?? "FAM_RAYHAN");
+    },
+});
+
+export const createCustomReminder = defineEndpoint({
+    status: HttpStatusCode.CREATED,
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            title: string;
+            remind_at: string;
+            enable_alarm?: boolean;
+            enable_push?: boolean;
+        };
+        return customReminderService.create({
+            familyCode: session?.family_code ?? "FAM_RAYHAN",
+            userId: session?.user_id ?? "usr_husband",
+            title: body.title,
+            remindAt: body.remind_at,
+            enableAlarm: body.enable_alarm,
+            enablePush: body.enable_push,
+        });
+    },
+});
+
+export const updateCustomReminder = defineEndpoint({
+    run: async ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        const body = (await c.req.json().catch(() => ({}))) as {
+            is_done?: boolean;
+            title?: string;
+            remind_at?: string;
+            enable_alarm?: boolean;
+        };
+        return customReminderService.update(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
+            body,
+        );
+    },
+});
+
+export const deleteCustomReminder = defineEndpoint({
+    run: ({ c }) => {
+        const session = c.get("session") as SessionPayload | undefined;
+        return customReminderService.remove(
+            c.req.param("id") ?? "",
+            session?.family_code ?? "FAM_RAYHAN",
+        );
     },
 });

@@ -479,3 +479,76 @@ export const accountingActorClaims = pgTable(
     },
     (t) => [index("idx_actor_claims_family_period").on(t.familyCode, t.periodKey, t.status)],
 );
+
+export const accountingChatMessages = pgTable(
+    "accounting_chat_messages",
+    {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        userId: varchar("user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        role: varchar("role", { length: 16 }).notNull(),
+        content: text("content").default("").notNull(),
+        draftId: varchar("draft_id", { length: 32 }),
+        journalId: varchar("journal_id", { length: 26 }),
+        periodKey: varchar("period_key", { length: 7 }).notNull(),
+        chatDate: varchar("chat_date", { length: 10 }).notNull(),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_chat_messages_family_date").on(t.familyCode, t.chatDate, t.createdOn)],
+);
+
+export interface ShoppingItemEntry {
+    id: string;
+    name: string;
+    qty?: string;
+    estimated_amount?: number;
+    done: boolean;
+}
+
+export interface ShoppingBudgetMapping {
+    coa_id: string;
+    coa_name: string;
+    custom_amount: number;
+}
+
+export const moneyWeeklyShoppingPlans = pgTable(
+    "money_weekly_shopping_plans",
+    {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        userId: varchar("user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        periodKey: varchar("period_key", { length: 7 }).notNull(),
+        weekLabel: varchar("week_label", { length: 64 }).notNull(),
+        title: varchar("title", { length: 160 }).notNull(),
+        itemsJson: jsonb("items_json").$type<ShoppingItemEntry[]>().default([]).notNull(),
+        budgetMappingsJson: jsonb("budget_mappings_json")
+            .$type<ShoppingBudgetMapping[]>()
+            .default([])
+            .notNull(),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+        modifiedOn: timestamp("modified_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_shopping_plans_family_period").on(t.familyCode, t.periodKey, t.createdOn)],
+);
+
+export const moneyCustomReminders = pgTable(
+    "money_custom_reminders",
+    {
+        id: varchar("id", { length: 32 }).primaryKey(),
+        familyCode: varchar("family_code", { length: 32 }).default("FAM_RAYHAN").notNull(),
+        userId: varchar("user_id", { length: 26 }).references(() => users.id, {
+            onDelete: "set null",
+        }),
+        title: varchar("title", { length: 255 }).notNull(),
+        remindAt: timestamp("remind_at", { withTimezone: true }).notNull(),
+        enableAlarm: boolean("enable_alarm").default(true).notNull(),
+        enablePush: boolean("enable_push").default(true).notNull(),
+        isDone: boolean("is_done").default(false).notNull(),
+        createdOn: timestamp("created_on", { withTimezone: true }).defaultNow().notNull(),
+    },
+    (t) => [index("idx_custom_reminders_family_time").on(t.familyCode, t.isDone, t.remindAt)],
+);

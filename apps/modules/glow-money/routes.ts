@@ -5,20 +5,27 @@ import {
     approveTvQrAuth,
     borrowFromSavings,
     cancelMoneyDraft,
+    changeUserPassword,
     chatWithMoneyAgent,
     checkTvQrStatus,
     confirmSalary,
-    createBill,
     createActorClaim,
+    createBill,
     createCategory,
+    createCustomReminder,
     createExpense,
     createFeatureNote,
     createIncome,
+    createMoneyWallet,
+    createShoppingPlan,
     createUser,
     deleteBill,
     deleteCategory,
+    deleteCustomReminder,
     deleteFeatureNote,
+    deleteShoppingPlan,
     deleteUser,
+    depositMoneyWallet,
     executeBatchTransfer,
     executeCreditCardRollover,
     executePlannedTransfer,
@@ -26,13 +33,16 @@ import {
     getBills,
     getDashboard,
     getMe,
+    getMoneyChatHistory,
     getOpeningBalancePreview,
     getSalaryTimeline,
     getTvEvents,
     getTvFamilyHealth,
     listActorClaims,
     listCategories,
+    listCustomReminders,
     listFeatureNotes,
+    listShoppingPlans,
     listTvDevices,
     listUsers,
     loginFirebaseGoogle,
@@ -48,12 +58,17 @@ import {
     setBillVisibility,
     setHiddenBillMembers,
     startTvQrAuth,
+    transferBetweenMoneyWallets,
     transferInternalAllowance,
     transferToSavings,
     updateActorClaim,
     updateBill,
     updateCategory,
+    updateCustomReminder,
     updateFeatureNote,
+    updateMoneyTransaction,
+    updateMoneyWallet,
+    updateShoppingPlan,
     updateUser,
     upsertSalarySchedule,
 } from "./handler";
@@ -116,4 +131,19 @@ export const glowMoneyRoutes = defineModuleRoutes(
     r.post("/money/actor-claims", createActorClaim);
     r.patch("/money/actor-claims/:id", updateActorClaim);
     r.post("/money/actor-claims/net-off", netOffActorClaims);
+    r.post("/auth/change-password", changeUserPassword);
+    r.get("/money/agent/history", getMoneyChatHistory);
+    r.patch("/transactions/:id", updateMoneyTransaction);
+    r.post("/wallets", createMoneyWallet);
+    r.patch("/wallets/:id", updateMoneyWallet);
+    r.post("/wallets/:id/deposit", depositMoneyWallet);
+    r.post("/wallets/transfer", transferBetweenMoneyWallets);
+    r.get("/money/shopping-plans", listShoppingPlans);
+    r.post("/money/shopping-plans", createShoppingPlan);
+    r.patch("/money/shopping-plans/:id", updateShoppingPlan);
+    r.delete("/money/shopping-plans/:id", deleteShoppingPlan);
+    r.get("/money/reminders", listCustomReminders);
+    r.post("/money/reminders", createCustomReminder);
+    r.patch("/money/reminders/:id", updateCustomReminder);
+    r.delete("/money/reminders/:id", deleteCustomReminder);
 }, [requireAuthSession]);

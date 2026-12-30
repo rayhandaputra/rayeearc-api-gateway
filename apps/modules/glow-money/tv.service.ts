@@ -24,6 +24,7 @@ export const tvService = {
         familyCode: string;
         mode: "family" | "person";
         userId?: string;
+        includeFamily?: boolean;
         year?: number;
         month?: number;
     }) {
@@ -310,8 +311,27 @@ export const tvService = {
             }
         }
 
+        const isPersonScope = params.mode === "person" && Boolean(params.userId);
+        const canSeeBudget = (c: { fund_holder_user_id?: string | null; is_family_budget?: boolean }) => {
+            if (!isPersonScope) return true;
+            if (c.fund_holder_user_id === params.userId && !c.is_family_budget) return true;
+            if (params.includeFamily && (c.is_family_budget || !c.fund_holder_user_id)) return true;
+            return false;
+        };
+        const canSeeBill = (b: { holder_user_id?: string | null; is_family_bill?: boolean }) => {
+            if (!isPersonScope) return true;
+            if (b.holder_user_id === params.userId && !b.is_family_bill) return true;
+            if (params.includeFamily && (b.is_family_bill || !b.holder_user_id)) return true;
+            return false;
+        };
+
         const allBudgets = expenseCoas
-            .filter((c) => !c.parent_id && (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0))
+            .filter(
+                (c) =>
+                    !c.parent_id &&
+                    (c.effective_budget > 0 || (c.actual_spent ?? 0) > 0) &&
+                    canSeeBudget(c),
+            )
             .map((c) => ({
                 id: c.id,
                 name: c.name,
@@ -337,15 +357,23 @@ export const tvService = {
             }));
 
         const wallets = dash.coas
-            .filter((c) => c.type === "ASSET")
+            .filter(
+                (c) =>
+                    c.type === "ASSET" &&
+                    (!isPersonScope ||
+                        (c.fund_holder_user_id === params.userId && !c.is_family_budget) ||
+                        (Boolean(params.includeFamily) && (c.is_family_budget || !c.fund_holder_user_id))),
+            )
             .map((c) => ({
                 id: c.id,
                 name: c.name,
                 balance: c.balance ?? 0,
                 is_spendable_cash: spendableMap.get(c.id) ?? true,
+                holder_user_id: c.fund_holder_user_id ?? null,
+                holder_label: c.is_family_budget ? "Keluarga" : (c.fund_holder_label ?? "Keluarga"),
             }))
             .sort((a, b) => Number(b.is_spendable_cash) - Number(a.is_spendable_cash) || b.balance - a.balance)
-            .slice(0, 6);
+            .slice(0, 12);
 
         const recentActivities = dash.recent_transactions.slice(0, 8).map((t) => ({
             id: t.id,
@@ -673,7 +701,7 @@ export const tvService = {
                 ...memberSummaries,
             ],
             budget_allocations: allBudgets,
-            active_bills: enrichedBills,
+            active_bills: enrichedBills.filter(canSeeBill),
             hidden_summary: {
                 hidden_count: hiddenItems.length,
                 hidden_total: hiddenTotal,

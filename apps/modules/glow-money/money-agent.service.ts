@@ -1,7 +1,11 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { stepCountIs, streamText } from "ai";
+import { desc, eq } from "drizzle-orm";
+import { ulid } from "ulid";
 import { AI_CONFIG } from "../../core";
+import { accountingChatMessages, accountingDb } from "../../core/database/accounting-db";
 import type { AgentChatInput } from "../agent/constant";
+import { resolveActivePaydayCycle } from "./formula.service";
 import { createMoneyAgentTools } from "./money-tools";
 
 const MONEY_AGENT_SYSTEM_PROMPT = [
@@ -23,6 +27,7 @@ const MONEY_AGENT_SYSTEM_PROMPT = [
     "14) Pemasukan di luar gaji seperti 'hemat promo / diskon / cashback' langsung dicatat dengan createTransactionDraft(kind='INCOME', category_name='promo'); sedangkan 'bansos pemerintah / subsidi / bonus / hadiah' dicatat dengan createTransactionDraft(kind='INCOME', category_name='bansos'). Server otomatis memetakan ke akun yang benar.",
     "15) Siklus anggaran berjalan tgl 28 s.d. 27 bulan berikutnya (mis. 'periode 28 desember 2026' = period_key '2026-12'). Jika tanggal transaksi sebelum 28 Des tapi pengguna menyebut 'untuk periode 28 desember', tetap isi transaction_date asli DAN set period_key='2026-12'. Jika ada beberapa transaksi dalam 1 pesan, panggil createTransactionDraft untuk masing-masing transaksi. Jika 1 transaksi patungan 2 rekening (mis. '10.000 + ditambahin uang istri 20.000'), pecah jadi 2 draf terpisah (10.000 rekening Suami/Bank Payroll + 20.000 Dompet Istri). Jika ada tahun typo (mis. 2025 di tengah rangkaian 2026), gunakan tahun konsisten 2026 dan sebutkan di balasan.",
     "16) Untuk mencatat 'hutang <barang> ke istri dari budget <pos>' (mis. '25.000 hutang tas slempang ke istri dari budget jajan ean di periode anggaran 28 desember 2026'), panggil createArrearsDraft dengan title='<barang> (ke Istri)', gali_lobang_category_name='<pos>', period_key siklus yang diminta (mis. '2026-12').",
+    "17) Untuk perintah pindah dana seperti 'pindahkan 300.000 ke kantong suami' / 'pindah dana ke dompet suami', panggil createTransactionDraft dengan kind='TRANSFER', account_name='Bank Payroll (Suami)' (atau sumber yang disebut), dan category_name='kantong suami' (atau nama wallet tujuan).",
 ].join(" ");
 
 const openai = createOpenAI({
@@ -31,10 +36,51 @@ const openai = createOpenAI({
 });
 
 export const moneyAgentService = {
+    async getChatHistory(familyCode = "FAM_RAYHAN", limit = 60) {
+        const rows = await accountingDb
+            .select()
+            .from(accountingChatMessages)
+            .where(eq(accountingChatMessages.familyCode, familyCode))
+            .orderBy(desc(accountingChatMessages.createdOn))
+            .limit(limit);
+        return rows.reverse().map((r) => ({
+            id: r.id,
+            role: r.role,
+            content: r.content,
+            draft_id: r.draftId,
+            journal_id: r.journalId,
+            period_key: r.periodKey,
+            chat_date: r.chatDate,
+            created_on: r.createdOn,
+        }));
+    },
+
     chat: async (
         { messages }: AgentChatInput,
         ctx?: { family_code?: string; user_id?: string },
     ): Promise<Response> => {
+        const familyCode = ctx?.family_code ?? "FAM_RAYHAN";
+        const periodKey = resolveActivePaydayCycle().cycle_key;
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const lastUserMsg = [...messages].reverse().find((m) => m.role === "user");
+        const lastUserText =
+            typeof lastUserMsg?.content === "string" ? lastUserMsg.content.trim() : "";
+
+        if (lastUserText) {
+            await accountingDb
+                .insert(accountingChatMessages)
+                .values({
+                    id: `chm_${ulid()}`,
+                    familyCode,
+                    userId: ctx?.user_id ?? null,
+                    role: "user",
+                    content: lastUserText,
+                    periodKey,
+                    chatDate: todayIso,
+                })
+                .catch(() => undefined);
+        }
+
         const result = streamText({
             model: openai(AI_CONFIG.model),
             system: MONEY_AGENT_SYSTEM_PROMPT,
@@ -42,6 +88,34 @@ export const moneyAgentService = {
             maxOutputTokens: 1500,
             stopWhen: stepCountIs(5),
             tools: createMoneyAgentTools(ctx),
+            onFinish: async ({ text, steps }) => {
+                const draftIds: string[] = [];
+                for (const st of steps ?? []) {
+                    for (const tr of st.toolResults ?? []) {
+                        const out = (tr as { output?: { ok?: boolean; draft?: { draft_id?: string } } })
+                            .output;
+                        if (out?.ok && out.draft?.draft_id) {
+                            draftIds.push(out.draft.draft_id);
+                        }
+                    }
+                }
+                const savedText = (text || "").trim() || (draftIds.length > 0 ? "Draf siap disimpan." : "");
+                if (savedText || draftIds.length > 0) {
+                    await accountingDb
+                        .insert(accountingChatMessages)
+                        .values({
+                            id: `chm_${ulid()}`,
+                            familyCode,
+                            userId: ctx?.user_id ?? null,
+                            role: "assistant",
+                            content: savedText,
+                            draftId: draftIds[0] ?? null,
+                            periodKey,
+                            chatDate: todayIso,
+                        })
+                        .catch(() => undefined);
+                }
+            },
         });
 
         return result.toUIMessageStreamResponse({

@@ -253,4 +253,27 @@ export const authService = {
             family_members: members,
         };
     },
+
+    async changePassword(userId: string, oldPassword: string, newPassword: string) {
+        if (!newPassword || newPassword.length < 4) {
+            throw new UnauthorizedError("Password baru minimal 4 karakter.");
+        }
+        const [user] = await accountingDb
+            .select()
+            .from(users)
+            .where(and(eq(users.id, userId), eq(users.isActive, true)));
+        if (!user) {
+            throw new UnauthorizedError("Akun tidak ditemukan.");
+        }
+        const valid = await verifyPassword(oldPassword, user.passwordHash);
+        if (!valid) {
+            throw new UnauthorizedError("Password lama tidak cocok.");
+        }
+        const newHash = await hashPassword(newPassword);
+        await accountingDb
+            .update(users)
+            .set({ passwordHash: newHash, modifiedOn: new Date() })
+            .where(eq(users.id, userId));
+        return { changed: true };
+    },
 };

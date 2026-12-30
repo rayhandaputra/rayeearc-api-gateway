@@ -135,6 +135,15 @@ async function matchCoaByNameOrId(
             const wifeCoa = pool.find((r) => r.id === "coa_20");
             if (wifeCoa) return { ok: true, coa: wifeCoa };
         }
+        if (/kantong\s*suami|dompet\s*suami|wallet\s*suami|rekening\s*suami/.test(q)) {
+            const pocketSuami =
+                pool.find(
+                    (r) =>
+                        r.name.toLowerCase().includes("suami") &&
+                        !r.name.toLowerCase().includes("payroll"),
+                ) ?? pool.find((r) => r.id === "coa_01");
+            if (pocketSuami) return { ok: true, coa: pocketSuami };
+        }
         if (/uang\s*suami|bank\s*suami|payroll/.test(q)) {
             const husbCoa = pool.find((r) => r.id === "coa_01");
             if (husbCoa) return { ok: true, coa: husbCoa };
