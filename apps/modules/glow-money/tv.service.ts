@@ -360,8 +360,8 @@ export const tvService = {
             .filter(
                 (c) =>
                     (c.type === "ASSET" ||
-                        c.group_id === ACCOUNTING_GROUP_IDS.CREDIT_CARD ||
-                        c.id === ACCOUNTING_COA_IDS.CREDIT_CARD_MEGA) &&
+                        c.group_id === ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT ||
+                        c.id === ACCOUNTING_COA_IDS.CREDIT_CARD) &&
                     (!isPersonScope ||
                         (c.fund_holder_user_id === params.userId && !c.is_family_budget) ||
                         (Boolean(params.includeFamily) && (c.is_family_budget || !c.fund_holder_user_id))),
@@ -369,8 +369,8 @@ export const tvService = {
             .map((c) => {
                 const isCredit =
                     c.type === "LIABILITY" &&
-                    (c.group_id === ACCOUNTING_GROUP_IDS.CREDIT_CARD ||
-                        c.id === ACCOUNTING_COA_IDS.CREDIT_CARD_MEGA);
+                    (c.group_id === ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT ||
+                        c.id === ACCOUNTING_COA_IDS.CREDIT_CARD);
                 const creditLimit = isCredit
                     ? (c.monthly_budget > 0 ? c.monthly_budget : dash.hot_money?.total_limit ?? 0)
                     : 0;

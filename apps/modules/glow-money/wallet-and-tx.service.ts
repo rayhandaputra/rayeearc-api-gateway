@@ -31,7 +31,9 @@ export const walletAndTxService = {
         await accountingDb.insert(accountingCoas).values({
             id: coaId,
             familyCode: params.familyCode,
-            groupId: isCredit ? ACCOUNTING_GROUP_IDS.CREDIT_CARD : ACCOUNTING_GROUP_IDS.LIQUID_CASH,
+            groupId: isCredit
+                ? ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT
+                : ACCOUNTING_GROUP_IDS.LIQUID_ASSETS,
             code,
             name: cleanName,
             type: isCredit ? "LIABILITY" : "ASSET",

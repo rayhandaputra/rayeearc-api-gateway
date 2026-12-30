@@ -7836,9 +7836,9 @@ var tvService = {
       }))
     }));
     const wallets = dash.coas.filter(
-      (c) => (c.type === "ASSET" || c.group_id === ACCOUNTING_GROUP_IDS.CREDIT_CARD || c.id === ACCOUNTING_COA_IDS.CREDIT_CARD_MEGA) && (!isPersonScope || c.fund_holder_user_id === params.userId && !c.is_family_budget || Boolean(params.includeFamily) && (c.is_family_budget || !c.fund_holder_user_id))
+      (c) => (c.type === "ASSET" || c.group_id === ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT || c.id === ACCOUNTING_COA_IDS.CREDIT_CARD) && (!isPersonScope || c.fund_holder_user_id === params.userId && !c.is_family_budget || Boolean(params.includeFamily) && (c.is_family_budget || !c.fund_holder_user_id))
     ).map((c) => {
-      const isCredit = c.type === "LIABILITY" && (c.group_id === ACCOUNTING_GROUP_IDS.CREDIT_CARD || c.id === ACCOUNTING_COA_IDS.CREDIT_CARD_MEGA);
+      const isCredit = c.type === "LIABILITY" && (c.group_id === ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT || c.id === ACCOUNTING_COA_IDS.CREDIT_CARD);
       const creditLimit = isCredit ? c.monthly_budget > 0 ? c.monthly_budget : dash.hot_money?.total_limit ?? 0 : 0;
       const usedAmt = isCredit ? Math.max(0, c.balance ?? 0) : 0;
       return {
@@ -8441,7 +8441,7 @@ var walletAndTxService = {
     await accountingDb.insert(accountingCoas).values({
       id: coaId,
       familyCode: params.familyCode,
-      groupId: isCredit ? ACCOUNTING_GROUP_IDS.CREDIT_CARD : ACCOUNTING_GROUP_IDS.LIQUID_CASH,
+      groupId: isCredit ? ACCOUNTING_GROUP_IDS.CREDIT_CARD_LIMIT : ACCOUNTING_GROUP_IDS.LIQUID_ASSETS,
       code,
       name: cleanName,
       type: isCredit ? "LIABILITY" : "ASSET",
