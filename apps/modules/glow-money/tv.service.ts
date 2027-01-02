@@ -1,10 +1,12 @@
-import { eq, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import {
     accountingBudgetAdjustments,
     accountingCoas,
     accountingDb,
     accountingGroups,
     accountingIncomePlans,
+    accountingLedgerJournals,
+    accountingLedgerMutations,
 } from "../../core/database/accounting-db";
 import { ACCOUNTING_COA_IDS, ACCOUNTING_GROUP_IDS } from "./constant";
 import { dashboardService } from "./dashboard.service";
@@ -726,6 +728,80 @@ export const tvService = {
         const familyTotalIncome = dash.summary.total_income ?? 0;
         const familyUnallocated = familyTotalIncome - familyTotalResponsibility;
 
+        const paidRows = await accountingDb
+            .select({
+                journalId: accountingLedgerJournals.id,
+                journalDate: accountingLedgerJournals.journalDate,
+                referenceType: accountingLedgerJournals.referenceType,
+                description: accountingLedgerJournals.description,
+                recordedBy: accountingLedgerJournals.recordedBy,
+                periodKey: accountingLedgerJournals.periodKey,
+                coaId: accountingLedgerMutations.coaId,
+                debit: accountingLedgerMutations.debit,
+            })
+            .from(accountingLedgerJournals)
+            .innerJoin(
+                accountingLedgerMutations,
+                eq(accountingLedgerMutations.journalId, accountingLedgerJournals.id),
+            )
+            .where(
+                and(
+                    eq(accountingLedgerJournals.isReversed, false),
+                    inArray(accountingLedgerJournals.referenceType, [
+                        "BILL_PAYMENT",
+                        "DEBT_INSTALLMENT",
+                    ]),
+                    gte(accountingLedgerJournals.journalDate, dash.period.start_date),
+                    lte(accountingLedgerJournals.journalDate, dash.period.end_date),
+                ),
+            )
+            .orderBy(desc(accountingLedgerJournals.journalDate));
+
+        const paidBillsFromLedger = paidRows
+            .filter((r) => r.debit > 0)
+            .map((r) => {
+                const coaMeta = coaOwnerMap.get(r.coaId);
+                const holderId = coaMeta?.holderId ?? null;
+                const isDebtCoa =
+                    r.referenceType === "DEBT_INSTALLMENT" ||
+                    r.coaId === "coa_24_rayhan_debt" ||
+                    r.coaId === ACCOUNTING_COA_IDS.CREDIT_CARD ||
+                    r.coaId === "coa_19" ||
+                    (coaMeta?.name ?? "").toLowerCase().includes("hutang") ||
+                    (coaMeta?.name ?? "").toLowerCase().includes("paylater") ||
+                    (coaMeta?.name ?? "").toLowerCase().includes("cicilan");
+                return {
+                    id: `paid_${r.journalId}`,
+                    kind: (r.referenceType === "DEBT_INSTALLMENT" ? "INSTALLMENT" : "BILL") as
+                        | "BILL"
+                        | "INSTALLMENT",
+                    payment_type: r.referenceType as "BILL_PAYMENT" | "DEBT_INSTALLMENT",
+                    bill_type: (isDebtCoa ? "ARREARS" : "REGULAR") as "REGULAR" | "ARREARS",
+                    title: r.description || coaMeta?.name || "Pembayaran",
+                    amount: r.debit,
+                    original_amount: r.debit,
+                    paid_amount: r.debit,
+                    overpaid_amount: 0,
+                    due_date: r.journalDate,
+                    period_key: r.periodKey || dash.period.period_key,
+                    status: "paid" as const,
+                    is_paid: true,
+                    coa_id: r.coaId,
+                    coa_name: coaMeta?.name ?? null,
+                    holder_user_id: holderId,
+                    holder_label: holderId
+                        ? (memberLabelById.get(holderId) ?? r.recordedBy ?? "Anggota")
+                        : (r.recordedBy ?? "Keluarga"),
+                    executor_user_id: holderId,
+                    executor_label: r.recordedBy ?? "Keluarga",
+                    is_family_bill: Boolean(coaMeta?.isFamily),
+                    is_recurring: false,
+                    schedule_rows: [],
+                };
+            });
+
+        const allCombinedBills = [...enrichedBills, ...paidBillsFromLedger];
+
         return {
             family_code: params.familyCode,
             mode: params.mode,
@@ -766,7 +842,7 @@ export const tvService = {
                 ...memberSummaries,
             ],
             budget_allocations: allBudgets,
-            active_bills: enrichedBills.filter(canSeeBill),
+            active_bills: allCombinedBills.filter(canSeeBill),
             hidden_summary: {
                 hidden_count: hiddenItems.length,
                 hidden_total: hiddenTotal,

@@ -5024,7 +5024,7 @@ var transactionService = {
         if (bill) {
           const payAmount2 = input.amount ?? bill.amount;
           const periodKey2 = input.period_key ?? bill.period_key;
-          const desc13 = input.description?.trim() || bill.title;
+          const desc14 = input.description?.trim() || bill.title;
           const isPartial = payAmount2 < bill.amount;
           const idemKey2 = input.idempotency_key || (isPartial ? `pay:${bill.id}:${periodKey2}:p:${ulid7()}` : `pay:${bill.id}:${periodKey2}`);
           let journalId2;
@@ -5032,7 +5032,7 @@ var transactionService = {
             const feeAmt = input.fee_amount ?? 0;
             const feeMode = input.fee_paid_from ?? "LIMIT";
             const mutations = [
-              { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount2, credit: 0, note: `Bayar ${desc13}` },
+              { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount2, credit: 0, note: `Bayar ${desc14}` },
               {
                 coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
                 debit: 0,
@@ -5052,7 +5052,7 @@ var transactionService = {
               referenceType: "CC_ROLLOVER",
               referenceId: bill.id,
               periodKey: periodKey2,
-              description: desc13,
+              description: desc14,
               recordedBy: input.recorded_by ?? "Suami",
               idempotencyKey: idemKey2,
               mutations
@@ -5064,11 +5064,11 @@ var transactionService = {
               referenceType: "BILL_PAYMENT",
               referenceId: bill.id,
               periodKey: periodKey2,
-              description: desc13,
+              description: desc14,
               recordedBy: input.recorded_by ?? "Suami",
               idempotencyKey: idemKey2,
               mutations: [
-                { coaId: bill.coa_id, debit: payAmount2, credit: 0, note: `Bayar tagihan ${desc13}` },
+                { coaId: bill.coa_id, debit: payAmount2, credit: 0, note: `Bayar tagihan ${desc14}` },
                 { coaId: sourceCoaId, debit: 0, credit: payAmount2, note: "Pembayaran tagihan" }
               ]
             });
@@ -5084,7 +5084,7 @@ var transactionService = {
               periodKey: input.gali_lobang.target_period_key,
               coaId: srcCoa.id,
               deltaAmount: -Math.abs(payAmount2),
-              reason: `Gali Lobang: ${desc13}`,
+              reason: `Gali Lobang: ${desc14}`,
               sourceBillId: bill.id,
               journalId: journalId2,
               createdByUserId: input.created_by_user_id ?? null
@@ -5133,14 +5133,14 @@ var transactionService = {
         }
         const payAmount = input.amount ?? plan.per_month;
         const instNum = Math.max(1, plan.schedule.indexOf(periodKey) + 1);
-        const desc12 = input.description?.trim() || `${plan.title} (${instNum}/${plan.tenor})`;
+        const desc13 = input.description?.trim() || `${plan.title} (${instNum}/${plan.tenor})`;
         const idemKey = input.idempotency_key || `pay:${plan.loan_journal_id}:${periodKey}`;
         let journalId;
         if (paymentType === "CC_ROLLOVER" || sourceCoaId === ACCOUNTING_COA_IDS.CREDIT_CARD) {
           const feeAmt = input.fee_amount ?? 0;
           const feeMode = input.fee_paid_from ?? "LIMIT";
           const mutations = [
-            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount, credit: 0, note: `Bayar ${desc12}` },
+            { coaId: ACCOUNTING_COA_IDS.CREDIT_CARD, debit: payAmount, credit: 0, note: `Bayar ${desc13}` },
             {
               coaId: ACCOUNTING_COA_IDS.CREDIT_CARD,
               debit: 0,
@@ -5160,7 +5160,7 @@ var transactionService = {
             referenceType: "CC_ROLLOVER",
             referenceId: `${plan.loan_journal_id}:${periodKey}`,
             periodKey,
-            description: desc12,
+            description: desc13,
             recordedBy: input.recorded_by ?? "Suami",
             idempotencyKey: idemKey,
             mutations
@@ -5197,7 +5197,7 @@ var transactionService = {
               coaId: targetLiabilityCoa,
               debit: principalAmt,
               credit: 0,
-              note: `Pokok ${desc12}`
+              note: `Pokok ${desc13}`
             });
           }
           if (totalExpenseFee > 0) {
@@ -5205,7 +5205,7 @@ var transactionService = {
               coaId: ACCOUNTING_COA_IDS.FINANCE_FEE,
               debit: totalExpenseFee,
               credit: 0,
-              note: interestAmt > 0 ? `Bunga/Admin ${desc12}` : `Admin ${desc12}`
+              note: interestAmt > 0 ? `Bunga/Admin ${desc13}` : `Admin ${desc13}`
             });
           }
           await assertSufficientAssetBalance(tx, sourceCoaId, principalAmt + totalExpenseFee);
@@ -5220,7 +5220,7 @@ var transactionService = {
             referenceType: "BILL_PAYMENT",
             referenceId: `${plan.loan_journal_id}:${periodKey}`,
             periodKey,
-            description: desc12,
+            description: desc13,
             recordedBy: input.recorded_by ?? "Suami",
             idempotencyKey: idemKey,
             mutations
@@ -5232,7 +5232,7 @@ var transactionService = {
             referenceType: "DEBT_INSTALLMENT",
             referenceId: `${plan.loan_journal_id}:${periodKey}`,
             periodKey,
-            description: desc12,
+            description: desc13,
             recordedBy: input.recorded_by ?? "Suami",
             idempotencyKey: idemKey,
             mutations: [
@@ -7629,12 +7629,12 @@ var actorClaimService = {
 // apps/modules/glow-money/batch-transfer.service.ts
 init_builder();
 init_accounting_db();
-import { and as and16, desc as desc9, eq as eq20 } from "drizzle-orm";
+import { and as and17, desc as desc10, eq as eq20 } from "drizzle-orm";
 import { ulid as ulid14 } from "ulid";
 
 // apps/modules/glow-money/tv.service.ts
 init_accounting_db();
-import { eq as eq19 } from "drizzle-orm";
+import { and as and16, desc as desc9, eq as eq19, gte as gte6, inArray as inArray8, lte as lte6 } from "drizzle-orm";
 var MONTH_SHORT_ID2 = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 function shiftPeriod(year, month, deltaMonths) {
   const total = year * 12 + (month - 1) + deltaMonths;
@@ -8173,6 +8173,59 @@ var tvService = {
     });
     const familyTotalIncome = dash.summary.total_income ?? 0;
     const familyUnallocated = familyTotalIncome - familyTotalResponsibility;
+    const paidRows = await accountingDb.select({
+      journalId: accountingLedgerJournals.id,
+      journalDate: accountingLedgerJournals.journalDate,
+      referenceType: accountingLedgerJournals.referenceType,
+      description: accountingLedgerJournals.description,
+      recordedBy: accountingLedgerJournals.recordedBy,
+      periodKey: accountingLedgerJournals.periodKey,
+      coaId: accountingLedgerMutations.coaId,
+      debit: accountingLedgerMutations.debit
+    }).from(accountingLedgerJournals).innerJoin(
+      accountingLedgerMutations,
+      eq19(accountingLedgerMutations.journalId, accountingLedgerJournals.id)
+    ).where(
+      and16(
+        eq19(accountingLedgerJournals.isReversed, false),
+        inArray8(accountingLedgerJournals.referenceType, [
+          "BILL_PAYMENT",
+          "DEBT_INSTALLMENT"
+        ]),
+        gte6(accountingLedgerJournals.journalDate, dash.period.start_date),
+        lte6(accountingLedgerJournals.journalDate, dash.period.end_date)
+      )
+    ).orderBy(desc9(accountingLedgerJournals.journalDate));
+    const paidBillsFromLedger = paidRows.filter((r) => r.debit > 0).map((r) => {
+      const coaMeta = coaOwnerMap.get(r.coaId);
+      const holderId = coaMeta?.holderId ?? null;
+      const isDebtCoa = r.referenceType === "DEBT_INSTALLMENT" || r.coaId === "coa_24_rayhan_debt" || r.coaId === ACCOUNTING_COA_IDS.CREDIT_CARD || r.coaId === "coa_19" || (coaMeta?.name ?? "").toLowerCase().includes("hutang") || (coaMeta?.name ?? "").toLowerCase().includes("paylater") || (coaMeta?.name ?? "").toLowerCase().includes("cicilan");
+      return {
+        id: `paid_${r.journalId}`,
+        kind: r.referenceType === "DEBT_INSTALLMENT" ? "INSTALLMENT" : "BILL",
+        payment_type: r.referenceType,
+        bill_type: isDebtCoa ? "ARREARS" : "REGULAR",
+        title: r.description || coaMeta?.name || "Pembayaran",
+        amount: r.debit,
+        original_amount: r.debit,
+        paid_amount: r.debit,
+        overpaid_amount: 0,
+        due_date: r.journalDate,
+        period_key: r.periodKey || dash.period.period_key,
+        status: "paid",
+        is_paid: true,
+        coa_id: r.coaId,
+        coa_name: coaMeta?.name ?? null,
+        holder_user_id: holderId,
+        holder_label: holderId ? memberLabelById.get(holderId) ?? r.recordedBy ?? "Anggota" : r.recordedBy ?? "Keluarga",
+        executor_user_id: holderId,
+        executor_label: r.recordedBy ?? "Keluarga",
+        is_family_bill: Boolean(coaMeta?.isFamily),
+        is_recurring: false,
+        schedule_rows: []
+      };
+    });
+    const allCombinedBills = [...enrichedBills, ...paidBillsFromLedger];
     return {
       family_code: params.familyCode,
       mode: params.mode,
@@ -8213,7 +8266,7 @@ var tvService = {
         ...memberSummaries
       ],
       budget_allocations: allBudgets,
-      active_bills: enrichedBills.filter(canSeeBill),
+      active_bills: allCombinedBills.filter(canSeeBill),
       hidden_summary: {
         hidden_count: hiddenItems.length,
         hidden_total: hiddenTotal,
@@ -8243,12 +8296,12 @@ var batchTransferService = {
         month: cycle.month
       }),
       accountingDb.select().from(accountingTransferBatches).where(
-        and16(
+        and17(
           eq20(accountingTransferBatches.familyCode, familyCode),
           eq20(accountingTransferBatches.periodKey, periodKey)
         )
-      ).orderBy(desc9(accountingTransferBatches.createdOn)),
-      accountingDb.select().from(users).where(and16(eq20(users.familyCode, familyCode), eq20(users.isActive, true))),
+      ).orderBy(desc10(accountingTransferBatches.createdOn)),
+      accountingDb.select().from(users).where(and17(eq20(users.familyCode, familyCode), eq20(users.isActive, true))),
       accountingDb.select().from(accountingCoas).where(eq20(accountingCoas.isActive, true))
     ]);
     const wifeUser = familyUsers.find((u) => u.memberLabel.toLowerCase() === "istri") ?? null;
@@ -8391,7 +8444,7 @@ var batchTransferService = {
 // apps/modules/glow-money/custom-reminder.service.ts
 init_builder();
 init_accounting_db();
-import { and as and17, asc as asc6, eq as eq21 } from "drizzle-orm";
+import { and as and18, asc as asc6, eq as eq21 } from "drizzle-orm";
 import { ulid as ulid15 } from "ulid";
 var customReminderService = {
   async list(familyCode = "FAM_RAYHAN") {
@@ -8425,7 +8478,7 @@ var customReminderService = {
   },
   async update(id, familyCode, patch) {
     const [existing] = await accountingDb.select().from(moneyCustomReminders).where(
-      and17(
+      and18(
         eq21(moneyCustomReminders.id, id),
         eq21(moneyCustomReminders.familyCode, familyCode)
       )
@@ -8441,7 +8494,7 @@ var customReminderService = {
   },
   async remove(id, familyCode) {
     await accountingDb.delete(moneyCustomReminders).where(
-      and17(
+      and18(
         eq21(moneyCustomReminders.id, id),
         eq21(moneyCustomReminders.familyCode, familyCode)
       )
@@ -8453,17 +8506,17 @@ var customReminderService = {
 // apps/modules/glow-money/shopping-plan.service.ts
 init_builder();
 init_accounting_db();
-import { and as and18, desc as desc10, eq as eq22 } from "drizzle-orm";
+import { and as and19, desc as desc11, eq as eq22 } from "drizzle-orm";
 import { ulid as ulid16 } from "ulid";
 var shoppingPlanService = {
   async listPlans(familyCode = "FAM_RAYHAN", periodKey) {
     const pk = periodKey || resolveActivePaydayCycle().cycle_key;
     const rows = await accountingDb.select().from(moneyWeeklyShoppingPlans).where(
-      and18(
+      and19(
         eq22(moneyWeeklyShoppingPlans.familyCode, familyCode),
         eq22(moneyWeeklyShoppingPlans.periodKey, pk)
       )
-    ).orderBy(desc10(moneyWeeklyShoppingPlans.createdOn));
+    ).orderBy(desc11(moneyWeeklyShoppingPlans.createdOn));
     return rows.map((r) => ({
       id: r.id,
       period_key: r.periodKey,
@@ -8493,7 +8546,7 @@ var shoppingPlanService = {
   },
   async updatePlan(id, familyCode, patch) {
     const [existing] = await accountingDb.select().from(moneyWeeklyShoppingPlans).where(
-      and18(
+      and19(
         eq22(moneyWeeklyShoppingPlans.id, id),
         eq22(moneyWeeklyShoppingPlans.familyCode, familyCode)
       )
@@ -8510,7 +8563,7 @@ var shoppingPlanService = {
   },
   async deletePlan(id, familyCode) {
     await accountingDb.delete(moneyWeeklyShoppingPlans).where(
-      and18(
+      and19(
         eq22(moneyWeeklyShoppingPlans.id, id),
         eq22(moneyWeeklyShoppingPlans.familyCode, familyCode)
       )
@@ -8522,7 +8575,7 @@ var shoppingPlanService = {
 // apps/modules/glow-money/wallet-and-tx.service.ts
 init_builder();
 init_accounting_db();
-import { and as and19, eq as eq23, or as or5 } from "drizzle-orm";
+import { and as and20, eq as eq23, or as or5 } from "drizzle-orm";
 import { ulid as ulid17 } from "ulid";
 var walletAndTxService = {
   async createWallet(params) {
@@ -8561,7 +8614,7 @@ var walletAndTxService = {
   },
   async updateWallet(params) {
     const [coa] = await accountingDb.select().from(accountingCoas).where(
-      and19(
+      and20(
         eq23(accountingCoas.id, params.coaId),
         eq23(accountingCoas.familyCode, params.familyCode),
         or5(
@@ -8582,7 +8635,7 @@ var walletAndTxService = {
   },
   async deleteWallet(params) {
     const [coa] = await accountingDb.select().from(accountingCoas).where(
-      and19(
+      and20(
         eq23(accountingCoas.id, params.coaId),
         eq23(accountingCoas.familyCode, params.familyCode),
         or5(
@@ -8646,7 +8699,7 @@ var walletAndTxService = {
   },
   async updateTransaction(params) {
     const [journal] = await accountingDb.select().from(accountingLedgerJournals).where(
-      and19(
+      and20(
         eq23(accountingLedgerJournals.id, params.journalId),
         eq23(accountingLedgerJournals.familyCode, params.familyCode)
       )
@@ -8680,19 +8733,19 @@ var walletAndTxService = {
 // apps/modules/glow-money/opening-balance.service.ts
 init_builder();
 init_accounting_db();
-import { and as and20, asc as asc7, eq as eq24, inArray as inArray9, ne as ne5 } from "drizzle-orm";
+import { and as and21, asc as asc7, eq as eq24, inArray as inArray9, ne as ne5 } from "drizzle-orm";
 var openingBalanceService = {
   async getPreview(cutoffDate = "2026-12-28") {
     const [coas, activeOpening, equityGroup] = await Promise.all([
       accountingDb.select().from(accountingCoas).where(
-        and20(
+        and21(
           eq24(accountingCoas.isActive, true),
           inArray9(accountingCoas.type, ["ASSET", "LIABILITY"]),
           ne5(accountingCoas.id, ACCOUNTING_COA_IDS.DEBT_TO_SAVINGS)
         )
       ).orderBy(asc7(accountingCoas.type), asc7(accountingCoas.code)),
       accountingDb.select().from(accountingLedgerJournals).where(
-        and20(
+        and21(
           eq24(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
           eq24(accountingLedgerJournals.isReversed, false)
         )
@@ -8725,7 +8778,7 @@ var openingBalanceService = {
   async postOpeningBalance(input) {
     return accountingDb.transaction(async (tx) => {
       const [existingActive] = await tx.select().from(accountingLedgerJournals).where(
-        and20(
+        and21(
           eq24(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
           eq24(accountingLedgerJournals.isReversed, false)
         )
@@ -8762,7 +8815,7 @@ var openingBalanceService = {
         referenceType: accountingLedgerJournals.referenceType,
         periodKey: accountingLedgerJournals.periodKey
       }).from(accountingLedgerJournals).where(
-        and20(
+        and21(
           ne5(accountingLedgerJournals.referenceType, "OPENING_BALANCE"),
           ne5(accountingLedgerJournals.referenceType, "REVERSAL")
         )
@@ -11355,7 +11408,7 @@ var ItemContextQuerySchema = z12.object({
 
 // apps/modules/items/service.ts
 init_builder();
-import { and as and21, desc as desc11, eq as eq25, sql as sql14 } from "drizzle-orm";
+import { and as and22, desc as desc12, eq as eq25, sql as sql14 } from "drizzle-orm";
 var ItemsService = {
   list: async (filters = {}) => {
     const conditions = [];
@@ -11368,7 +11421,7 @@ var ItemsService = {
     if (filters.type) {
       conditions.push(eq25(items.type, filters.type));
     }
-    return db.select().from(items).where(conditions.length > 0 ? and21(...conditions) : void 0).orderBy(desc11(items.createdAt));
+    return db.select().from(items).where(conditions.length > 0 ? and22(...conditions) : void 0).orderBy(desc12(items.createdAt));
   },
   create: async (data) => {
     const [created] = await db.insert(items).values({
